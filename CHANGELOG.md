@@ -25,7 +25,10 @@ made from the section for its version, so write entries as plain text for tester
   when you tap it. To try it: with the iOS keyboard open, tap More, scroll, then tap More again.
 - Paste's choices and the extra keys open over the desktop, and the iOS keyboard stays up.
 - The handle at the end of the toolbar shrinks it to a small pill when you tap it, and brings it back when you tap it again.
-  Drag it to move the toolbar. An outline shows where it will land. To try it: drag it to each edge of the screen.
+  Hold it until the toolbar lifts, then drag to move the toolbar. An outline shows where it will land. To try it: hold
+  the handle, then drag to each edge of the screen.
+- Fixed: moving the toolbar up from the bottom of an iPhone could swipe you out of MiniBook. The toolbar is now clear of
+  the area iOS uses for that swipe.
 - The toolbar starts where it leaves the most room for the desktop: at the bottom on an upright iPhone, iPad or open
   iPhone Duo, at the side on a sideways iPhone, and beside the camera on a shut or sideways iPhone Duo. It keeps clear of
   the camera and the clock, and gives way when the Dynamic Island grows. A place you choose is remembered, for a shut

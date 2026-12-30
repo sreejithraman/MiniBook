@@ -46,11 +46,11 @@
   Omarchy desktops and other computers each keep their own set, on this device. At the largest text
   sizes holding a key shows its name large, so use More there.
 - **Shrink or move the toolbar.** Tap the handle to shrink the toolbar to a small pill, and tap it again to bring it
-  back. Drag the handle to move the toolbar to another edge. An outline shows where it will land.
+  back. Hold the handle until the toolbar lifts, then drag it to another edge. An outline shows where it will land.
   With **Scale to Fit**, the desktop can use the space behind the small toolbar.
 - **On an iPhone Duo**, the toolbar stands beside the camera while the Duo is shut, on its side or held like a book.
-  It keeps clear of the camera and clock, and gets shorter when the Dynamic Island grows. Drag it to another edge,
-  or back. It remembers one place for a shut Duo and one for an open Duo.
+  It keeps clear of the camera and clock, and gets shorter when the Dynamic Island grows. Hold its handle to
+  move it to another edge, or back. It remembers one place for a shut Duo and one for an open Duo.
 - **Choose what stays when the toolbar is small.** In **More → Edit Toolbar**, tap **When
   Collapsed**. The default is the button for the panels. Pick a different one, including a shortcut
   you've added, or choose **Nothing** to leave just the handle. Transfer progress still

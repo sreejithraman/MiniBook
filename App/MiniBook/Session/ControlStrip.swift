@@ -10,7 +10,7 @@ import UIKit
 import MiniBookKit
 
 /// The session's one toolbar: the panels, the keys, the actions and a handle, always in this order. ``SessionLayout`` says
-/// where it is and ``ToolbarPlan`` what of it there is room for. The handle shrinks it to a pill and drags it to another edge.
+/// where it is and ``ToolbarPlan`` what of it there is room for. The handle shrinks it to a pill and, held, takes it to another edge.
 struct ControlStrip: View {
     let session: SessionModel
     let arrangement: ScreenArrangement
@@ -37,9 +37,13 @@ struct ControlStrip: View {
     @State private var isMoving = false
     /// What it had since then. They fade where they are laid out: a view that is removed would not follow the toolbar.
     @State private var formerFaces: [Face] = []
-    /// Gone with the finger, also when the system takes it.
-    @GestureState private var isDragging = false
+    /// The handle has been held for long enough, and the toolbar goes where the finger goes.
+    @State private var isPickedUp = false
+    @State private var isHandlePressed = false
+    /// Where the finger came down on the handle.
+    @State private var grabbed = CGPoint.zero
     @State private var collapses = 0
+    @State private var landings = 0
     /// Only the last of several quick moves ends them.
     @State private var settles = 0
     /// Of the keys, whatever else becomes of the toolbar.
@@ -54,8 +58,14 @@ struct ControlStrip: View {
     @State private var panelFrame: CGRect?
     @State private var tipSize = CGSize.zero
     @State private var previousTarget: PreviousTarget?
+    private var settings = LaptopKeyboardSettings()
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(session: SessionModel, arrangement: ScreenArrangement) {
+        self.session = session
+        self.arrangement = arrangement
+    }
 
     nonisolated static var space: NamedCoordinateSpace { .named("toolbar") }
     nonisolated static var stage: NamedCoordinateSpace { .named("session-stage") }
@@ -103,12 +113,6 @@ struct ControlStrip: View {
         .onChange(of: SessionControls.Toolbar(length: layout.edge.isVertical ? layout.slot.height : layout.slot.width, isVertical: layout.edge.isVertical,
                                               plan: layout.plan, contents: contents), initial: true) { _, toolbar in session.controls.toolbar = toolbar }
         .animation(motion, value: layout)
-        .onChange(of: isDragging) { _, isDragging in
-            if !isDragging, drag != nil {
-                leaveFace()
-                settle { drag = nil }
-            }
-        }
     }
 
     private var motion: Animation? { motion(for: Animation.controlsTime) }
@@ -164,8 +168,13 @@ struct ControlStrip: View {
         .environment(\.layoutDirection, layoutDirection)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("control-strip")
-        .sensoryFeedback(.impact(weight: .light), trigger: collapses)
-        .sensoryFeedback(.selection, trigger: drag?.layout.edge) { old, new in old != nil && new != nil }
+        // With Reduce Motion the outline alone says that the finger has it.
+        .overlay { Capsule().strokeBorder(.white, lineWidth: 1.5).allowsHitTesting(false).animation(.easeOut(duration: 0.15)) { $0.opacity(isPickedUp ? 0.9 : 0) } }
+        .animation(.easeOut(duration: 0.15)) { $0.scaleEffect(isPickedUp && !reduceMotion ? 1.04 : 1) }
+        .sensoryFeedback(.impact(weight: .medium), trigger: isPickedUp) { _, isPickedUp in settings.haptics && isPickedUp }
+        .sensoryFeedback(.selection, trigger: drag?.layout.edge) { old, new in settings.haptics && old != nil && new != nil }
+        .sensoryFeedback(.impact(weight: .light), trigger: landings) { _, _ in settings.haptics }
+        .sensoryFeedback(.impact(weight: .light), trigger: collapses) { _, _ in settings.haptics }
         .position(x: frame.midX, y: frame.midY)
     }
 
@@ -227,18 +236,12 @@ struct ControlStrip: View {
         return Color.clear
             .frame(width: vertical ? SessionLayout.thickness : length, height: vertical ? length : SessionLayout.thickness)
             .contentShape(.rect)
-            .onTapGesture(perform: collapse)
-            .gesture(
-                DragGesture(minimumDistance: 6, coordinateSpace: Self.stage)
-                    .updating($isDragging) { _, isDragging, _ in isDragging = true }
-                    .onChanged { follow($0.location, travel: $0.translation) }
-                    .onEnded { drop(at: $0.location, travel: $0.translation) }
-            )
+            .pressAndSlide(PressAndSlide(space: Self.stage, opensOnSlide: false, isPressed: $isHandlePressed, onChange: handle))
             .accessibilityElement()
             .accessibilityAddTraits(.isButton)
             .accessibilityLabel("Toolbar")
             .accessibilityValue(isCollapsed ? Text("Small") : Text(verbatim: ""))
-            .accessibilityHint(isCollapsed ? "Shows all its buttons" : "Makes it smaller")
+            .accessibilityHint(isCollapsed ? "Shows all its buttons. Touch and hold to move it." : "Makes it smaller. Touch and hold to move it.")
             .accessibilityAction { collapse() }
             .accessibilityActions {
                 ForEach(DisplayEdge.allCases, id: \.self) { edge in
@@ -254,6 +257,31 @@ struct ControlStrip: View {
         leaveFace()
         settle { session.setControlsCollapsed(!layout.isCollapsed) }
         collapses += 1
+    }
+
+    private func handle(_ phase: PressAndSlide.Phase, at point: CGPoint) {
+        let travel = CGSize(width: point.x - grabbed.x, height: point.y - grabbed.y)
+        switch phase {
+        case .tapped:
+            // The second of two quick taps can land before the toolbar has moved, and would undo the first.
+            if previousTarget == nil || previousTarget?.page != nil { collapse() }
+        case .opened:
+            grabbed = point
+            isPickedUp = true
+        case .moved:
+            // A finger held still is never quite still.
+            if drag != nil || hypot(travel.width, travel.height) > PressAndSlideRecognizer.slop { follow(point, travel: travel) }
+        case .lifted:
+            isPickedUp = false
+            guard drag != nil else { return }
+            landings += 1
+            drop(at: point, travel: travel)
+        case .cancelled:
+            isPickedUp = false
+            guard drag != nil else { return }
+            leaveFace()
+            settle { drag = nil }
+        }
     }
 
     private func follow(_ point: CGPoint, travel: CGSize) {

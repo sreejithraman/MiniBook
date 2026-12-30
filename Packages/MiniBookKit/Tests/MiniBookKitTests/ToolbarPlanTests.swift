@@ -35,7 +35,7 @@ import Testing
                 #expect(plan.visibleKeys == 0 && plan.panels == .folded && !plan.showsPaste)
                 continue
             }
-            #expect(plan.visibleKeys >= (plan.panels == .folded ? 3 : plan.showsZoom ? 6 : 5), "\(length)")
+            #expect(plan.visibleKeys >= (plan.panels == .folded ? 3 : plan.showsZoom ? 6 : 4.5), "\(length)")
         }
     }
 

@@ -94,7 +94,7 @@ extension XCUIApplication {
         buttons["collapse-controls"].waitToExist()
     }
 
-    /// Drags the toolbar by its handle to the middle of `edge`, and waits until it is there.
+    /// Holds the toolbar's handle and takes it to the middle of `edge`, and waits until it is there.
     func moveToolbar(to edge: ScreenEdge, file: StaticString = #filePath, line: UInt = #line) {
         let handle = buttons["collapse-controls"].exists ? buttons["collapse-controls"] : buttons["expand-controls"].waitToExist(file: file, line: line)
         let screen = remoteDisplay.frame
@@ -105,7 +105,7 @@ extension XCUIApplication {
         case .bottom: (0.5, 0.95)
         }
         handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            .press(forDuration: 0.15, thenDragTo: remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)), withVelocity: .default, thenHoldForDuration: 0.2)
+            .press(forDuration: Self.toolbarHold, thenDragTo: remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)), withVelocity: .default, thenHoldForDuration: 0.2)
         element("control-strip").waitForFrame("at the \(edge)", file: file, line: line) {
             switch edge {
             case .left: $0.height > $0.width && $0.midX < screen.midX
@@ -117,6 +117,9 @@ extension XCUIApplication {
     }
 
     enum ScreenEdge { case left, right, top, bottom }
+
+    /// Longer than the handle needs, for a simulator that is late.
+    static let toolbarHold: TimeInterval = 0.8
 
     /// The panels in the toolbar's order, which is that of the list too.
     enum Panel: Int {
