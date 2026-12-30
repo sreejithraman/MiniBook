@@ -379,6 +379,19 @@ final class KeyboardSwapTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(app.element("deck-trackpad").frame.height, 95.9)
         try checkPage("apps", app, showing: "mac-spaces")
     }
+
+    /// The smallest phones have only the map, without a trackpad.
+    @MainActor
+    func testThePanelWithWorkspacesAboveTheTrackpad() throws {
+        let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true, extra: ["-MiniBookDesktopPath"])
+        app.press(.desktop)
+        let workspace = app.buttons["workspace-2"].waitToExist()
+        let size = app.windowFrame.size
+        try XCTSkipUnless(size.width < 492 && size.height > size.width, "only on an iPhone held upright")
+        XCTAssertTrue(workspace.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        if size.height > 700 { XCTAssertGreaterThanOrEqual(app.element("deck-trackpad").frame.height, 79.9) }
+        try checkPage("workspaces", app, showing: "workspace-map")
+    }
 }
 
 extension [String] {

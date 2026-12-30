@@ -1900,18 +1900,88 @@ private final class HeldFiles: FileTransfer {
         #expect(ten.cards.map(\.workspace) == Array(1...10))
         // Empty ones make way, but can still be dropped on.
         let some = WorkspaceMapLayout(workspaces: Array(1...10), current: 1, empty: [4, 5, 6, 7, 8, 9, 10], in: ViewSize(width: 386, height: 200))
-        #expect(some.cards.map { $0.frame.width.rounded() } == [130, 68, 68, 44, 44, 71, 71, 71, 71, 71])
+        #expect(some.cards.map { $0.frame.width.rounded() } == [180, 95, 95, 48, 48, 48, 48, 48, 48, 48])
+        #expect(some.cards.map(\.frame.height) == [148, 148, 148, 44, 44, 44, 44, 44, 44, 44])
         #expect(some.cards.allSatisfy { $0.frame.maxX <= 386.01 })
     }
 
     @Test func aNarrowMapGivesTheCurrentWorkspaceWhatTheOthersCanSpare() {
-        // A closed iPhone Duo.
-        let layout = WorkspaceMapLayout(workspaces: Array(1...10), current: 1, empty: [4, 5, 6, 7, 8, 9, 10], in: ViewSize(width: 366, height: 150))
+        // Beside the desktop.
+        let layout = WorkspaceMapLayout(workspaces: Array(1...10), current: 1, empty: [6, 7, 8, 9, 10], in: ViewSize(width: 366, height: 150))
         let widths = layout.cards.prefix(5).map(\.frame.width)
-        #expect(abs(widths[1] - 64) < 0.01)
-        #expect(abs(widths[2] - 64) < 0.01)
-        #expect(abs(widths[0] - 118) < 0.01)
+        #expect(widths.dropFirst().allSatisfy { abs($0 - 64) < 0.01 } && abs(widths[0] - 78) < 0.01)
         #expect(abs((layout.cards[4].frame.x + widths[4]) - 366) < 0.01)
+    }
+
+    /// The map on every iPhone held upright and on its side, on an iPad and a Duo in a panel, beside the desktop and in Full View.
+    private static let maps = [
+        ViewSize(width: 304, height: 166), ViewSize(width: 359, height: 217), ViewSize(width: 359, height: 166), ViewSize(width: 377, height: 173), ViewSize(width: 386, height: 179),
+        ViewSize(width: 414, height: 190), ViewSize(width: 424, height: 196), ViewSize(width: 284, height: 166), ViewSize(width: 294, height: 214),
+        ViewSize(width: 366, height: 200), ViewSize(width: 653, height: 196), ViewSize(width: 740, height: 214), ViewSize(width: 1016, height: 214), ViewSize(width: 1360, height: 214),
+    ]
+    private struct Use: Sendable, CustomTestStringConvertible {
+        var count: Int
+        var filled: Set<Int>
+        var current: Int
+        var testDescription: String { "\(count): \(filled.sorted()), on \(current)" }
+        var workspaces: [Int] { Set(1...count).union(filled).union([current]).sorted() }
+        var empty: Set<Int> { Set(workspaces).subtracting(filled) }
+    }
+    private static let uses = [5, 10].flatMap { count in [
+        Use(count: count, filled: [1, 2, 3], current: 1), Use(count: count, filled: [1, 2, 3], current: 5), Use(count: count, filled: [count - 1, count], current: count),
+        Use(count: count, filled: [1, 4, 7], current: 4), Use(count: count, filled: [1], current: 1), Use(count: count, filled: [2], current: 4),
+        Use(count: count, filled: Set(1...count), current: 2), Use(count: count, filled: [], current: 1),
+    ] }
+
+    @Test(arguments: maps, uses)
+    private func theWorkspacesWithWindowsHaveTheRoom(size: ViewSize, use: Use) {
+        let numbers = use.workspaces, small = use.filled.isEmpty ? [] : use.empty.subtracting([use.current])
+        let cards = WorkspaceMapLayout(workspaces: numbers, current: use.current, empty: use.empty, in: size).cards
+        #expect(cards.map(\.workspace) == numbers)
+        for (card, next) in zip(cards, cards.dropFirst()) {
+            // Left to right and row by row, apart from each other.
+            #expect(next.frame.y == card.frame.y ? next.frame.x >= card.frame.maxX + 2 : next.frame.y >= card.frame.maxY + 7.99 && next.frame.x == 0)
+        }
+        for card in cards {
+            #expect(card.frame.width >= 43.99 && card.frame.height >= 43.99, "\(card)")
+            #expect(card.frame.x >= 0 && card.frame.maxX <= size.width + 0.01 && card.frame.maxY <= size.height + 0.01, "\(card)")
+            if small.contains(card.workspace) { #expect(min(card.frame.width, card.frame.height) <= 44.01, "\(card)") }
+        }
+        let rows = Dictionary(grouping: cards, by: \.frame.y).values
+        #expect(rows.count <= 2 && rows.allSatisfy { Set($0.map(\.frame.height)).count == 1 })
+        for row in rows where row.allSatisfy({ small.contains($0.workspace) }) { #expect(row[0].frame.height == 44) }
+        if use.filled.contains(use.current), let current = cards.first(where: { $0.workspace == use.current }) {
+            #expect(rows.first { $0.contains(current) }?.allSatisfy { $0.frame.width <= current.frame.width + 0.01 } == true)
+        }
+        if small.isEmpty, numbers.count == 5 || numbers.count == 10 {
+            #expect(Set(cards.map { ($0.frame.height * 100).rounded() }).count == 1)
+            #expect(rows.count == 1 || rows.allSatisfy { $0.count >= numbers.count / 2 })
+        }
+    }
+
+    /// Two windows above each other, both by name, on an iPhone 17 Pro.
+    @Test func aWorkspaceAboveEmptyOnesShowsBothItsWindows() {
+        let cards = WorkspaceMapLayout(workspaces: Array(1...5), current: 1, empty: [4, 5], in: ViewSize(width: 386, height: 179)).cards
+        let tiles = WorkspaceMapLayout.tiles(for: 2, in: cards[1].frame.size, isCurrent: false)
+        #expect(tiles.frames.count == 2 && tiles.more == nil && tiles.frames.allSatisfy { $0.width >= 64 && $0.height >= 44 - 0.01 })
+    }
+
+    /// For a little more room no workspace goes to the other row.
+    @Test func theRowsBreakWhereTheWorkspacesWithWindowsGetClearlyMore() {
+        func first(_ filled: Set<Int>, of count: Int) -> Int {
+            let cards = WorkspaceMapLayout(workspaces: Array(1...count), current: filled.min(), empty: Set(1...count).subtracting(filled), in: ViewSize(width: 386, height: 179)).cards
+            return cards.count { $0.frame.y == 0 }
+        }
+        #expect(first([1, 2, 3], of: 10) == 3 && first([8, 9, 10], of: 10) == 7)
+        #expect([[1], [1, 2], [1, 2, 3], [1, 2, 3, 5], [3, 4, 5], [1, 4]].allSatisfy { first($0, of: 5) == 3 })
+        #expect(first(Set(1...10), of: 10) == 5)
+    }
+
+    @Test func anEmptyWorkspaceIsReachedFromAroundIt() {
+        let layout = WorkspaceMapLayout(workspaces: Array(1...10), current: 1, empty: Set(4...10), in: ViewSize(width: 386, height: 179))
+        let small = layout.cards[5].frame, large = layout.cards[0].frame
+        #expect(layout.dropTarget(at: ViewPoint(x: small.center.x, y: small.minY - 3)) == 6 && layout.dropTarget(at: ViewPoint(x: small.maxX + 3, y: small.center.y)) == 6)
+        #expect(layout.dropTarget(at: ViewPoint(x: large.maxX + 3, y: 20)) == nil && layout.dropTarget(at: large.center) == 1)
     }
 
     /// Ten in use leave the current card as narrow as the others: a closed iPhone Duo, a panel beside the
@@ -1953,6 +2023,20 @@ private final class HeldFiles: FileTransfer {
         #expect(WorkspaceMapLayout.cardsHeight(inDeckOf: 301) == nil)
         #expect(WorkspaceMapLayout.cardsHeight(inDeckOf: 302) == 150)
         #expect(WorkspaceMapLayout.cardsHeight(inDeckOf: 900) == 214)
+    }
+
+    @Test func theWorkspacesHaveTheirPageToThemselvesWhereATrackpadWouldBeTooSmall() {
+        func pad(_ deck: Double) -> Double? {
+            WorkspaceMapLayout.workspacesHeight(inDeckOf: deck).flatMap { cards in
+                DeckLayout(in: ViewSize(width: 386, height: deck), mapHeight: cards + WorkspaceMapLayout.rowSpacing + WorkspaceMapLayout.actionsHeight).trackpadRegions.first?.height
+            }
+        }
+        #expect(WorkspaceMapLayout.workspacesHeight(inDeckOf: 215) == nil)
+        #expect(WorkspaceMapLayout.workspacesHeight(inDeckOf: 216) == 166 && pad(216) == nil)
+        #expect(WorkspaceMapLayout.workspacesHeight(inDeckOf: 285) == 235 && pad(285) == nil)
+        #expect(WorkspaceMapLayout.workspacesHeight(inDeckOf: 286) == 166 && pad(286) == 64)
+        #expect(WorkspaceMapLayout.workspacesHeight(inDeckOf: 333) == 197 && pad(333) == 80)
+        #expect(WorkspaceMapLayout.workspacesHeight(inDeckOf: 900) == 214)
     }
 
     @Test func windowsThatDoNotFitAreBehindTheLastPlace() {

@@ -393,6 +393,7 @@ struct ToolbarModifierButton: View {
         ToolbarModifierFace(session: session, modifier: modifier, state: state)
             .opacity(isPressed ? 0.6 : 1)
             .controlStripTarget()
+            .keepsItsTouches()
             .gesture(KeyTouch { phase in
                 isPressed = phase == .began
                 session.touchAccessoryKey(key, phase)

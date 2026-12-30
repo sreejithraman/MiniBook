@@ -6,7 +6,7 @@ import UIKit
 
 /// A control with more in it than a tap: held for a moment, or slid, it opens under the finger, and
 /// lifting the finger closes it again. The zoom control and the switch between the keyboard, the
-/// trackpad and the map work this way, so that one habit does for all of them.
+/// trackpad and the map work this way, so that one habit does for all of them, and so does the toolbar's handle.
 ///
 /// It opens where the finger came down. Locations are in `space`. The control says what it is to VoiceOver itself.
 struct PressAndSlide: UIGestureRecognizerRepresentable {
@@ -16,8 +16,8 @@ struct PressAndSlide: UIGestureRecognizerRepresentable {
     /// Off, only sliding opens it, and one held still is as good as tapped. With ``opensOnSlide`` off
     /// too, a hold is nothing: it may be someone reading the control's name.
     var opensOnHold = true
-    /// Off, a finger that moves before it opens is left to what is around the control, such as the drag
-    /// that moves the toolbar.
+    /// Off, a finger that moves before it opens is left to what is around the control. The toolbar's handle
+    /// is held before it moves anything, so that a swipe that begins there stays the system's.
     var opensOnSlide = true
     @Binding var isPressed: Bool
     let onChange: (Phase, CGPoint) -> Void
@@ -48,19 +48,21 @@ struct PressAndSlide: UIGestureRecognizerRepresentable {
 }
 
 extension View {
-    /// Adds the gesture, over a button that does nothing. SwiftUI gives a `Button` the touches just
-    /// outside it, as far as 14 points into a neighbour that is not one, and the control has to keep its own.
-    func pressAndSlide(_ gesture: PressAndSlide) -> some View {
+    func pressAndSlide(_ gesture: PressAndSlide) -> some View { keepsItsTouches().gesture(gesture) }
+
+    /// For a control with a gesture of its own, over a button that does nothing. SwiftUI gives a `Button` the touches just
+    /// outside it, as far as 14 points into a neighbour that is not one and further under a wide fingertip, and the control
+    /// has to keep its own.
+    func keepsItsTouches() -> some View {
         background { Button {} label: { Color.clear.contentShape(.rect) }.buttonStyle(.plain)
                 .accessibilityElement(children: .ignore).accessibilityHidden(true) }
-            .gesture(gesture)
     }
 }
 
 final class PressAndSlideRecognizer: UIGestureRecognizer {
     /// Longer than a tap, shorter than a menu's press.
     static let hold = Duration.milliseconds(350)
-    /// Less than the drag that moves the toolbar needs, which would otherwise take the finger.
+    /// How far a finger that is held still may stray.
     static let slop: CGFloat = 6
 
     var onPress: (Bool) -> Void = { _ in }

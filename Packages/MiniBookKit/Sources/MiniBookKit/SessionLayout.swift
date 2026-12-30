@@ -78,7 +78,9 @@ public struct SessionLayout: Sendable, Hashable {
         public var isWide: Bool { fold != nil || size.width > size.height && size.width >= 600 && size.height >= 220 }
 
         /// The home indicator is thinner than what the system keeps free for it.
-        var barMargin: CGFloat { safe.bottom > 20 ? safe.bottom - 12 : max(safe.bottom, 8) }
+        var panelMargin: CGFloat { safe.bottom > 20 ? safe.bottom - 12 : max(safe.bottom, 8) }
+        /// A finger that comes down any lower is the system's: it would leave the app instead of moving the toolbar.
+        var barMargin: CGFloat { max(safe.bottom, 8) }
     }
 
     public let edge: DisplayEdge
@@ -160,7 +162,7 @@ public struct SessionLayout: Sendable, Hashable {
         let (width, height, safe) = (screen.size.width, screen.size.height, screen.safe)
         let isWide = screen.isWide
         // What is free of the system and of what has been placed so far, and what the desktop has of it.
-        var free = (left: safe.left, right: width - safe.right, top: safe.top + (screen.isWindowed ? 44 : 0), bottom: height - screen.barMargin)
+        var free = (left: safe.left, right: width - safe.right, top: safe.top + (screen.isWindowed ? 44 : 0), bottom: height - screen.panelMargin)
         var picture = (left: safe.left, right: width - safe.right, top: safe.top, bottom: height - (screen.isFullScreen ? 0 : safe.bottom))
 
         // The keyboard is as wide as the screen, whatever is beside the desktop.
@@ -177,7 +179,8 @@ public struct SessionLayout: Sendable, Hashable {
         // Without room for even the shortest one at a side, such as beside the keyboard of a small phone, it is at the bottom.
         var edge = place.edge
         var column = screen.column.flatMap { $0.edge == edge ? $0 : nil }
-        let bottom = isAcross ? panelTop - Self.gap : free.bottom
+        let barEnd = height - screen.barMargin
+        let bottom = isAcross ? min(panelTop - Self.gap, barEnd) : barEnd
         func sideSpan(to bottom: CGFloat) -> Range<CGFloat> {
             let start = column.map { max($0.free.lowerBound + Self.gap, screen.isFullScreen ? 12 : 0) }
                 ?? max(free.top, Self.gap) + (isWide ? 0 : Self.gap)
@@ -212,8 +215,8 @@ public struct SessionLayout: Sendable, Hashable {
         if edge.isVertical {
             // The keyboard only takes from its lower end, and in the column the camera only from its upper one: what is at
             // the other end stays where it is.
-            let whole = sideSpan(to: height - screen.barMargin), share = isInColumn ? 1 : place.fraction
-            var span = sideSpan(to: free.bottom)
+            let whole = sideSpan(to: barEnd), share = isInColumn ? 1 : place.fraction
+            var span = sideSpan(to: bottom)
             if isAcross {
                 let start = whole.lowerBound + max(0, whole.length - ToolbarPlan.fitting(whole.length, contents: contents).length(of: contents)) * share
                 if span.upperBound - start >= ToolbarPlan.leastLength(for: contents, withoutKeys: true) { span = start..<span.upperBound }
@@ -265,7 +268,7 @@ public struct SessionLayout: Sendable, Hashable {
             let most = max(ToolbarPlan.button, room.length - 24)
             plan = .fitting(most, contents: contents)
             let length = min(most, plan.length(of: contents))
-            let y = edge == .bottom ? free.bottom - Self.thickness : max(free.top, Self.gap)
+            let y = edge == .bottom ? min(free.bottom, barEnd) - Self.thickness : max(free.top, Self.gap)
             slot = CGRect(x: room.lowerBound + 12 + (most - length) * place.fraction, y: y, width: length, height: Self.thickness)
             if edge == .bottom { free.bottom = slot.minY - Self.gap } else { free.top = slot.maxY + Self.gap }
             if !collapsed {

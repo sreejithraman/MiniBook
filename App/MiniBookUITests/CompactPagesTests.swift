@@ -3,8 +3,8 @@
 
 import XCTest
 
-/// The Apps and Workspaces pages above a trackpad as short as an iPhone SE's keyboard: what they have at a glance, and
-/// the whole page behind Full View. A taller iPhone is given that height.
+/// The Apps and Workspaces pages above a trackpad as short as an iPhone's keyboard: what they have at a glance, and the
+/// whole Apps page behind Full View.
 final class CompactPagesTests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
@@ -49,41 +49,52 @@ final class CompactPagesTests: XCTestCase {
         add(shot)
     }
 
-    /// Dragged, and chosen from the list of a held window.
+    /// An Omarchy desktop's workspaces are all in the panel, without the row of them that the other panels have. The toolbar
+    /// and the desktop stay where they are from one panel to the next.
     @MainActor
-    func testWindowsAreMovedOnTheWholeMap() throws {
-        let app = try open("omarchy")
-        app.element("workspace-strip").waitToExist()
-        XCTAssertFalse(app.element("workspace-map").exists)
-        app.buttons["full-page"].tap()
+    func testWindowsAreMovedOnTheMapInThePanel() throws {
+        let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true)
+        app.buttons["more-menu"].waitToExist(30)
+        let size = app.windowFrame.size
+        try XCTSkipUnless(size.width < 492 && size.height > size.width, "only on an iPhone held upright")
+        // From here on the panels are as tall as this keyboard.
+        app.showInputPanel("System Keyboard")
+        app.keyboards.firstMatch.waitToExist()
+        app.showInputPanel("Desktop")
+        let map = app.element("workspace-map").waitToExist()
+        XCTAssertFalse(app.buttons["full-page"].exists)
         app.buttons["map-show-windows"].tapAtRest()
-        // The question takes the page's place.
         app.buttons["Trust"].firstMatch.waitToExist().tap()
-        XCTAssertFalse(app.buttons["full-page-done"].exists)
-        XCTAssertTrue(app.buttons["full-page"].wait(for: \.isHittable, toEqual: true, timeout: 10))
-        let before = still(app)
-        capture("compact-workspaces", app)
-
-        app.buttons["full-page"].tap()
-        let page = app.element("full-page-content").waitToExist()
-        let window = page.buttons["window-0xc1"].waitToExist(), destination = page.buttons["workspace-4"].waitToExist()
+        let window = map.buttons["window-0xc1"].waitToExist(), destination = map.buttons["workspace-4"].waitToExist()
         for id in ["map-menu", "map-apps", "map-fullScreen", "map-float", "map-layout", "map-close"] {
-            let button = page.buttons[id].waitToExist()
+            let button = map.buttons[id].waitToExist()
             XCTAssertTrue(button.isHittable && min(button.frame.width, button.frame.height) >= 43.9, "\(id) at \(button.frame)")
         }
-        capture("full-workspaces", app)
+        XCTAssertGreaterThanOrEqual(min(window.frame.width, window.frame.height), 43.9)
+        let pad = app.element("deck-trackpad")
+        if pad.exists { XCTAssertGreaterThanOrEqual(pad.frame.height, 63.9) }
+        capture("workspaces-in-the-panel", app)
+
         window.press(forDuration: 0.1, thenDragTo: destination)
         wait(for: [expectation(for: NSPredicate { _, _ in window.exists && destination.frame.contains(window.frame) }, evaluatedWith: nil)], timeout: 10)
-        XCTAssertTrue(app.buttons["full-page-done"].isHittable, "the drag is the window's, not the page's")
+        app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
+        // The trackpad under the map has nothing of a drag that began on the map.
+        if pad.exists {
+            let pointer = app.remoteDisplay.value as? String
+            window.press(forDuration: 0.1, thenDragTo: pad)
+            XCTAssertTrue(destination.frame.contains(window.waitToExist().frame))
+            XCTAssertTrue(app.remoteDisplay.stays { app.remoteDisplay.value as? String == pointer }, "\(app.remoteDisplay.value ?? "")")
+        }
 
-        window.press(forDuration: 1.2)
-        app.buttons["move-window-0xc1"].waitToExist().tap()
-        app.buttons["Workspace 9"].waitToExist().tap()
-        let card = page.buttons["workspace-9"].waitToExist()
-        wait(for: [expectation(for: NSPredicate { _, _ in window.exists && card.frame.contains(window.frame) }, evaluatedWith: nil)], timeout: 10)
-        close(app)
-        XCTAssertEqual(still(app), before)
-        app.element("workspace-strip").waitToExist()
+        func places() -> [CGRect] { ["control-strip", "remote-picture"].map { app.element($0).frame } }
+        let before = places()
+        for (panel, hasRow) in [("Trackpad", true), ("System Keyboard", nil), ("Desktop", false), ("Trackpad", true), ("Desktop", false)] as [(String, Bool?)] {
+            app.showInputPanel(panel)
+            XCTAssertTrue(app.wait(5) { places() == before }, "\(panel): \(places()), not \(before)")
+            // Above the keyboard only where it takes nothing from the desktop.
+            if let hasRow { XCTAssertEqual(app.element("workspace-strip").exists, hasRow, panel) }
+            capture("panel-\(panel)", app)
+        }
     }
 
     @MainActor

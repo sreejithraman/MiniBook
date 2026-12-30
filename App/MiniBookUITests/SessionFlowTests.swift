@@ -844,6 +844,33 @@ final class SessionFlowTests: XCTestCase {
         app.element("control-strip").waitForFrame("still at the top") { $0.width > $0.height && $0.midY < middle }
     }
 
+    /// So a swipe up from the bottom of the screen that begins on the handle only leaves the app.
+    @MainActor
+    func testTheHandleIsHeldBeforeItMovesTheToolbar() {
+        let app = XCUIApplication.minibook(autoConnect: true)
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        let strip = app.element("control-strip")
+        for (small, id) in [(false, "collapse-controls"), (true, "expand-controls")] {
+            if small { app.buttons["collapse-controls"].tap() }
+            let handle = app.buttons[id].waitToExist()
+            Thread.sleep(forTimeInterval: 0.8)
+            let place = strip.frame, middle = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            // Moved at once.
+            middle.press(forDuration: 0, thenDragTo: app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)))
+            Thread.sleep(forTimeInterval: 0.8)
+            XCTAssertEqual(strip.frame, place, "small: \(small)")
+            // Held, and let go where it is: no tap either.
+            middle.press(forDuration: XCUIApplication.toolbarHold)
+            Thread.sleep(forTimeInterval: 0.8)
+            XCTAssertEqual(strip.frame, place, "small: \(small)")
+            XCTAssertTrue(handle.exists, "small: \(small)")
+        }
+        app.moveToolbar(to: .top)
+        app.buttons["expand-controls"].tap()
+        app.moveToolbar(to: .bottom)
+        app.expectRemoteDisplay(staysAt: "0 key presses, 0 clicks")
+    }
+
     /// A drag that starts on a button is the button's, not the toolbar's.
     @MainActor
     func testOnlyTheHandleMovesTheToolbar() {
@@ -895,7 +922,7 @@ final class SessionFlowTests: XCTestCase {
         // The counts only grow, so this is for all that came before too.
         app.expectRemoteDisplay(staysAt: counts(2, clicks: 1))
 
-        // The modifiers last: on an iPad the key beside one can take its tap. What doesn't need them is above.
+        // The modifiers last, so that one that fails leaves out nothing else.
         // Held and lifted, one is a press of its own and is not left on.
         app.toolbarKey("toolbar-command").press(forDuration: 0.8)
         expect(3, clicks: 1)
@@ -952,7 +979,7 @@ final class SessionFlowTests: XCTestCase {
         // On a side edge other buttons, Paste among them, can come under the finger as the strip moves up.
         let grip = app.buttons["collapse-controls"].waitToExist()
         let side = app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.26))
-        grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.15, thenDragTo: side)
+        grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: XCUIApplication.toolbarHold, thenDragTo: side)
         app.showInputPanel("Trackpad")
         // Until the panel has settled, the app takes another tap for the second of a double tap.
         app.element("deck-trackpad").waitToExist().waitForFrame("open") { !$0.isEmpty }

@@ -90,6 +90,8 @@ private extension CGRect {
                             #expect(whole.slot.minX >= safe.left && whole.slot.maxX <= screen.width - safe.right, place)
                         }
                         #expect(whole.slot.minY >= (whole.isInColumn ? 0 : safe.top), place)
+                        // Lower down a swipe is the system's, and leaves the app.
+                        #expect(whole.slot.maxY <= screen.height - max(safe.bottom, 8) + 0.01, place)
                         // The buttons keep their size, so they have to fit.
                         #expect(whole.plan.length(of: contents) <= (whole.edge.isVertical ? whole.slot.height : whole.slot.width) + 0.01, place)
                         #expect(whole.desktop.width >= 64 && whole.desktop.height >= 40, place)
@@ -120,6 +122,10 @@ private extension CGRect {
                 }
             }
         }
+    }
+
+    @Test func anOpenDuoOnItsSideHasAButtonForEachPanel() {
+        for device in [Device.sidewaysDuo, .book] { #expect(layout(device).plan.panels == .shown && layout(device).plan.keys == .shown, "\(device.name)") }
     }
 
     // MARK: Where it starts

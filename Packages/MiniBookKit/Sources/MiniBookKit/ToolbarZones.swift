@@ -148,7 +148,8 @@ public struct ToolbarPlan: Sendable, Hashable {
         var foldedPanels = fewerActions
         // The laptop's row keeps a button for each: its list would lie over the fold.
         if hasPanels, !contents.isLaptopRow { foldedPanels.panels = .folded }
-        for (plan, least) in [(everything, 6), (fewerActions, 5), (foldedPanels, 3)] {
+        // Four and a half: the fifth is seen to go on, and an open Duo on its side has a button for each panel.
+        for (plan, least) in [(everything, 6), (fewerActions, 4.5), (foldedPanels, 3)] as [(ToolbarPlan, CGFloat)] {
             guard let fitted = plan.with(least: least, in: length, contents: contents) else { continue }
             return fitted
         }
@@ -163,10 +164,10 @@ public struct ToolbarPlan: Sendable, Hashable {
                     showsTouchMode: false, showsZoom: false, showsPaste: false)
     }
 
-    private func with(least: Int, in length: CGFloat, contents: ToolbarContents) -> ToolbarPlan? {
+    private func with(least: CGFloat, in length: CGFloat, contents: ToolbarContents) -> ToolbarPlan? {
         let room = length - self.length(of: contents)
         let all = CGFloat(contents.keyCount) * Self.button
-        guard room >= min(CGFloat(least) * Self.button, all) else { return nil }
+        guard room >= min(least * Self.button, all) else { return nil }
         var plan = self
         plan.keysLength = min(room, all)
         return plan

@@ -61,6 +61,19 @@ final class ToolbarTests: XCTestCase {
         app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
     }
 
+    @MainActor
+    func testTheDesktopsPageOpensFromTheToolbar() {
+        for (scenario, panel) in [(nil, "mac-apps"), ("omarchy", "workspace-map"), ("vnc", "mac-apps")] {
+            let app = XCUIApplication.minibook(scenario: scenario, autoConnect: true)
+            app.press(.desktop)
+            XCTAssertTrue(app.element(panel).waitForExistence(timeout: 5), panel)
+            settle()
+            app.showInputPanel("Hidden")
+            XCTAssertTrue(app.element(panel).waitForNonExistence(timeout: 5), panel)
+            app.terminate()
+        }
+    }
+
     /// The Mac's apps are on top of the apps page and the trackpad, and above the iOS keyboard. More has the computer there.
     @MainActor
     func testTheMacsAppsAreOnTopOfEveryPanel() throws {
@@ -74,10 +87,14 @@ final class ToolbarTests: XCTestCase {
     @MainActor
     func testOmarchysWorkspacesAreOnTopOfEveryPanel() throws {
         let app = connect(scenario: "omarchy")
-        app.press(.desktop)
+        app.press(.trackpad)
         app.buttons["strip-show-windows"].tapAtRest()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         XCTAssertTrue(app.buttons["strip-show-windows"].waitForNonExistence(timeout: 10))
+        // The map of them has the row's place.
+        app.press(.desktop)
+        app.element("workspace-map").waitToExist()
+        XCTAssertFalse(app.element("workspace-strip").exists)
         try checkRow(app, first: app.element("workspace-2"), second: app.element("workspace-3"))
     }
 
@@ -98,7 +115,8 @@ final class ToolbarTests: XCTestCase {
             XCTAssertTrue(button.wait(for: \.isSelected, toEqual: true, timeout: 10), "\(panel)")
             XCTAssertTrue(app.isOpen(panel) && app.element("control-strip").frame == strip, "\(panel)")
             app.openMoreRows()
-            XCTAssertFalse(button.exists, "\(panel)")
+            // Hidden from VoiceOver, it can still be found by its name.
+            XCTAssertFalse(button.exists && button.isHittable, "\(panel)")
             app.closeMore()
         }
     }
@@ -364,7 +382,7 @@ final class ToolbarTests: XCTestCase {
             XCTAssertFalse(strip.frame.intersects(pad.frame), "\(strip.frame) over \(pad.frame)")
             XCTAssertTrue(app.buttons["more-menu"].isHittable && app.buttons["collapse-controls"].isHittable)
         }
-        // Checked at the end: on an iPad the key beside Command can take its tap, and nothing below is left out for that.
+        // Checked at the end, so that a failure leaves out nothing below.
         let turnedCommand = app.toolbarKey("toolbar-command").value as? String
         app.closeKeys()
         // More stays open too, with its way out in reach.
@@ -397,6 +415,24 @@ final class ToolbarTests: XCTestCase {
         let handle = app.buttons["expand-controls"].waitToExist()
         notice.waitForFrame("under the handle") { $0.minY >= handle.frame.maxY }
         app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
+    }
+
+    /// SwiftUI gives a button the touches just outside it: Escape beside Command took those on Command's last quarter,
+    /// and under a wide fingertip those in its middle.
+    @MainActor
+    func testAModifierKeepsATapNearTheKeyBesideIt() {
+        let app = connect()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        app.showInputPanel("Trackpad")
+        // Both in sight, where the keys scroll.
+        _ = app.toolbarKey("pinned-key.41")
+        let command = app.toolbarKey("toolbar-command")
+        for state in ["On for the next key", "Locked", "Off"] {
+            command.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)).tap()
+            XCTAssertTrue(app.wait(5) { command.value as? String == state }, "\(command.value ?? "") in place of \(state)")
+        }
+        // One press of Command, and no Escape.
+        app.expectRemoteDisplay(staysAt: " 1 key presses")
     }
 
     @MainActor

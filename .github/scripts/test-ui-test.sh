@@ -20,7 +20,10 @@ for tool in xcrun xcodegen xcodebuild defaults osascript open; do
     cat > "$work/bin/$tool" <<'FAKE'
 #!/bin/bash
 here="$(dirname "$0")"
-echo "$(basename "$0") $*" >> "$here/asked"
+# Written whole, as several can ask at once and bash writes a long line in pieces.
+echo "$(basename "$0") $*" > "$here/asked.$$"
+cat "$here/asked.$$" >> "$here/asked"
+rm "$here/asked.$$"
 case "$(basename "$0") $*" in
     "xcodebuild test-without-building "*)
         # Every test it is asked for ends, but for those in `left-out`. They pass, are skipped and fail in turn.
