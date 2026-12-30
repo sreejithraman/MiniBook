@@ -13,6 +13,13 @@ public struct CoveredArea: Sendable, Hashable {
     /// Reported, and not used yet.
     public private(set) var pending: [CGRect]?
     private var screen: Screen?
+    /// Of the screen the app was last in front on, while it is behind another app and laid out for another size.
+    private var before: Settled?
+    private var wasBehind = false
+
+    private struct Settled: Sendable, Hashable {
+        var regions: [CGRect]?, least: [CGRect]?, screen: Screen?
+    }
 
     /// Another one has another area: the device was turned, opened or shut, or full screen put the clock away.
     public struct Screen: Sendable, Hashable {
@@ -33,12 +40,19 @@ public struct CoveredArea: Sendable, Hashable {
 
     /// After how long to call ``settle()``, unless there is another report first. `nil`: there is nothing to wait for.
     /// - Parameter isInFront: Behind another app the system also tells of its pictures for the app switcher, turned and without
-    ///   the island. None of that is on the screen. What it says as the app is in front again counts.
+    ///   the island. None of that is on the screen, so it only counts for as long as the app has another size.
     public mutating func report(_ new: [CGRect]?, on screen: Screen, isInFront: Bool = true) -> Duration? {
+        if let before, before.screen?.size == screen.size { (regions, least, self.screen, self.before) = (before.regions, before.least, before.screen, nil) }
         guard isInFront || regions == nil else {
-            pending = nil
+            (pending, wasBehind) = (nil, true)
+            if before != nil || screen.size != self.screen?.size {
+                let settled = before ?? Settled(regions: regions, least: least, screen: self.screen)
+                (regions, least, self.screen, before) = (new, new, screen, settled)
+            }
             return nil
         }
+        let isBack = isInFront && wasBehind
+        (before, wasBehind) = (nil, !isInFront)
         guard let new, let regions, screen.size == self.screen?.size, !Self.hasTurned(from: regions, to: new) else {
             self = CoveredArea()
             (self.regions, least, self.screen) = (new, new, screen)
@@ -53,7 +67,11 @@ public struct CoveredArea: Sendable, Hashable {
             return nil
         }
         pending = new
-        return Self.area(of: new) > Self.area(of: regions) ? Self.growth : Self.shrinkage
+        guard Self.area(of: new) > Self.area(of: regions) else { return Self.shrinkage }
+        // It grew meanwhile, and nothing has been seen to move yet.
+        guard isBack else { return Self.growth }
+        settle()
+        return nil
     }
 
     public mutating func settle() {

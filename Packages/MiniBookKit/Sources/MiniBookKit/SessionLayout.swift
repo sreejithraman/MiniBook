@@ -257,7 +257,8 @@ public struct SessionLayout: Sendable, Hashable {
 
         if !edge.isVertical {
             var room = Self.offHinge(free.left..<max(free.left, free.right), of: screen)
-            if edge == .bottom, free.bottom > height - screen.grip {
+            // Also above a panel, so that opening one moves no button.
+            if edge == .bottom, screen.grip > 0 {
                 let start = max(room.lowerBound, screen.grip - 12)
                 room = start..<max(start, min(room.upperBound, width - screen.grip + 12))
             }

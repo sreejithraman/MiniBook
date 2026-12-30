@@ -462,25 +462,50 @@ private extension CGRect {
         #expect(area.regions == camera)
     }
 
+    private static let turned = CoveredArea.Screen(size: CGSize(width: 678, height: 466), isFullScreen: false)
+    private let turnedCamera = [CGRect(x: 29, y: 400, width: 37, height: 37)]
+
     /// Behind another app the system tells of its pictures for the app switcher: turned, and without the island.
     @Test func whatIsReportedBehindAnotherAppMovesNothing() {
         var area = CoveredArea()
         _ = area.report(grown, on: shut)
-        let turned = CoveredArea.Screen(size: CGSize(width: 678, height: 466), isFullScreen: false)
-        for (regions, screen) in [(camera, shut), ([CGRect(x: 29, y: 400, width: 37, height: 37)], turned)] {
+        for (regions, screen) in [(camera, shut), (turnedCamera, Self.turned), (camera, Self.turned), (camera, shut)] {
             let wait = area.report(regions, on: screen, isInFront: false)
             area.settle()
-            #expect(wait == nil && area.regions == grown && area.least == grown)
+            #expect(wait == nil && (screen != shut || area.regions == grown && area.least == grown))
         }
-        // In front again, with the island as it was, and then shut in another way.
+        _ = area.report(turnedCamera, on: Self.turned, isInFront: false)
         let same = area.report(grown, on: shut)
-        #expect(same == nil && area.regions == grown)
-        let after = area.report(camera, on: turned)
-        #expect(after == nil && area.regions == camera)
+        #expect(same == nil && area.regions == grown && area.least == grown)
+    }
+
+    /// Opened or turned with Control Center over the app, it is laid out for the new screen at once.
+    @Test func anotherScreenBehindAnotherAppHasItsOwn() {
+        var area = CoveredArea()
+        _ = area.report(camera, on: shut)
+        _ = area.report(camera, on: Self.turned, isInFront: false)
+        _ = area.report(turnedCamera, on: Self.turned, isInFront: false)
+        #expect(area.regions == turnedCamera)
+        let after = area.report(turnedCamera, on: Self.turned)
+        #expect(after == nil && area.regions == turnedCamera && area.least == turnedCamera)
         // One that starts there has nothing else to go by.
         var new = CoveredArea()
-        _ = new.report(camera, on: shut, isInFront: false)
-        #expect(new.regions == camera)
+        _ = new.report(turnedCamera, on: Self.turned, isInFront: false)
+        #expect(new.regions == turnedCamera)
+        let first = new.report(camera, on: shut)
+        #expect(first == nil && new.regions == camera && new.least == camera)
+    }
+
+    /// Nobody has seen the toolbar under the island yet.
+    @Test func whatGrewMeanwhileCountsAtOnce() {
+        var area = CoveredArea()
+        _ = area.report(camera, on: shut)
+        _ = area.report(camera, on: shut, isInFront: false)
+        let back = area.report(grown, on: shut)
+        #expect(back == nil && area.regions == grown && area.least == camera && area.pending == nil)
+        // From then on it waits as ever.
+        let less = area.report(camera, on: shut)
+        #expect(less == CoveredArea.shrinkage && area.regions == grown)
     }
 
     @Test func whatLastsAMomentMovesNothing() {
