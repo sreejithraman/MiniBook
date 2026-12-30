@@ -59,6 +59,9 @@ final class SavedComputerTests: XCTestCase {
         for kind in ["mac", "omarchy"] {
             app.buttons["setup-guide-\(kind)"].waitToExist().tap()
             app.navigationBars["Setup Guide"].waitToExist()
+            if kind == "omarchy" {
+                app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'omarchy pkg add wayshare'")).firstMatch.waitToExist()
+            }
             app.buttons["help-add-computer"].waitToExist().tap()
             app.textFields["address"].waitToExist()
             XCTAssertFalse(app.navigationBars["Setup Guide"].exists)

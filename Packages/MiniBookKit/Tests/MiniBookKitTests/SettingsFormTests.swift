@@ -62,6 +62,28 @@ import Testing
         #expect(preferences == session)
     }
 
+    /// A toolbar of the person's own is not in Settings.
+    @MainActor @Test func resettingLeavesTheToolbarAsItWasMade() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        let pins: [SessionCommand] = [.files, .key(.returnOrEnter)]
+        #expect(model.pinnedCommands != pins && model.keptButton != .page(.trackpad))
+        model.setPinnedCommands(pins)
+        model.setKeptButton(.page(.trackpad))
+        model.disconnect()
+
+        var settings = SessionPreferences(defaults: fixture.defaults)
+        let before = settings
+        settings.naturalScrolling.toggle()
+        settings.saveSettingsChanges(since: before, to: fixture.defaults)
+        #expect(SessionPreferences.resetSettings(in: fixture.defaults, warnedAboutClipboard: true))
+        #expect(SessionPreferences(defaults: fixture.defaults).hasDefaultSettings)
+
+        let next = try await fixture.connectedModel()
+        defer { next.disconnect() }
+        #expect(next.pinnedCommands == pins && next.keptButton == .page(.trackpad))
+    }
+
     @Test(arguments: [
         { $0.defaultInputPanel = .trackpad }, { $0.naturalScrolling = false }, { $0.pointerSpeed = 0.75 }, { $0.pointerMomentum = 1.1 },
         { $0.secondaryDisplayEdge = .left }, { $0.clipboardMode = .automatic }, { $0.startsPictureInPicture = false },

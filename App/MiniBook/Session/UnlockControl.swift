@@ -80,10 +80,8 @@ private struct PasswordChoices: View {
     }
 
     private var own: some View {
-        button(HStack(spacing: 6) {
-            if let symbol = offer.ownerCheck?.symbol { Image(systemName: symbol).imageScale(.small) }
-            Text(offer.title)
-        }, identifier: "unlock-offer") { session.answerUnlockOffer() }
+        // Without the symbol of Face ID, which reads as an emoji this small. VoiceOver says it.
+        button(Text(offer.title), identifier: "unlock-offer") { session.answerUnlockOffer() }
             .accessibilityLabel(offer.spokenTitle)
             .accessibilityHint("Types the password for “\(session.title)”.")
     }

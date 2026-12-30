@@ -44,7 +44,7 @@ public struct UnlockOffer: Sendable, Hashable {
         }
     }
 
-    /// The same for VoiceOver, which can't see the symbol of the owner check.
+    /// The same for VoiceOver, with the owner check, which the button of a password field doesn't show.
     public var spokenTitle: String {
         guard reason == .passwordField, hasLoginPassword, let ownerCheck else { return title }
         return String(localized: "\(title) with \(ownerCheck.name)", bundle: #bundle)

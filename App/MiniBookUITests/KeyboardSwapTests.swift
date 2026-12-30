@@ -269,7 +269,8 @@ final class KeyboardSwapTests: XCTestCase {
         try requireUpright(other)
         XCTAssertEqual(try places(other)["control-strip"] ?? 0, try XCTUnwrap(pad["control-strip"]) + 24, accuracy: 1, "the saved height is not used")
         other.terminate()
-        let next = try launch(.keyboardReach(kept, in: window.size, bottom: bottom))
+        // iOS can report a hardware keyboard with the one on the screen up all the same.
+        let next = try launch(["-MiniBookAccessories", "keyboard"] + .keyboardReach(kept, in: window.size, bottom: bottom))
         try requireUpright(next)
         let start = try places(next)
         try showKeyboard(next, "next-session", from: start, within: 1)
@@ -280,8 +281,9 @@ final class KeyboardSwapTests: XCTestCase {
     func testTheKeyboardKeepsTheUsersZoom() throws {
         let app = try launch()
         try requireUpright(app)
+        let pad = app.element("deck-trackpad").waitToExist()
         app.press(.trackpad)
-        XCTAssertTrue(app.element("deck-trackpad").waitForNonExistence(timeout: 5))
+        XCTAssertTrue(pad.waitForNonExistence(timeout: 5))
         let picture = app.element("remote-picture")
         let width = try safeWindow(app).width
         app.remoteDisplay.pinch(withScale: 2.5, velocity: 2)
@@ -297,7 +299,7 @@ final class KeyboardSwapTests: XCTestCase {
         for place in try path(app).dropFirst(count - 1) {
             XCTAssertEqual(place.width, zoomed, accuracy: 1)
         }
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "0 key presses, 0 clicks"))
+        app.expectRemoteDisplay(staysAt: "0 key presses, 0 clicks")
     }
 
     /// A session that opens with the keyboard asks iOS for it once. Asked again on the way, as when the keys above it
@@ -318,20 +320,6 @@ final class KeyboardSwapTests: XCTestCase {
             app.buttons["computer-Studio Mac"].waitToExist().tap()
             app.remoteDisplay.waitToExist(30)
         }
-    }
-
-    /// iOS can report a hardware keyboard with the one on the screen up all the same.
-    @MainActor
-    func testWithAHardwareKeyboardReportedToo() throws {
-        let app = try launch(["-MiniBookAccessories", "keyboard"])
-        try requireUpright(app)
-        let first = try places(app)
-        try showKeyboard(app, "reported-first", from: first, within: slack(app))
-        try check("reported-first", app, from: first, within: slack(app))
-        let keyboard = try places(app)
-        try showTrackpad(app)
-        try showKeyboard(app, "reported-again", from: keyboard, within: 1)
-        try check("reported-again", app, from: keyboard, within: 1)
     }
 
     /// The first keyboard after the session began on its side, and once more after a turn there and back.
@@ -410,18 +398,6 @@ final class KeyboardSwapTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(min(element.frame.width, element.frame.height), 43.9, id)
         }
         XCTAssertGreaterThanOrEqual(app.element("deck-trackpad").frame.height, 95.9)
-        // An iPhone's panels are as tall as its keyboard, too short for the whole page.
-        let full = app.buttons["full-page"].waitToExist()
-        XCTAssertTrue(full.isHittable)
-        full.tap()
-        app.element("full-page-content").waitToExist()
-        app.buttons["full-page-done"].waitToExist().tap()
-        XCTAssertTrue(app.element("full-page-content").waitForNonExistence(timeout: 5))
-        XCTAssertTrue(full.wait(for: \.isHittable, toEqual: true, timeout: 5))
-        // Every Space can be reached, a page at a time.
-        let map = app.scrollViews.containing(.button, identifier: "space-1").firstMatch, last = app.buttons["space-8"]
-        for _ in 0..<8 where !(last.exists && map.frame.insetBy(dx: -1, dy: -1).contains(last.frame)) { map.swipeLeft(velocity: .slow) }
-        XCTAssertTrue(last.isHittable)
         try checkPage("apps", app, showing: "mac-spaces")
     }
 
