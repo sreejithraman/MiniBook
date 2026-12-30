@@ -268,7 +268,7 @@ let package = Package(
         .testTarget(
             name: "MiniBookKitTests",
             dependencies: [
-                "MiniBookKit", "RemoteDesktopCore", "RemoteDesktopSimulated", "RemoteDesktopInteraction",
+                "TailRemoteBackend", "MiniBookKit", "RemoteDesktopCore", "RemoteDesktopSimulated", "RemoteDesktopInteraction",
                 "RemoteDesktopRender", "RemoteDesktopTransport", "SwiftSSH2TestSupport",
             ],
             path: "Packages/MiniBookKit/Tests/MiniBookKitTests"

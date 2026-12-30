@@ -44,7 +44,7 @@ public struct TailRemoteBackend: RemoteDesktopBackend {
 
     package static func resuming(_ session: any RemoteSession) -> Self? {
         guard let viewer = session as? TailRemoteSession else { return nil }
-        return Self(history: viewer.history, send: TailRemoteHost.perform)
+        return Self(history: viewer.history, send: viewer.host.send)
     }
 
     public static func host(from address: String) -> String? {

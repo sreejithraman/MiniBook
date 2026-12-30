@@ -82,7 +82,7 @@ final class TailRemoteSession: NSObject, RemoteSession, InputSink, RTCDataChanne
     private let audioTrack: RTCAudioTrack?
     private let track: RTCVideoTrack
     let sink = VideoSink()
-    private let host: TailRemoteHost
+    let host: TailRemoteHost
     private let platform: TailRemoteHost.Platform
     let history: TailRemoteHistory
     private let createdDisplayID: String?

@@ -5,6 +5,7 @@ import Foundation
 import RemoteDesktopCore
 import RemoteDesktopSimulated
 import Testing
+@testable import TailRemoteBackend
 @testable import MiniBookKit
 
 @Suite struct TailRemoteTests {
@@ -387,6 +388,46 @@ import Testing
         #expect(editor.canSave)
         #expect(await editor.save()?.name == "Renamed")
         #expect(fixture.secrets.hasSecret(for: key))
+    }
+
+    private struct FirstViewer: RemoteDesktopBackend {
+        let descriptor = TailRemoteBackend().descriptor
+        let session: TailRemoteSession
+        func connect(_ request: ConnectionRequest) async throws(ConnectionFailure) -> any RemoteSession {
+            guard session.state == .connected else { throw .hostInterruption(.locked) }
+            return session
+        }
+    }
+
+    @MainActor @Test func backgroundExpiryResumesWithoutReplacingAnotherViewerOrHoldingTheMac() async throws {
+        let fixture = try Fixture()
+        let computer = fixture.computer.usingTailRemote(on: "desk.example.ts.net")
+        let host = try TailRemoteHost(endpoint: computer.endpoint) { request in
+            #expect(request.url?.path == "/api/status")
+            return (200, Data(#"{"platform":"macos","displays":[{"id":"main"}],"sessions":[{"id":"another"}]}"#.utf8))
+        }
+        let viewer = try TailRemoteSession(host: host, platform: .macos, audio: false, control: false)
+        var ladder = fixture.ladder
+        ladder.registry.register(FirstViewer(session: viewer))
+        var dependencies = SessionModel.Dependencies(ladder: ladder, secrets: fixture.secrets, pasteboard: fixture.pasteboard,
+                                                     clock: fixture.clock, repository: fixture.repository, defaults: fixture.defaults)
+        dependencies.reconnection = fixture.reconnection
+        let model = SessionModel(computer: computer, kind: .mac, dependencies: dependencies)
+        model.windowScreenChanged(showsHDR: false)
+        model.start()
+        defer { model.disconnect() }
+        try await waitUntil { model.phase == .connected }
+        model.sceneDidResignActive()
+        model.sceneDidEnterBackground()
+        await model.backgroundTimeExpired()
+        #expect(dependencies.recentDepartures.timeLeft(for: computer.id, at: fixture.clock.uptime) == .zero)
+        model.sceneWillEnterForeground()
+        model.sceneDidBecomeActive()
+        try await waitUntil {
+            if case .failed = model.phase { return true }
+            return model.phase == .connected
+        }
+        #expect(model.phase == .failed(.hostInterruption(.replaced)))
     }
 
     @MainActor @Test func savedHostReopensWithOneProtocolAndNoTunnel() async throws {

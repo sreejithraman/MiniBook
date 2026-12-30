@@ -2669,6 +2669,7 @@ public final class SessionModel: Identifiable {
             isResuming = true
             releaseAllInput(notifyingRemote: false)
             noteDeparture(from: session)
+            tailRemoteRetry = TailRemoteBackend.resuming(session)
             tearDownSession()
             let ssh = takeTunnel()
             attempt += 1
