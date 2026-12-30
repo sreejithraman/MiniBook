@@ -29,7 +29,12 @@ final class OpeningPanelTests: XCTestCase {
     func testAMouseThatComesLaterLeavesTheTrackpad() {
         let app = launch("trackpad", ["-MiniBookAccessories", "keyboard,pointer", "-MiniBookAccessoryDelay", "15000"])
         let pad = app.element("deck-trackpad").waitToExist(), screen = app.windowFrame
-        pad.waitForFrame("at rest") { screen.contains($0) }
+        // On its way it can look the same twice. It is there once it has not moved for a second.
+        var last = CGRect.null, since = Date()
+        pad.waitForFrame("at rest", timeout: 20) { frame in
+            if frame != last { (last, since) = (frame, Date()) }
+            return screen.contains(frame) && Date().timeIntervalSince(since) >= 1
+        }
         let frame = pad.frame, end = Date().addingTimeInterval(18)
         repeat {
             XCTAssertTrue(pad.exists)
