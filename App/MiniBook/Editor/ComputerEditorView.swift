@@ -56,8 +56,33 @@ struct ComputerEditorView: View {
         NavigationStack {
             Form {
                 basics
-                signIn
-                options
+                if model.isTailRemote {
+                    Section {
+                        if !model.password.isEmpty || !model.tunnelPassword.isEmpty {
+                            Button("Clear Entered Passwords") {
+                                model.password = ""
+                                model.tunnelPassword = ""
+                            }
+                        }
+                        Toggle("Fit This Device", isOn: $model.fitsTailRemoteDisplay)
+                        Toggle("Play Sound", isOn: $model.configuration.audioEnabled)
+                        Toggle("Share Clipboard", isOn: model.configuration.observeOnly ? .constant(false) : clipboardBinding)
+                            .disabled(model.configuration.observeOnly || clipboardMode == .off)
+                        Toggle("Observe Only", isOn: $model.configuration.observeOnly)
+                        Toggle("Data Saver", isOn: $model.usesDataSaver)
+                    } header: {
+                        if let kind = model.automaticKind {
+                            Text(kind == .omarchy ? "TailRemote for Omarchy" : "TailRemote for Mac")
+                        } else {
+                            Text(verbatim: "TailRemote")
+                        }
+                    } footer: {
+                        Text("Fit This Device requests a virtual display. If it’s unavailable, MiniBook shows the primary display instead. Data Saver limits video to 30 fps and 3 Mbps.")
+                    }
+                } else {
+                    signIn
+                    options
+                }
                 if !model.isNew {
                     Section {
                         Button("Delete Computer", role: .destructive) { confirmsDelete = true }
@@ -65,7 +90,8 @@ struct ComputerEditorView: View {
                 }
             }
             .formLayout()
-            .task(id: model.address) { await model.lookUpTailscaleName(of: model.address) }
+            .disabled(model.isSaving)
+            .task(id: model.address) { await model.lookUpComputer() }
             .task(id: model.awayAddress) { await model.lookUpTailscaleName(of: model.awayAddress) }
             .navigationTitle(model.title)
             .navigationBarTitleDisplayMode(.inline)
@@ -74,6 +100,7 @@ struct ComputerEditorView: View {
                     Button("Cancel", role: .cancel) {
                         if model.hasChanges { confirmsDiscard = true } else { onFinish(nil) }
                     }
+                    .disabled(model.isSaving)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(model.isNew ? "Add" : "Save") {
@@ -150,7 +177,17 @@ struct ComputerEditorView: View {
                         .accessibilityIdentifier("address")
                 }
             }
-            if let name = model.suggestedFullName {
+            if model.canChooseTailRemote {
+                Toggle("Use TailRemote", isOn: $model.useDetectedTailRemote)
+                    .accessibilityIdentifier("use-tailremote")
+            } else if model.showsSavedTailRemoteChoice {
+                Toggle("Prefer TailRemote", isOn: Binding(
+                    get: { model.configuration.prefersTailRemote == true },
+                    set: { model.configuration.prefersTailRemote = $0 }
+                ))
+                .accessibilityIdentifier("prefer-tailremote")
+            }
+            if !model.isTailRemote, let name = model.suggestedFullName {
                 tailscaleSuggestion("Use Full Tailscale Name", name: name) { model.useFullName() }
             } else if let name = model.suggestedAwayName {
                 tailscaleSuggestion("Use Tailscale Away from Home", name: name) { withAnimation { model.useAwayName() } }
@@ -168,7 +205,15 @@ struct ComputerEditorView: View {
                 SummaryLabel("Appearance") { appearanceSummary }
             }
         } footer: {
-            if model.address.trimmingCharacters(in: .whitespaces).isEmpty {
+            if model.isTailRemote {
+                Text("TailRemote uses Tailscale for access. No computer password is needed.")
+            } else if model.showsSavedTailRemoteChoice, model.configuration.prefersTailRemote == true {
+                if model.automaticKind == .omarchy {
+                    Text("MiniBook uses your WayShare settings below when TailRemote is unavailable.")
+                } else {
+                    Text("MiniBook uses your Screen Sharing settings below when TailRemote is unavailable.")
+                }
+            } else if model.address.trimmingCharacters(in: .whitespaces).isEmpty {
                 Text("Enter a host name or IP address. On a Mac, find it in System Settings → General → Sharing.")
             }
         }
@@ -177,7 +222,7 @@ struct ComputerEditorView: View {
     /// The one field for the away address, below the address or among the connection settings. A tunnel
     /// doesn't use it, so it waits with its text until the tunnel is off.
     @ViewBuilder private var awayAddress: some View {
-        if !model.isTunnelEnabled {
+        if !model.isTunnelEnabled && !model.isTailRemote {
             ExplainedRow(
                 problem: model.awayAddressProblem,
                 explanation: "MiniBook tries this address, such as a Tailscale or VPN name, if the first one doesn’t respond."

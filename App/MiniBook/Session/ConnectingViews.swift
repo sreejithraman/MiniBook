@@ -21,7 +21,32 @@ struct ConnectingView: View {
 
     var body: some View {
         ScrollIfNeeded {
-            steps
+            if let host = session.tailRemoteOffer {
+                VStack(spacing: 16) {
+                    Text("Use TailRemote for “\(session.title)”?")
+                        .font(.title2.bold())
+                        .accessibilityAddTraits(.isHeader)
+                    if session.kind == .omarchy {
+                        Text("TailRemote is available at \(host). MiniBook can use it over Tailscale without your computer password. Your WayShare settings will stay saved.")
+                    } else {
+                        Text("TailRemote is available at \(host). MiniBook can use it over Tailscale without your computer password. Your Screen Sharing settings will stay saved.")
+                    }
+                    Text("You can change this later in Edit Computer.")
+                        .font(.subheadline)
+                        .foregroundStyle(Color.supportingText)
+                    Button("Use TailRemote") { session.chooseTailRemote(true) }
+                        .buttonStyle(.action(.primary))
+                    Button(session.kind == .omarchy ? "Keep Using WayShare" : "Keep Using Screen Sharing") {
+                        session.chooseTailRemote(false)
+                    }
+                        .buttonStyle(.action(.secondary))
+                }
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 400)
+                .padding()
+            } else {
+                steps
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .contain)

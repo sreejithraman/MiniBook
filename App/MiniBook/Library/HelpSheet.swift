@@ -14,12 +14,24 @@ struct HelpSheet: View {
     /// Goes on to adding the computer that is now set up, from where that is possible.
     var onAdd: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
+    @State private var usingTailRemote = false
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    ForEach(Array(topic.steps(on: kind).enumerated()), id: \.offset) { index, step in
+                    if topic == .enableScreenSharing {
+                        Picker("Setup instructions", selection: $usingTailRemote) {
+                            if kind == .omarchy {
+                                Text(verbatim: "WayShare").tag(false)
+                            } else {
+                                Text("Screen Sharing").tag(false)
+                            }
+                            Text(verbatim: "TailRemote").tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                    ForEach(Array(topic.steps(on: kind, usingTailRemote: usingTailRemote).enumerated()), id: \.offset) { index, step in
                         Label {
                             Text(step)
                         } icon: {
@@ -28,6 +40,11 @@ struct HelpSheet: View {
                         }
                         .accessibilityElement(children: .combine)
                         .accessibilityLabel("Step \(index + 1): \(step)")
+                    }
+                    if usingTailRemote, let url = URL(string: kind == .omarchy
+                        ? "https://github.com/LewisOrton/tailremote/blob/main/linux/README.md#install"
+                        : "https://github.com/LewisOrton/tailremote#quick-start") {
+                        Link("TailRemote installation guide", destination: url)
                     }
                 } header: {
                     if topic == .enableScreenSharing {
@@ -53,7 +70,7 @@ struct HelpSheet: View {
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
                 }
-                if topic == .enableScreenSharing {
+                if topic == .enableScreenSharing, !usingTailRemote {
                     Section("Away from Home") {
                         Label("Connect both devices to the same private network with Tailscale or your VPN.", systemImage: "network")
                         Label("Tap + in Computers and enter the computer’s VPN address or Tailscale name. Nearby discovery only looks on the local network.", systemImage: "plus.circle")

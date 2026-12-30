@@ -16,7 +16,13 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
 
     public enum Quality: String, Sendable, Hashable, Codable, CaseIterable {
         case adaptive
+        case dataSaver
         case full
+
+        public init(from decoder: any Decoder) throws {
+            let value = try decoder.singleValueContainer().decode(String.self)
+            self = Self(rawValue: value) ?? .adaptive
+        }
     }
 
     public enum Display: String, Sendable, Hashable, Codable, CaseIterable {
@@ -46,6 +52,8 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
     /// `nil` means the back end's default port.
     public var port: UInt16?
     public var backendID: String
+    /// For a saved Screen Sharing or WayShare computer, nil until the user has chosen between it and TailRemote.
+    public var prefersTailRemote: Bool?
     public var username: String
     public var mode: Mode
     public var quality: Quality
@@ -148,6 +156,12 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
         take(\.passwordProtection.requiresUserPresence)
         take(\.passwordProtection.includedInBackups)
         take(\.awayAddress)
+        if edited.remoteDesktopRoute != opened.remoteDesktopRoute || edited.awayHost != opened.awayHost {
+            prefersTailRemote = opened.backendID == BackendID.tailRemote && edited.backendID == BackendID.appleScreenSharing
+                ? false : nil
+        } else if remoteDesktopRoute == opened.remoteDesktopRoute, awayHost == opened.awayHost {
+            take(\.prefersTailRemote)
+        }
         take(\.wakeOnLAN)
         take(\.icon)
         take(\.color)
@@ -214,6 +228,35 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
 
     /// Last found to be a VNC server that is not a Mac: Screen Sharing's modes mean nothing to it.
     public var isKnownVNCServer: Bool { backendID == BackendID.vnc }
+
+    var tailRemoteCandidate: String? {
+        guard backendID == BackendID.appleScreenSharing, !isDemo, !tunnel.isEnabled,
+              port == nil || port == 5900 else { return nil }
+        if TailscaleAddress.matches(host) { return host }
+        if TailscaleAddress.matches(awayHost) { return awayHost }
+        return NetworkSurroundings.canCheckTailRemote(host) ? host : nil
+    }
+
+    /// The desktop connects directly. Files and window lists still need the computer's SSH login.
+    func usingTailRemote(on name: String) -> Self {
+        var result = self
+        result.backendID = BackendID.tailRemote
+        result.host = name
+        result.port = 7443
+        if !allowsFittedDisplay { result.display = .remoteDisplays }
+        if !allowsAudio { result.audioEnabled = false }
+        if tunnelServerIsComputer {
+            result.tunnel.host = ""
+            result.tunnel.isEnabled = false
+        } else {
+            result.tunnel = .init()
+        }
+        result.awayHost = ""
+        result.mode = .automatic
+        result.hasSecondaryDisplay = false
+        if result.quality == .full { result.quality = .adaptive }
+        return result
+    }
 
     /// High Performance needs a direct path for its UDP media, which an SSH tunnel cannot carry,
     /// and a Mac.

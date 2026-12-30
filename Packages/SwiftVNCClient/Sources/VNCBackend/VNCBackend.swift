@@ -706,7 +706,7 @@ final class VNCQualityControl: QualityControl {
 
     static func quality(for preset: QualityPreset) -> VNCQuality {
         switch preset {
-        case .adaptive: .automatic
+        case .adaptive, .dataSaver: .automatic
         case .full: .lossless
         }
     }

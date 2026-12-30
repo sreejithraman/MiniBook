@@ -61,6 +61,20 @@ public final class ComputerRepository {
     /// Called when a computer is deleted, or saved with another address, where another machine may be: what
     /// was kept of the one before goes.
     var onForgotten: ((UUID) -> Void)?
+
+    /// Only a positive check can prompt on a later opening. Never persist a resolved network name.
+    struct TailRemoteOffer: Codable {
+        let isMac: Bool
+        let control: Bool
+    }
+    private static let offersKey = "TailRemoteOffers"
+    private let offerDefaults: UserDefaults?
+    var tailRemoteOffers: [UUID: TailRemoteOffer] = [:] {
+        didSet {
+            offerDefaults?.set(try? JSONEncoder().encode(tailRemoteOffers), forKey: Self.offersKey)
+        }
+    }
+
     /// The colour a computer told of, which sessions keep apart from the saved computers. Say
     /// ``accentDidChange()`` when one changes.
     var accent: (UUID) -> DesktopColor? = { _ in nil }
@@ -68,8 +82,12 @@ public final class ComputerRepository {
     var commit: (ModelContext) throws -> Void = { try $0.save() }
     var fetch: (ModelContext, FetchDescriptor<SavedComputer>) throws -> [SavedComputer] = { try $0.fetch($1) }
 
-    public init(container: ModelContainer) {
+    public init(container: ModelContainer, offerDefaults: UserDefaults? = nil) {
         self.container = container
+        self.offerDefaults = offerDefaults
+        if let data = offerDefaults?.data(forKey: Self.offersKey) {
+            tailRemoteOffers = (try? JSONDecoder().decode([UUID: TailRemoteOffer].self, from: data)) ?? [:]
+        }
     }
 
     /// A container holding saved computers, on disk or in memory. On disk it stays in the app's own
@@ -107,9 +125,11 @@ public final class ComputerRepository {
     /// Inserts or updates.
     public func save(_ configuration: ComputerConfiguration, now: Date) {
         let existing = model(id: configuration.id)
+        let changedCandidate = existing?.configuration?.tailRemoteCandidate != configuration.tailRemoteCandidate
         let isMoved = existing.map { Self.isMoved($0, by: configuration) } ?? false
         _ = set(configuration, in: existing, now: now)
         saveChanges()
+        if isMoved || changedCandidate { tailRemoteOffers[configuration.id] = nil }
         if isMoved { onForgotten?(configuration.id) }
     }
 
@@ -122,6 +142,7 @@ public final class ComputerRepository {
     /// Updates `existing`, or inserts a computer without one. When it fails, everything stays as it was.
     func saveOrUndo(_ configuration: ComputerConfiguration, in existing: SavedComputer?, now: Date) throws {
         let before = existing.map { ($0.configurationData, $0.name, $0.remoteName, $0.kindRaw) }
+        let changedCandidate = existing?.configuration?.tailRemoteCandidate != configuration.tailRemoteCandidate
         let isMoved = existing.map { Self.isMoved($0, by: configuration) } ?? false
         let computer = set(configuration, in: existing, now: now)
         do {
@@ -135,6 +156,7 @@ public final class ComputerRepository {
             throw error
         }
         didChange()
+        if isMoved || changedCandidate { tailRemoteOffers[configuration.id] = nil }
         if isMoved { onForgotten?(configuration.id) }
     }
 
@@ -161,6 +183,7 @@ public final class ComputerRepository {
         guard let existing = model(id: id) else { return }
         context.delete(existing)
         saveChanges()
+        tailRemoteOffers[id] = nil
         onForgotten?(id)
     }
 
@@ -254,7 +277,7 @@ public final class ComputerStore {
     /// One that could not be opened is tried again the next time.
     public func repository() throws -> ComputerRepository {
         if let opened { return opened }
-        let repository = ComputerRepository(container: try open())
+        let repository = ComputerRepository(container: try open(), offerDefaults: .standard)
         opened = repository
         return repository
     }
