@@ -17,6 +17,8 @@ struct ScriptedLockScreen: Sendable {
     /// The Mac that locks, which can be asked over SSH too. As for an ordinary lock, it tells the session only of
     /// a secure text field.
     var mac: ScriptedMac?
+    /// An app's password field instead of a lock screen. It takes any password.
+    var isAppsField = false
     /// Its displays sleep, and wake for the first input in this time. Until then it loses all of it.
     var wakes: Duration?
 
@@ -47,7 +49,7 @@ struct ScriptedLockScreen: Sendable {
                     case .text(let text):
                         for character in text {
                             if character.isNewline {
-                                if typed == password { return unlock(session) }
+                                if typed == password || isAppsField { return unlock(session) }
                                 typed = ""
                             } else {
                                 typed.append(character)
@@ -56,7 +58,7 @@ struct ScriptedLockScreen: Sendable {
                     case .key(let key) where key.phase == .down && !key.modifiers.hasCommand && !key.modifiers.hasControl:
                         switch key.key {
                         case .returnOrEnter?, .keypadEnter?:
-                            if typed == password { return unlock(session) }
+                            if typed == password || isAppsField { return unlock(session) }
                             typed = ""
                         case .escape?:
                             typed = ""
@@ -80,6 +82,10 @@ struct ScriptedLockScreen: Sendable {
 
     private func set(isLocked: Bool, on session: SimulatedSession) {
         if let desktop { return desktop.change { $0.isLocked = isLocked } }
+        if isAppsField {
+            mac?.change { $0.asksForPassword = isLocked }
+            return session.simulateNotice(.remoteSecureInput(isLocked))
+        }
         if let mac {
             mac.change { $0.isLocked = isLocked }
             return session.simulateNotice(.remoteSecureInput(isLocked))

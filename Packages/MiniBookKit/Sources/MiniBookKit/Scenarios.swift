@@ -119,7 +119,7 @@ public enum ScenarioCatalog {
         "remote-closed", "files-send-only", "file-drag", "remote-drag", "omarchy", "omarchy-crowded", "omarchy-hidden", "omarchy-new", "omarchy-no-ssh", "omarchy-asleep", "omarchy-theme",
         "omarchy-locked", "showcase", "saved-nearby",
         "mac-apps", "mac-spaces-one", "mac-spaces-eight", "mac-spaces-displays", "mac-spaces-backup", "mac-spaces-off", "mac-accent",
-        "locked", "locked-asleep", "locked-apps",
+        "locked", "locked-asleep", "locked-apps", "password-field", "password-field-only",
     ]
 
     /// A screen-sized desktop that fills quickly and animates gently.
@@ -427,6 +427,16 @@ public enum ScenarioCatalog {
             let mac = ScriptedMac(.fourSpaces)
             setup.mac = mac
             setup.lockScreen = ScriptedLockScreen(password: scenario.account?.password ?? "", mac: mac)
+            return setup
+        case "password-field", "password-field-only":
+            // An app's password field gets focus a moment after connecting, until Return. The Mac's own password
+            // needs Face ID. With "password-field-only" there is none.
+            let hasPassword = name == "password-field"
+            if !hasPassword { scenario.account = nil }
+            var setup = ScenarioSetup(scenario)
+            setup.savesPasswords = hasPassword
+            if hasPassword { setup.primaryComputer = { $0.passwordProtection.requiresUserPresence = true } }
+            setup.lockScreen = ScriptedLockScreen(password: "", isAppsField: true)
             return setup
         case "remote-closed":
             scenario.disconnect = (.seconds(3), .remoteClosed(detail: nil))

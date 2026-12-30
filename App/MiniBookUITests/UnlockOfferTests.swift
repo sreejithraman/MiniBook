@@ -24,6 +24,7 @@ final class UnlockOfferTests: XCTestCase {
         let app = connectToTheLockedMac()
         let unlock = app.buttons["unlock-offer"].waitToExist()
         XCTAssertEqual(unlock.label, "Unlock with Face ID")
+        XCTAssertFalse(app.buttons["other-password"].exists, "only Unlock at a lock screen")
         unlock.tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 passwords"), "\(app.remoteDisplay.value ?? "")")
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “”, 1 key presses"), "typed as a password, after Shift and with no Return: \(app.remoteDisplay.value ?? "")")
@@ -69,6 +70,85 @@ final class UnlockOfferTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clicks"), "\(app.remoteDisplay.value ?? "")")
         app.buttons["owner-check-decline"].tap()
         XCTAssertTrue(app.element("owner-check-offer").waitForNonExistence(timeout: 5))
+    }
+
+    @MainActor
+    private func openPasswordField(_ scenario: String = "password-field", extra: [String] = [], picture: String? = nil) -> XCUIApplication {
+        let app = XCUIApplication.minibook(scenario: scenario, autoConnect: true, extra: extra)
+        app.element("password-choices").waitToExist()
+        if let picture { keep(app, picture) }
+        return app
+    }
+
+    @MainActor
+    private func keep(_ app: XCUIApplication, _ name: String) {
+        // Let it arrive.
+        Thread.sleep(forTimeInterval: 1)
+        // The keyboard is in no window of the app.
+        let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        picture.name = name
+        picture.lifetime = .keepAlways
+        add(picture)
+    }
+
+    /// Both can be hit, clear of the toolbar and of each other.
+    @MainActor
+    private func checkChoices(_ app: XCUIApplication, _ note: String) {
+        let own = app.buttons["unlock-offer"], other = app.buttons["other-password"]
+        XCTAssertEqual(own.label, "Mac Password with Face ID", note)
+        XCTAssertEqual(other.label, "Other Password…", note)
+        let toolbar = app.element("control-strip").frame
+        for button in [own, other] {
+            XCTAssertTrue(button.isHittable && button.frame.height >= 43.9, "\(button) \(note)")
+            XCTAssertFalse(button.frame.intersects(toolbar), "\(button.frame) over \(toolbar) \(note)")
+            XCTAssertTrue(app.windowFrame.contains(button.frame), "\(button.frame) \(note)")
+        }
+        XCTAssertFalse(own.frame.insetBy(dx: 1, dy: 1).intersects(other.frame), note)
+    }
+
+    @MainActor
+    func testAnAppsFieldGetsTheMacsPasswordWithoutReturn() {
+        let app = openPasswordField(picture: "choices")
+        checkChoices(app, "")
+        app.buttons["unlock-offer"].tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 passwords"), "\(app.remoteDisplay.value ?? "")")
+        app.element("password-typed").waitToExist()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “”, 0 key presses"), "no Return: \(app.remoteDisplay.value ?? "")")
+    }
+
+    @MainActor
+    func testAnotherPasswordIsEnteredAboveTheKeyboardAndCancelOffersBothAgain() {
+        let app = openPasswordField()
+        app.buttons["other-password"].tap()
+        let field = app.secureTextFields["password-entry-field"].waitToExist()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.element("password-choices").exists)
+        keep(app, "entry")
+        app.buttons["password-entry-cancel"].tap()
+        XCTAssertTrue(app.element("password-choices").waitForExistence(timeout: 5))
+        app.buttons["other-password"].waitToExist().tap()
+        field.waitToExist().typeText("hunter2\n")
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 passwords"), "\(app.remoteDisplay.value ?? "")")
+        app.element("password-typed").waitToExist()
+        keep(app, "typed")
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “”, 0 key presses"), "no Return: \(app.remoteDisplay.value ?? "")")
+    }
+
+    @MainActor
+    func testTheChoicesFitWithLargeText() {
+        let size = "UICTContentSizeCategoryAccessibilityXXXL"
+        let app = openPasswordField(extra: ["-UIPreferredContentSizeCategoryName", size], picture: "choices-large-text")
+        checkChoices(app, size)
+    }
+
+    @MainActor
+    func testWithoutAMacPasswordOneIsEntered() {
+        let app = openPasswordField("password-field-only", picture: "enter-password")
+        XCTAssertFalse(app.buttons["unlock-offer"].exists || app.buttons["other-password"].exists)
+        let enter = app.buttons["enter-password"]
+        XCTAssertEqual(enter.label, "Enter Password…")
+        enter.tap()
+        app.secureTextFields["password-entry-field"].waitToExist()
     }
 
     @MainActor

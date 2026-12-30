@@ -4,33 +4,120 @@
 import SwiftUI
 import MiniBookKit
 
-/// Offers to type the computer's own password while the computer asks for one: at its lock screen,
-/// or in a Mac's password field. The password is typed, never put on a clipboard, after Face ID when the
-/// password requires it. At a lock screen that is certain to take it Return follows. Anywhere else that is
-/// left to the person, so they see it went where they meant.
+/// Offers to type a password while the computer asks for one: the computer's own at its lock screen, and in a
+/// Mac's password field that or another. It is typed, never put on a clipboard, after Face ID when the password
+/// requires it. At a lock screen that is certain to take it Return follows. Anywhere else that is left to the
+/// person, so they see it went where they meant.
 struct UnlockControl: View {
     let session: SessionModel
     let offer: UnlockOffer
 
     var body: some View {
+        Group {
+            switch offer.reason {
+            case .lockScreen: unlock
+            case .passwordField: PasswordChoices(session: session, offer: offer)
+            }
+        }
+        .environment(\.colorScheme, .dark)
+    }
+
+    private var unlock: some View {
         Button { session.answerUnlockOffer() } label: {
-            Label(offer.title, systemImage: systemImage)
+            Label(offer.title, systemImage: offer.ownerCheck?.symbol ?? "lock.open.fill")
                 .font(.subheadline.weight(.semibold))
                 .padding(.horizontal, 8)
                 .padding(.vertical, 6)
         }
         .buttonStyle(.glass)
-        .environment(\.colorScheme, .dark)
         .accessibilityHint("Types the password for “\(session.title)”.")
         .accessibilityIdentifier("unlock-offer")
     }
+}
 
-    private var systemImage: String {
-        switch offer.ownerCheck {
+/// The two passwords for a password field, side by side in one capsule, or one above the other where the words
+/// are too wide for that.
+private struct PasswordChoices: View {
+    let session: SessionModel
+    let offer: UnlockOffer
+
+    var body: some View {
+        Group {
+            if offer.hasLoginPassword {
+                ViewThatFits(in: .horizontal) {
+                    row(other: Text("Other Password…"))
+                    row(other: Text("Other…"))
+                    VStack(spacing: 0) {
+                        own.frame(maxWidth: .infinity)
+                        Divider()
+                        other(Text("Other Password…")).frame(maxWidth: .infinity)
+                    }
+                    .fixedSize()
+                    .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22))
+                }
+            } else {
+                button(Label(offer.title, systemImage: "key.fill"), identifier: "enter-password") { session.setPasswordEntryPresented(true) }
+                    .accessibilityHint(Self.otherHint)
+                    .fixedSize()
+                    .glassEffect(.regular.interactive(), in: .capsule)
+            }
+        }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility3)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("password-choices")
+    }
+
+    private static var otherHint: Text { Text("Opens a field for a password from your password manager, or one you type.") }
+
+    private func row(other title: Text) -> some View {
+        HStack(spacing: 0) {
+            own
+            Divider()
+            other(title)
+        }
+        .fixedSize()
+        .glassEffect(.regular.interactive(), in: .capsule)
+    }
+
+    private var own: some View {
+        button(HStack(spacing: 6) {
+            if let symbol = offer.ownerCheck?.symbol { Image(systemName: symbol).imageScale(.small) }
+            Text(offer.title)
+        }, identifier: "unlock-offer") { session.answerUnlockOffer() }
+            .accessibilityLabel(offer.spokenTitle)
+            .accessibilityHint("Types the password for “\(session.title)”.")
+    }
+
+    private func other(_ title: Text) -> some View {
+        button(title, identifier: "other-password") { session.setPasswordEntryPresented(true) }
+            .accessibilityLabel("Other Password…")
+            .accessibilityHint(Self.otherHint)
+    }
+
+    private func button(_ label: some View, identifier: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            label
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .frame(minHeight: 44)
+                .frame(maxWidth: .infinity)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.white)
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+extension OwnerCheck {
+    var symbol: String? {
+        switch self {
         case .faceID: "faceid"
         case .touchID: "touchid"
         case .opticID: "opticid"
-        case .passcode, .unavailable, nil: offer.reason == .lockScreen ? "lock.open.fill" : "key.fill"
+        case .passcode, .unavailable: nil
         }
     }
 }

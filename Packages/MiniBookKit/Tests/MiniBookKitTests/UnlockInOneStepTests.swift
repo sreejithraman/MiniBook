@@ -140,7 +140,7 @@ import Testing
         try await answer(rig)
         try await wait()
         #expect(rig.typed() == "demo" && rig.returns() == 0)
-        #expect(!rig.model.isReturnAwaited && rig.model.ownerCheckOffer == nil)
+        #expect(rig.model.isReturnAwaited && rig.model.ownerCheckOffer == nil)
     }
 
     /// The Mac locks just as the password goes to an app's field: it isn't in the lock screen's.
@@ -217,7 +217,7 @@ import Testing
         try await waitUntil { model.loginPasswordsTyped == 1 }
         try await settle()
         #expect(!session.receivedInput.compactMap(\.key).contains { $0.key == .returnOrEnter })
-        #expect(model.isReturnAwaited == (notice == .remoteScreenLocked(true)))
+        #expect(model.isReturnAwaited)
     }
 
     @Test(arguments: ["types", "presses a key", "holds a modifier", "clicks", "leaves", "pastes"], [false, true])
