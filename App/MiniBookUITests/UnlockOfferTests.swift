@@ -24,7 +24,7 @@ final class UnlockOfferTests: XCTestCase {
         let app = connectToTheLockedMac()
         let unlock = app.buttons["unlock-offer"].waitToExist()
         XCTAssertEqual(unlock.label, "Unlock with Face ID")
-        unlock.tap()
+        unlock.tapAtRest()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 passwords"), "\(app.remoteDisplay.value ?? "")")
         app.expectRemoteDisplay(staysAt: "typed “”, 1 key presses", "typed as a password, after Shift and with no Return")
         XCTAssertTrue(unlock.waitForNonExistence(timeout: 5), "a password went for this request")
@@ -34,7 +34,7 @@ final class UnlockOfferTests: XCTestCase {
     func testATapOnTheDesktopCallsThePasswordOff() {
         let app = connectToTheLockedMac(isAsleep: true)
         let unlock = app.buttons["unlock-offer"].waitToExist()
-        unlock.tap()
+        unlock.tapAtRest()
         app.element("password-wait").waitToExist()
         app.remoteDisplay.tap()
         XCTAssertTrue(unlock.waitForExistence(timeout: 5), "offered again")
@@ -58,7 +58,7 @@ final class UnlockOfferTests: XCTestCase {
         // Cancelled, the question can be asked again.
         app.buttons["Cancel"].tap()
         XCTAssertTrue(password.waitForNonExistence(timeout: 5))
-        unlock.waitToExist().tap()
+        unlock.tapAtRest()
         password.waitToExist()
         let identity = app.element("prompt-identity").label
         XCTAssertTrue(identity.contains("Studio Mac") && identity.contains("Unlock as “demo”"), identity)

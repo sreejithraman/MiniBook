@@ -313,7 +313,7 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         app.showInputPanel("System Keyboard")
         XCTAssertTrue(app.keyboards.keys["q"].waitForExistence(timeout: 10))
-        let strip = app.element("control-strip"), place = strip.frame
+        let strip = app.element("control-strip"), place = strip.frameAtRest()
         app.showInputPanel("Trackpad")
         let trackpad = app.element("deck-trackpad").waitToExist()
         XCTAssertTrue(app.keyboards.keys["q"].waitForNonExistence(timeout: 5))
@@ -356,7 +356,7 @@ final class SessionFlowTests: XCTestCase {
         app.showInputPanel("System Keyboard")
         let key = app.keyboards.keys["q"]
         XCTAssertTrue(key.waitForExistence(timeout: 10))
-        let strip = app.element("control-strip"), place = strip.frame
+        let strip = app.element("control-strip"), place = strip.frameAtRest()
         func check(_ name: String) {
             // Longer than the keyboard takes to leave.
             for _ in 0..<5 {
@@ -849,7 +849,7 @@ final class SessionFlowTests: XCTestCase {
     func testOnlyTheHandleMovesTheToolbar() {
         let app = XCUIApplication.minibook(autoConnect: true)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        let strip = app.element("control-strip"), place = strip.frame, more = app.buttons["more-menu"].waitToExist()
+        let strip = app.element("control-strip"), place = strip.frameAtRest(), more = app.buttons["more-menu"].waitToExist()
         more.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.15, thenDragTo: app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)))
         Thread.sleep(forTimeInterval: 0.8)
         XCTAssertEqual(strip.frame, place)
@@ -1068,7 +1068,7 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertLessThanOrEqual(app.remoteDisplay.frame.maxY, controls.frame.minY)
         XCTAssertLessThanOrEqual(controls.frame.maxY, keyboard.frame.minY)
         XCTAssertLessThanOrEqual(keyboard.frame.maxY, trackpad.frame.minY)
-        let smallPad = trackpad.frame
+        let smallPad = trackpad.frameAtRest()
         // On a Mac the top row, where the pane is tall enough for one, is a MacBook's.
         if app.element("mac-key-escape").exists {
             XCTAssertEqual(app.element("mac-key-f1").label, "Brightness Down")

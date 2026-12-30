@@ -666,6 +666,12 @@ extension XCUIElement {
         XCTFail("\(self) is not \(place): \(last.map { "\($0)" } ?? "gone")", file: file, line: line)
     }
 
+    /// Where it is once it has stopped moving, to compare with later. While a panel opens, it can still be on its way.
+    func frameAtRest(file: StaticString = #filePath, line: UInt = #line) -> CGRect {
+        waitForFrame("at rest", file: file, line: line) { !$0.isEmpty }
+        return frame
+    }
+
     /// Taps it once it has stopped moving. A tap at where it was a moment ago, as while its panel comes up, is lost.
     func tapAtRest(file: StaticString = #filePath, line: UInt = #line) {
         waitToExist(file: file, line: line)

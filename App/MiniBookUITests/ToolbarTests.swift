@@ -317,7 +317,7 @@ final class ToolbarTests: XCTestCase {
     @MainActor
     func testTheLaptopRowStaysInPlaceAndMoreHasTheLowerPane() {
         let app = connect(scenario: "controls", extra: ["-MiniBookFoldOverride", "docked"])
-        let row = app.element("laptop-controls").waitToExist().frame
+        let row = app.element("laptop-controls").waitToExist().frameAtRest()
         for id in ["more-menu", "show-apps", "show-mac-keyboard", "expand-trackpad"] {
             XCTAssertTrue(row.insetBy(dx: -1, dy: -1).contains(app.element(id).frame), id)
         }

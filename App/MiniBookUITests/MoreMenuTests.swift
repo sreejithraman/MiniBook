@@ -108,7 +108,7 @@ final class MoreMenuTests: XCTestCase {
     func testDisconnectStaysInPlaceAndMoreKeepsItsPlace() {
         let app = connect()
         app.openMoreRows()
-        let exit = app.buttons["disconnect"], shortcuts = app.buttons["keyboard-shortcuts"], frame = exit.frame
+        let exit = app.buttons["disconnect"], shortcuts = app.buttons["keyboard-shortcuts"], frame = exit.frameAtRest()
         app.scrollMoreRows(back: false)
         let place = app.moreRow(shortcuts).frame.minY
         XCTAssertTrue(exit.isHittable && abs(exit.frame.minY - frame.minY) < 1)
