@@ -299,6 +299,8 @@ import Testing
         editor.commitAddress()
         #expect(editor.resolved().endpoint == Endpoint(host: host, port: 7443))
         #expect(editor.resolved().backendID == "tailremote")
+        let ladder = ConnectionLadder(registry: AppEnvironment.liveRegistry(), transports: SimulatedTransportFactory())
+        #expect(ladder.steps(for: editor.resolved()) == [.init(backendID: BackendID.tailRemote, mode: .highPerformance)])
         for invalid in ["http://\(host):7443", "https://other.example:7443", "https://\(host):7443/?token=x",
                         "https://user@\(host):7443", "https://\(host):7443/api", "https://\(host):5900"] {
             editor.address = invalid
@@ -306,6 +308,24 @@ import Testing
         }
         editor.address = "\(host):7443"
         #expect(editor.resolved().speaksDetectedProtocol)
+    }
+
+    @Test func standardModeKeepsThePhysicalDesktopAndSSHIdentity() throws {
+        var computer = ComputerConfiguration(host: "desk.local", mode: .standard, display: .fitToDevice)
+        computer.username = "local"
+        computer.tunnel.username = "files"
+        computer.tunnel.keyName = "desktop-key"
+        computer.tunnel.host = computer.host
+        computer.tunnel.port = 2222
+        computer.audioEnabled = true
+        let remote = computer.usingTailRemote(on: "desk.example.ts.net")
+        #expect(remote.display == .remoteDisplays && !remote.audioEnabled)
+        #expect(!remote.tunnel.isEnabled)
+        #expect(remote.fileAccessTarget.username == "files")
+        #expect(remote.fileAccessTarget.keyName == "desktop-key")
+        #expect(remote.fileAccessTarget.server == Endpoint(host: remote.host, port: 2222))
+        let unknown = try JSONDecoder().decode(ComputerConfiguration.Quality.self, from: Data(#""futureQuality""#.utf8))
+        #expect(unknown == .adaptive)
     }
 
     @MainActor @Test func savedHostReopensWithOneProtocolAndNoTunnel() async throws {
@@ -342,5 +362,18 @@ import Testing
         #expect(!edit.hasChanges)
         edit.address = "desk.example.ts.net"
         #expect(!edit.canSave)
+        edit.address = url
+        #expect(edit.canChooseTailRemote && edit.useDetectedTailRemote)
+        edit.useDetectedTailRemote = false
+        #expect(edit.address == "desk.example.ts.net")
+        #expect(edit.canSave && !edit.isTailRemote)
+        edit.useDetectedTailRemote = true
+        #expect(edit.address == url && edit.isTailRemote)
+        edit.useDetectedTailRemote = false
+        let restored = try #require(await edit.save())
+        #expect(restored.backendID == BackendID.appleScreenSharing)
+        #expect(restored.prefersTailRemote == false)
+        #expect(restored.port == nil && restored.endpoint.port == 5900)
+        #expect(restored.quality == .adaptive)
     }
 }

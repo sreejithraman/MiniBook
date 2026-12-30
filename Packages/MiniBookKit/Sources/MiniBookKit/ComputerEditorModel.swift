@@ -179,7 +179,9 @@ public final class ComputerEditorModel: Identifiable {
         return parsed.host
     }
 
-    public var canChooseTailRemote: Bool { detectedHost != nil && detectionCandidate != nil }
+    private var editingTailRemote: Bool { !isNew && original.backendID == BackendID.tailRemote }
+
+    public var canChooseTailRemote: Bool { editingTailRemote || (detectedHost != nil && detectionCandidate != nil) }
 
     public var showsSavedTailRemoteChoice: Bool {
         !isNew && configuration.prefersTailRemote != nil && configuration.tailRemoteCandidate != nil
@@ -187,16 +189,32 @@ public final class ComputerEditorModel: Identifiable {
     }
 
     public var useDetectedTailRemote: Bool {
-        get { canChooseTailRemote && declinedHost != detectedHost }
-        set { declinedHost = newValue ? nil : detectedHost }
+        get { editingTailRemote ? configuration.backendID == BackendID.tailRemote : canChooseTailRemote && declinedHost != detectedHost }
+        set {
+            guard editingTailRemote else {
+                declinedHost = newValue ? nil : detectedHost
+                return
+            }
+            guard useDetectedTailRemote != newValue else { return }
+            if newValue {
+                configuration.backendID = BackendID.tailRemote
+                if TailscaleAddress.isFullName(address) { address = "https://\(address):7443" }
+                portText = "7443"
+            } else {
+                configuration.backendID = BackendID.appleScreenSharing
+                address = TailRemoteBackend.host(from: address) ?? address
+                portText = ""
+            }
+        }
     }
 
     private var tailRemoteHost: String? {
-        guard isNew || original.backendID == BackendID.tailRemote else { return nil }
+        if editingTailRemote { return useDetectedTailRemote ? TailRemoteBackend.host(from: address) : nil }
+        guard isNew else { return nil }
         return TailRemoteBackend.host(from: address) ?? (useDetectedTailRemote ? detectedHost : nil)
     }
 
-    public var isTailRemote: Bool { original.backendID == BackendID.tailRemote || tailRemoteHost != nil }
+    public var isTailRemote: Bool { editingTailRemote ? useDetectedTailRemote : tailRemoteHost != nil }
 
     public var isAddressValid: Bool {
         isTailRemote ? tailRemoteHost != nil : ParsedAddress(address) != nil
@@ -308,7 +326,7 @@ public final class ComputerEditorModel: Identifiable {
     /// What Automatic shows: what the computer was seen to be, unless the form now has another
     /// address, which may be another machine.
     public var automaticKind: ComputerKind? {
-        if useDetectedTailRemote { return detected?.kind?.replacing(kind) }
+        if useDetectedTailRemote, !editingTailRemote { return detected?.kind?.replacing(kind) }
         return resolved().remoteDesktopRoute == original.remoteDesktopRoute ? kind : nil
     }
 
@@ -433,6 +451,10 @@ public final class ComputerEditorModel: Identifiable {
             result.host = address.trimmingCharacters(in: .whitespaces)
         }
         result.port = enteredPort
+        if editingTailRemote {
+            result.prefersTailRemote = false
+            if result.quality == .dataSaver { result.quality = .adaptive }
+        }
         if isNew, detectedHost != nil, detectedHost == declinedHost { result.prefersTailRemote = false }
         // One that can't be used is only ever saved behind a tunnel, where it is hidden: what was stored stays.
         if awayAddressError == nil { result.awayHost = ParsedAddress(awayAddress)?.host ?? "" }

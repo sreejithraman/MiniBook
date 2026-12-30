@@ -18,6 +18,11 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
         case adaptive
         case dataSaver
         case full
+
+        public init(from decoder: any Decoder) throws {
+            let value = try decoder.singleValueContainer().decode(String.self)
+            self = Self(rawValue: value) ?? .adaptive
+        }
     }
 
     public enum Display: String, Sendable, Hashable, Codable, CaseIterable {
@@ -152,7 +157,8 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
         take(\.passwordProtection.includedInBackups)
         take(\.awayAddress)
         if edited.remoteDesktopRoute != opened.remoteDesktopRoute || edited.awayHost != opened.awayHost {
-            prefersTailRemote = nil
+            prefersTailRemote = opened.backendID == BackendID.tailRemote && edited.backendID == BackendID.appleScreenSharing
+                ? false : nil
         } else if remoteDesktopRoute == opened.remoteDesktopRoute, awayHost == opened.awayHost {
             take(\.prefersTailRemote)
         }
@@ -231,16 +237,21 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
         return NetworkSurroundings.canCheckTailRemote(host) ? host : nil
     }
 
-    /// A separate connection for this session. Keep the login, tunnel and other addresses
-    /// on the saved computer where they belong.
+    /// The desktop connects directly. Files and window lists still need the computer's SSH login.
     func usingTailRemote(on name: String) -> Self {
         var result = self
         result.backendID = BackendID.tailRemote
         result.host = name
         result.port = 7443
-        result.tunnel = .init()
+        if !allowsFittedDisplay { result.display = .remoteDisplays }
+        if !allowsAudio { result.audioEnabled = false }
+        if tunnelServerIsComputer {
+            result.tunnel.host = ""
+            result.tunnel.isEnabled = false
+        } else {
+            result.tunnel = .init()
+        }
         result.awayHost = ""
-        result.username = ""
         result.mode = .automatic
         result.hasSecondaryDisplay = false
         if result.quality == .full { result.quality = .adaptive }
