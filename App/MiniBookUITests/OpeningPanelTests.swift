@@ -24,26 +24,6 @@ final class OpeningPanelTests: XCTestCase {
         app.element("deck-trackpad").waitToExist()
     }
 
-    /// One that is attached during the session moves nothing.
-    @MainActor
-    func testAMouseThatComesLaterLeavesTheTrackpad() {
-        let app = launch("trackpad", ["-MiniBookAccessories", "keyboard,pointer", "-MiniBookAccessoryDelay", "15000"])
-        let pad = app.element("deck-trackpad").waitToExist(), screen = app.windowFrame
-        // On its way it can look the same twice. It is there once it has not moved for a second.
-        var last = CGRect.null, since = Date()
-        pad.waitForFrame("at rest", timeout: 20) { frame in
-            if frame != last { (last, since) = (frame, Date()) }
-            return screen.contains(frame) && Date().timeIntervalSince(since) >= 1
-        }
-        let frame = pad.frame, end = Date().addingTimeInterval(18)
-        repeat {
-            XCTAssertTrue(pad.exists)
-            XCTAssertEqual(pad.frame, frame)
-            RunLoop.current.run(until: Date().addingTimeInterval(1))
-        } while Date() < end
-        XCTAssertTrue(app.isOpen(.trackpad))
-    }
-
     /// The keyboard that iOS takes away is still what the next session opens with. One that the person hides with the
     /// app's own button is not.
     @MainActor

@@ -45,6 +45,7 @@ final class FileDragTests: XCTestCase {
     func testATopHandleLeavesTheDropWellClear() {
         XCUIDevice.shared.orientation = .landscapeLeft
         let app = copyFiles(extra: ["-session.controlsCollapsed", "YES", "-session.controlsEdge", "top", "-session.fullScreen", "YES"])
+        XCTAssertGreaterThan(app.windowFrame.width, app.windowFrame.height, "the interface did not turn")
         app.buttons["expand-controls"].waitToExist()
         app.buttons["transfer-indicator"].waitToExist()
     }
@@ -107,13 +108,15 @@ final class FileDragTests: XCTestCase {
         let app = copyFiles(extra: ["-session.fullScreen", "YES"])
         XCTAssertFalse(app.buttons["title-files"].exists)
         let more = app.buttons["more-menu"].waitToExist()
-        // The copy may finish between letting go of the files and the first look at More.
-        let activity = NSPredicate(format: "value MATCHES %@", #".*(?:(?:1 transfer|2 transfers), [0-9]+% done|2 transfers finished)"#)
-        let shown = XCTNSPredicateExpectation(predicate: activity, object: more)
-        XCTAssertEqual(XCTWaiter().wait(for: [shown], timeout: 10), .completed, "\(more.value ?? "")")
+        XCTAssertTrue(more.waitForValue(containing: "% done"), "\(more.value ?? "")")
+        XCTAssertTrue(more.waitForValue(containing: "2 transfers finished", timeout: 30), "\(more.value ?? "")")
         app.tapSessionControl("open-files")
+        XCTAssertTrue(app.buttons["files-quick-send"].waitToExist().label.contains("To Downloads"))
+        XCTAssertTrue(app.buttons["files-send"].exists)
         expectBothFilesSaved(in: app)
         app.buttons["Done"].tap()
         XCTAssertTrue(app.remoteDisplay.waitForExistence(timeout: 5))
+        // More said how the copies went, above, and stops.
+        XCTAssertTrue(app.wait(15) { more.exists && !(more.value as? String ?? "").contains("transfer") }, "\(more.value ?? "")")
     }
 }

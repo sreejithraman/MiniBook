@@ -16,7 +16,7 @@ regression test when practical. Expand coverage to the callers and platforms tha
 |---|---|
 | One module | Run the affected tests on a Mac, e.g. `Scripts/test.sh --filter SwiftSRTPTests`. Use a test name for a narrower check. |
 | Shared API, session behaviour or build graph | Run `Scripts/test.sh` and build affected clients, including `swift build --product minibookctl` when it consumes the change. |
-| UI or interaction | Exercise the affected flow with simulated data. Check the sizes, input modes and accessibility settings the change affects. Use the full iPhone and iPad suites for broad changes. |
+| UI or interaction | Exercise the affected flow with simulated data. Check the sizes, input modes and accessibility settings the change affects. Run [the UI tests of what changed](Docs/testing.md#ui-tests-and-screenshots) with `Scripts/ui-test.sh --changed main`, and the normal iPhone and iPad suites for broad changes. |
 | Protocol or transport | Test against a scripted peer. Use an authorised live host when end-to-end behaviour depends on it. Follow the [protocol investigation guide](Docs/testing.md#protocol-investigations) to record evidence and open questions. |
 | Native dependency | [Test the candidate archives](Docs/testing.md#native-libraries) and confirm a clean build resolves the published pins. |
 | Documentation, scripts or CI | Check the links, exercise the changed command or use a safe fixture, and validate the affected workflow. |

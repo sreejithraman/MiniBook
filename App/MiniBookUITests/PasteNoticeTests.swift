@@ -28,7 +28,7 @@ final class PasteNoticeTests: XCTestCase {
             let app = paste(read.map { ["-MiniBookClipboardRead", $0] } ?? [])
             notice(title, in: app).waitToExist()
             XCTAssertEqual(app.buttons["banner-settings"].exists, hasSettings, title)
-            XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “”"), "\(app.remoteDisplay.value ?? "")")
+            app.expectRemoteDisplay(staysAt: "typed “”")
             app.terminate()
         }
     }
@@ -38,8 +38,6 @@ final class PasteNoticeTests: XCTestCase {
     func testASlowCopyIsPastedOnce() {
         let app = paste(["-MiniBookClipboardRead", "slow"])
         app.buttons["paste-menu"].tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “Copied elsewhere”"), "\(app.remoteDisplay.value ?? "")")
-        Thread.sleep(forTimeInterval: 2)
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “Copied elsewhere”"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: "typed “Copied elsewhere”", for: 2)
     }
 }

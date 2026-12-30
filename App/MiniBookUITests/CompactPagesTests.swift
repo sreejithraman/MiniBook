@@ -63,7 +63,7 @@ final class CompactPagesTests: XCTestCase {
         app.showInputPanel("Desktop")
         let map = app.element("workspace-map").waitToExist()
         XCTAssertFalse(app.buttons["full-page"].exists)
-        app.buttons["map-show-windows"].waitToExist().tap()
+        app.buttons["map-show-windows"].tapAtRest()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         let window = map.buttons["window-0xc1"].waitToExist(), destination = map.buttons["workspace-4"].waitToExist()
         for id in ["map-menu", "map-apps", "map-fullScreen", "map-float", "map-layout", "map-close"] {
@@ -77,13 +77,13 @@ final class CompactPagesTests: XCTestCase {
 
         window.press(forDuration: 0.1, thenDragTo: destination)
         wait(for: [expectation(for: NSPredicate { _, _ in window.exists && destination.frame.contains(window.frame) }, evaluatedWith: nil)], timeout: 10)
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
         // The trackpad under the map has nothing of a drag that began on the map.
         if pad.exists {
             let pointer = app.remoteDisplay.value as? String
             window.press(forDuration: 0.1, thenDragTo: pad)
             XCTAssertTrue(destination.frame.contains(window.waitToExist().frame))
-            XCTAssertEqual(app.remoteDisplay.value as? String, pointer)
+            XCTAssertTrue(app.remoteDisplay.stays { app.remoteDisplay.value as? String == pointer }, "\(app.remoteDisplay.value ?? "")")
         }
 
         func places() -> [CGRect] { ["control-strip", "remote-picture"].map { app.element($0).frame } }
@@ -100,7 +100,7 @@ final class CompactPagesTests: XCTestCase {
     @MainActor
     func testTheMacsWindowsAndAppNamesAreOnTheWholePage() throws {
         let app = try open("mac-spaces-displays")
-        app.buttons["apps-show"].waitToExist().tap()
+        app.buttons["apps-show"].tapAtRest()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         app.buttons["space-1"].waitToExist()
         app.macApp("com.apple.mail").waitToExist()
@@ -111,7 +111,7 @@ final class CompactPagesTests: XCTestCase {
         let button = app.buttons["full-page"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         button.press(forDuration: 0.05, thenDragTo: button.withOffset(CGVector(dx: -90, dy: 30)))
         XCTAssertFalse(app.buttons["full-page-done"].waitForExistence(timeout: 1))
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: "0 key presses, 0 clicks")
         capture("compact-apps-after-stroke", app)
 
         app.buttons["full-page"].tap()
