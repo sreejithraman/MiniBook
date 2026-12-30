@@ -8,15 +8,60 @@ public import RemoteDesktopCore
 /// Shared by one opening and its redials, including attempts that never deliver a frame.
 final class TailRemoteHistory: Sendable {
     private let sessions = Mutex<Set<String>>([])
-    // The Mac reuses "virtual" as its display ID. Only inherit it within this reconnect chain.
-    private let display = Mutex<String?>(nil)
-    var createdDisplayID: String? {
-        get { display.withLock { $0 } }
-        set { display.withLock { $0 = newValue } }
+    let display: MacDisplayOwnership
+
+    init(display: MacDisplayOwnership = MacDisplayOwnership()) {
+        self.display = display
     }
 
     var ids: Set<String> { sessions.withLock { $0 } }
     func record(_ id: String) { sessions.withLock { _ = $0.insert(id) } }
+}
+
+/// TailRemote reuses the ID "virtual". Only the latest selection may remove it.
+/// A new attempt supersedes an old status check immediately. If DELETE already
+/// started, finish it before checking which displays are still on the Mac.
+actor MacDisplayOwnership {
+    struct Claim: Sendable, Equatable {
+        let origin: URL
+        let id: String
+        let token = UUID()
+    }
+
+    private var current: Claim?
+    private var deletion: Task<Void, Never>?
+
+    func take(on origin: URL) async throws -> Claim? {
+        if let deletion {
+            let (done, signal) = AsyncStream.makeStream(of: Void.self)
+            let deadline = Task {
+                try await Task.sleep(for: .seconds(2))
+                signal.finish()
+            }
+            defer { deadline.cancel() }
+            Task { await deletion.value; signal.finish() }
+            for await _ in done {}
+            try Task.checkCancellation()
+            guard self.deletion == nil else { throw URLError(.timedOut) }
+        }
+        guard let current, current.origin == origin else { return nil }
+        return record(current.id, on: origin)
+    }
+
+    func record(_ id: String?, on origin: URL) -> Claim? {
+        current = id.map { Claim(origin: origin, id: $0) }
+        return current
+    }
+
+    func remove(_ claim: Claim, using action: @escaping @Sendable () async -> Bool) async {
+        guard current == claim, deletion == nil else { return }
+        let task = Task {
+            if await action() { current = nil }
+            deletion = nil
+        }
+        deletion = task
+        await task.value
+    }
 }
 
 public struct TailRemoteBackend: RemoteDesktopBackend {
@@ -35,6 +80,7 @@ public struct TailRemoteBackend: RemoteDesktopBackend {
     private let send: TailRemoteHost.Send
 
     private let retry: TailRemoteHistory?
+    private var previousDisplay: MacDisplayOwnership?
 
     public init() { self.init(send: TailRemoteHost.perform) }
     init(history: TailRemoteHistory? = nil, send: @escaping TailRemoteHost.Send) {
@@ -45,6 +91,13 @@ public struct TailRemoteBackend: RemoteDesktopBackend {
     package static func resuming(_ session: any RemoteSession) -> Self? {
         guard let viewer = session as? TailRemoteSession else { return nil }
         return Self(history: viewer.history, send: viewer.host.send)
+    }
+
+    /// An explicit Reconnect can take over another session. Only display ownership carries over.
+    package func reopening() -> Self {
+        var backend = Self(send: send)
+        backend.previousDisplay = retry?.display ?? previousDisplay
+        return backend
     }
 
     public static func host(from address: String) -> String? {
@@ -81,7 +134,7 @@ public struct TailRemoteBackend: RemoteDesktopBackend {
             request.progress(.reachingHost)
             let host = try TailRemoteHost(endpoint: endpoint, send: send)
             let options = request.options
-            let history = retry ?? TailRemoteHistory()
+            let history = retry ?? TailRemoteHistory(display: previousDisplay ?? MacDisplayOwnership())
             func open(hevc: Bool) async throws -> TailRemoteSession {
                 try Task.checkCancellation()
                 let intent: TailRemoteHost.Intent = retry == nil && session == nil
@@ -97,9 +150,9 @@ public struct TailRemoteBackend: RemoteDesktopBackend {
                     try Task.checkCancellation()
                     viewer = try TailRemoteSession(host: host, platform: selection.platform, audio: options.wantsAudio,
                                                    control: control, hevc: hevc, clipboard: options.wantsClipboard,
-                                                   createdDisplayID: selection.createdDisplayID, history: history)
+                                                   createdDisplay: selection.createdDisplay, history: history)
                 } catch {
-                    if let id = selection.createdDisplayID { await host.removeCreatedDisplay(id, history: history) }
+                    if let claim = selection.createdDisplay { await host.removeCreatedDisplay(claim, history: history) }
                     throw error
                 }
                 session = viewer

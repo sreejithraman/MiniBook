@@ -790,7 +790,7 @@ public final class SessionModel: Identifiable {
     private func beginConnecting(reconnectAttempt: Int?, withoutTunnel: Bool = false) {
         setSkipsTunnel(withoutTunnel)
         if reconnectAttempt == nil {
-            tailRemoteRetry = nil
+            tailRemoteRetry = tailRemoteRetry?.reopening()
             allowsHEVC = true
         } else {
             // An automatic attempt stays quiet, also after one asked for that never came to anything.

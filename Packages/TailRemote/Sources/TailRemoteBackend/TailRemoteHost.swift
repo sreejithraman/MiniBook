@@ -135,7 +135,7 @@ struct TailRemoteHost: Sendable {
             request.httpBody = try JSONEncoder().encode(body)
         } else if delete {
             request.httpMethod = "DELETE"
-            request.timeoutInterval = 3
+            request.timeoutInterval = timeout ?? 3
         }
         let (status, data) = try await send(request)
         struct Interruption: Decodable { let code: String }
@@ -185,13 +185,14 @@ struct TailRemoteHost: Sendable {
     struct Selection: Sendable {
         let platform: Platform
         let display: Display
-        let createdDisplayID: String?
+        let createdDisplay: MacDisplayOwnership.Claim?
     }
 
     func select(
         _ preference: SessionOptions.DisplayPreference, refreshRate: Int = 60, intent: Intent = .userInitiated,
         control: Bool = true, history: TailRemoteHistory = TailRemoteHistory()
     ) async throws -> Selection {
+        var claim = try await history.display.take(on: origin)
         let (platform, status) = try await supportedStatus(control: control)
         if status.sessionLocked == true { throw ConnectionFailure.hostInterruption(.locked) }
         // A transport close can arrive before the session-replaced message.
@@ -199,9 +200,9 @@ struct TailRemoteHost: Sendable {
         if case .retry(let knownIDs) = intent, status.sessions?.contains(where: { !knownIDs.contains($0.id) }) == true {
             throw ConnectionFailure.hostInterruption(.replaced)
         }
-        if let id = history.createdDisplayID,
+        if let id = claim?.id,
            platform != .macos || !status.displays.contains(where: { $0.id == id && $0.isVirtual == true }) {
-            history.createdDisplayID = nil
+            claim = await history.display.record(nil, on: origin)
         }
         if case .virtual(let requests) = preference, let first = requests.first, status.virtualDisplays ?? (platform == .macos) {
             let target = DisplayRequest(first, refreshRate: refreshRate, platform: platform)
@@ -213,12 +214,11 @@ struct TailRemoteHost: Sendable {
                 let display = try JSONDecoder().decode(Display.self, from: data)
                 let created = platform == .macos && display.isVirtual == true
                     && !status.displays.contains { $0.isVirtual == true || $0.id == display.id }
-                if created { history.createdDisplayID = display.id }
-                let ownedID = history.createdDisplayID
+                if created { claim = await history.display.record(display.id, on: origin) }
                 if target.matches(display) {
-                    return Selection(platform: platform, display: display, createdDisplayID: ownedID)
+                    return Selection(platform: platform, display: display, createdDisplay: claim)
                 }
-                if let ownedID { await removeCreatedDisplay(ownedID, history: history) }
+                if let claim { await removeCreatedDisplay(claim, history: history) }
             } catch is VirtualDisplayUnavailable {
                 // Hyprland can advertise virtual displays but reject the requested mode.
             }
@@ -227,7 +227,7 @@ struct TailRemoteHost: Sendable {
         guard let display = physical.first(where: { $0.primary == true }) ?? physical.first else {
             throw ConnectionFailure.unsupportedServer(detail: "TailRemote found no physical display.")
         }
-        return Selection(platform: platform, display: display, createdDisplayID: history.createdDisplayID)
+        return Selection(platform: platform, display: display, createdDisplay: claim)
     }
 
     func offer(sdp: String, display: Display, audio: Bool, stream: TailRemoteStream, hevc: Bool) async throws -> Answer {
@@ -267,8 +267,9 @@ struct TailRemoteHost: Sendable {
         _ = try await self.request("sessions/\(sessionID)/display", body: ["displayId": displayID])
     }
 
-    func removeCreatedDisplay(_ id: String, history: TailRemoteHistory) async {
-        guard id.wholeMatch(of: /[a-zA-Z0-9_-]{1,128}/) != nil else { return }
+    func removeCreatedDisplay(_ claim: MacDisplayOwnership.Claim, history: TailRemoteHistory) async {
+        let id = claim.id
+        guard claim.origin == origin, id.wholeMatch(of: /[a-zA-Z0-9_-]{1,128}/) != nil else { return }
         await Task {
             // A replacement viewer may already be using the Mac's single virtual display.
             guard let data = try? await request("status", timeout: 3),
@@ -276,8 +277,8 @@ struct TailRemoteHost: Sendable {
                   status.platform == "macos", status.sessions?.isEmpty == true,
                   status.displays.contains(where: { $0.id == id && $0.isVirtual == true })
             else { return }
-            if (try? await request("displays/\(id)", delete: true)) != nil {
-                history.createdDisplayID = nil
+            await history.display.remove(claim) {
+                (try? await request("displays/\(id)", delete: true, timeout: 1.5)) != nil
             }
         }.value
     }

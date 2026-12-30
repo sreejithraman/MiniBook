@@ -69,6 +69,103 @@ import Testing
         #expect(!exists.withLock { $0 })
     }
 
+    @Test func manualReconnectCanTakeOverButStillRemovesItsOwnDisplay() async throws {
+        let history = TailRemoteHistory()
+        history.record("old")
+        let calls = Mutex<[String]>([])
+        let backend = TailRemoteBackend(history: history) { request in
+            let display = #"{"id":"virtual","isVirtual":true,"width":800,"height":600,"pixelWidth":800,"pixelHeight":600}"#
+            let path = try #require(request.url?.path)
+            if path == "/api/status" {
+                let count = calls.withLock { $0.count }
+                let extra = count == 0 ? "" : "," + display
+                let sessions = count == 3 ? #"{"id":"other"}"# : ""
+                return (200, Data(#"{"platform":"macos","sessions":[\#(sessions)],"displays":[{"id":"main"}\#(extra)]}"#.utf8))
+            }
+            let count = calls.withLock { $0.append(path); return $0.count }
+            if path == "/api/offer" || count == 3 { throw URLError(.networkConnectionLost) }
+            return (200, Data(display.utf8))
+        }
+        await #expect(throws: ConnectionFailure.self) { try await backend.connect(request) }
+        await #expect(throws: ConnectionFailure.hostInterruption(.replaced)) { try await backend.connect(request) }
+        let manual = backend.reopening()
+        await #expect(throws: ConnectionFailure.self) { try await manual.connect(request) }
+        #expect(calls.withLock { $0 } == Array(repeating: ["/api/displays", "/api/offer", "/api/displays/virtual"], count: 2).flatMap { $0 })
+    }
+
+    @Test(arguments: [true, false])
+    func cleanupCannotDeleteTheDisplayUnderARedial(deleteStarted: Bool) async throws {
+        let history = TailRemoteHistory()
+        let entered = AsyncStream.makeStream(of: Void.self)
+        let resume = AsyncStream.makeStream(of: Void.self)
+        let state = Mutex((exists: false, checks: 0, deletes: 0))
+        let host = try TailRemoteHost(endpoint: endpoint) { request in
+            let display = #"{"id":"virtual","isVirtual":true,"width":800,"height":600,"pixelWidth":800,"pixelHeight":600}"#
+            switch request.url?.path {
+            case "/api/status":
+                let count = state.withLock { $0.checks += 1; return $0.checks }
+                if count == 2 && !deleteStarted {
+                    entered.continuation.finish()
+                    for await _ in resume.stream {}
+                }
+                let extra = state.withLock { $0.exists } ? "," + display : ""
+                return (200, Data(#"{"platform":"macos","sessions":[],"displays":[{"id":"main"}\#(extra)]}"#.utf8))
+            case "/api/displays":
+                state.withLock { $0.exists = true }
+                return (200, Data(display.utf8))
+            default:
+                if deleteStarted && state.withLock({ $0.deletes == 0 }) {
+                    entered.continuation.finish()
+                    for await _ in resume.stream {}
+                }
+                state.withLock { $0.exists = false; $0.deletes += 1 }
+                return (200, Data())
+            }
+        }
+        let preference = request.options.displays
+        let first = try await host.select(preference, history: history)
+        let lease = try #require(first.createdDisplay)
+        let cleanup = Task { await host.removeCreatedDisplay(lease, history: history) }
+        for await _ in entered.stream {}
+        let redial = Task { try await host.select(preference, history: history) }
+        if deleteStarted {
+            try await Task.sleep(for: .milliseconds(100))
+            #expect(state.withLock { $0.checks } == 2)
+        } else {
+            _ = try await redial.value
+        }
+        resume.continuation.finish()
+        await cleanup.value
+        let second = try await redial.value
+        #expect(state.withLock { $0.exists })
+        #expect(state.withLock { $0.deletes } == (deleteStarted ? 1 : 0))
+        let inherited = try #require(second.createdDisplay)
+        await host.removeCreatedDisplay(inherited, history: history)
+        #expect(!state.withLock { $0.exists })
+    }
+
+    @Test func aStalledDeletionCannotHoldOrRaceTheNextAttempt() async throws {
+        let ownership = MacDisplayOwnership()
+        let origin = try #require(TailRemoteBackend.origin(for: endpoint))
+        let claim = try #require(await ownership.record("virtual", on: origin))
+        let entered = AsyncStream.makeStream(of: Void.self)
+        let resume = AsyncStream.makeStream(of: Void.self)
+        let cleanup = Task {
+            await ownership.remove(claim) {
+                entered.continuation.finish()
+                for await _ in resume.stream {}
+                return true
+            }
+        }
+        for await _ in entered.stream {}
+        let start = ContinuousClock.now
+        await #expect(throws: URLError(.timedOut)) { try await ownership.take(on: origin) }
+        resume.continuation.finish()
+        await cleanup.value
+        #expect(start.duration(to: .now) < .seconds(5))
+        #expect(try await ownership.take(on: origin) == nil)
+    }
+
     @Test func anotherRedialRecognizesAllEarlierAttempts() async throws {
         let attempts = Mutex(0)
         let history = TailRemoteHistory()
