@@ -4,7 +4,6 @@
 public import RemoteDesktopCore
 
 public protocol TailRemoteStreamControl: QualityControl {
-    var sessionID: String? { get }
     func setPreset(_ preset: QualityPreset, viewerFPS: Int) async throws
 }
 

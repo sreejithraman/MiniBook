@@ -203,7 +203,7 @@ public final class SessionModel: Identifiable {
     /// The window's screen has said whether it can show HDR at all.
     @ObservationIgnored private var isWindowScreenKnown = false
     @ObservationIgnored private var screenFPS = 60
-    @ObservationIgnored private var reconnectingSessionID: String?
+    @ObservationIgnored private var tailRemoteRetry: TailRemoteBackend?
     @ObservationIgnored private var allowsHEVC = true
     @ObservationIgnored private var streamUpdate: Task<Void, Never>?
     @ObservationIgnored private var appliedQuality: QualityPreset = .adaptive
@@ -771,7 +771,7 @@ public final class SessionModel: Identifiable {
     private func beginConnecting(reconnectAttempt: Int?, withoutTunnel: Bool = false) {
         setSkipsTunnel(withoutTunnel)
         if reconnectAttempt == nil {
-            reconnectingSessionID = nil
+            tailRemoteRetry = nil
             allowsHEVC = true
         } else {
             // An automatic attempt stays quiet, also after one asked for that never came to anything.
@@ -792,6 +792,7 @@ public final class SessionModel: Identifiable {
         let (broker, clock) = (prompts, dependencies.clock)
         let (streams, computerID) = (dependencies.recentStreams, computer.id)
         var ladder = dependencies.ladder
+        if let tailRemoteRetry { ladder.registry.register(tailRemoteRetry) }
         ladder.ownStream = OwnStreamWait(mayBeOwn: { streams.mayLinger(with: computerID, at: clock.uptime) }, clock: clock)
         // Only for someone who has just asked to see the desktop: a poor connection must not keep a locked
         // computer's display on.
@@ -819,7 +820,7 @@ public final class SessionModel: Identifiable {
         let timeToSleep = dependencies.recentSleeps.timeLeft(for: computerID, at: clock.uptime)
         // A Mac on its way to sleep is waited for by the connector instead.
         let departures = dependencies.recentDepartures
-        let followsLastSession = timeToSleep == .zero && !computer.isDemo
+        let followsLastSession = timeToSleep == .zero && !computer.isDemo && computer.backendID != BackendID.tailRemote
         // Not for a redial, which is followed by others.
         if followsLastSession, reconnectAttempt == nil {
             let mayBeMac = kind?.isMac != false
@@ -906,7 +907,6 @@ public final class SessionModel: Identifiable {
             requiresEncryption: requiresEncryption,
             wantsHDR: wantsHDRAtConnect
         )
-        options.reconnectingSessionID = reconnectingSessionID
         options.allowsHEVC = allowsHEVC
         return options
     }
@@ -1285,7 +1285,7 @@ public final class SessionModel: Identifiable {
 
     private func sessionEnded(_ reason: DisconnectReason) {
         guard let session else { return }
-        reconnectingSessionID = (session as? any TailRemoteStreamControl)?.sessionID
+        tailRemoteRetry = TailRemoteBackend.resuming(session)
         if reason == .mediaStalled(.codecChanged) { allowsHEVC = false }
         releaseAllInput(notifyingRemote: false)
         captureThumbnail()
@@ -2297,7 +2297,7 @@ public final class SessionModel: Identifiable {
 
     /// This device is ending the session, and nothing at the computer.
     private func noteDeparture(from session: any RemoteSession) {
-        guard desktopKind == .mac else { return }
+        guard desktopKind == .mac, session.info.backendID != BackendID.tailRemote else { return }
         dependencies.recentDepartures.left(computer.id, mode: session.info.mode, at: dependencies.clock.uptime)
     }
 

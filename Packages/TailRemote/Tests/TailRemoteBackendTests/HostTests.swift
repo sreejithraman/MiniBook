@@ -80,12 +80,12 @@ import Testing
     @Test func automaticReconnectYieldsToAnotherViewerButCanResumeItsOwnSession() async throws {
         let host = try displayHost(status: #"{"platform":"linux","displays":[{"id":"main"}],"sessions":[{"id":"other"}]}"#)
         await #expect(throws: ConnectionFailure.hostInterruption(.replaced)) {
-            try await host.select(.physical(.all), intent: .retry(previousID: "previous"))
+            try await host.select(.physical(.all), intent: .retry(knownIDs: ["previous"]))
         }
         await #expect(throws: ConnectionFailure.hostInterruption(.replaced)) {
-            try await host.select(.physical(.all), intent: .retry(previousID: nil))
+            try await host.select(.physical(.all), intent: .retry(knownIDs: []))
         }
-        #expect(try await host.select(.physical(.all), intent: .retry(previousID: "other")).display.id == "main")
+        #expect(try await host.select(.physical(.all), intent: .retry(knownIDs: ["previous", "other"])).display.id == "main")
         #expect(try await host.select(.physical(.all)).display.id == "main")
     }
 

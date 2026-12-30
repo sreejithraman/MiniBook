@@ -179,7 +179,7 @@ struct TailRemoteHost: Sendable {
     enum Intent {
         case userInitiated
         /// An offer can be superseded even before the host assigns it an ID.
-        case retry(previousID: String?)
+        case retry(knownIDs: Set<String>)
     }
 
     struct Selection: Sendable {
@@ -196,7 +196,7 @@ struct TailRemoteHost: Sendable {
         if status.sessionLocked == true { throw ConnectionFailure.hostInterruption(.locked) }
         // A transport close can arrive before the session-replaced message.
         // Check before changing a display or posting another offer.
-        if case .retry(let previousID) = intent, status.sessions?.contains(where: { $0.id != previousID }) == true {
+        if case .retry(let knownIDs) = intent, status.sessions?.contains(where: { !knownIDs.contains($0.id) }) == true {
             throw ConnectionFailure.hostInterruption(.replaced)
         }
         if case .virtual(let requests) = preference, let first = requests.first, status.virtualDisplays ?? (platform == .macos) {

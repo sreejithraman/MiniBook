@@ -54,6 +54,7 @@ final class TailRemoteSession: NSObject, RemoteSession, InputSink, RTCDataChanne
     private let sink = VideoSink()
     private let host: TailRemoteHost
     private let platform: TailRemoteHost.Platform
+    let history: TailRemoteHistory
     private let createdDisplayID: String?
     private let control: Bool
     private let hevc: Bool
@@ -87,7 +88,9 @@ final class TailRemoteSession: NSObject, RemoteSession, InputSink, RTCDataChanne
     private static let initializeSSL = RTCInitializeSSL()
 
     init(host: TailRemoteHost, platform: TailRemoteHost.Platform, audio: Bool, control: Bool,
-         hevc: Bool = true, clipboard: Bool = false, createdDisplayID: String? = nil) throws {
+         hevc: Bool = true, clipboard: Bool = false, createdDisplayID: String? = nil,
+         history: TailRemoteHistory = TailRemoteHistory()) throws {
+        self.history = history
         self.createdDisplayID = createdDisplayID
         self.platform = platform
         self.clipboard = clipboard && control ? TailRemoteClipboard(host: host) : nil
@@ -153,6 +156,7 @@ final class TailRemoteSession: NSObject, RemoteSession, InputSink, RTCDataChanne
         let stream = TailRemoteStream(quality: options.quality, viewerFPS: viewerFPS, hostFPS: hostFPS)
         let answer = try await host.offer(sdp: localOffer(), display: display, audio: audioTrack != nil,
                                           stream: stream, hevc: hevc)
+        history.record(answer.sessionID)
         shared.withLock {
             $0.hostFPS = hostFPS
             $0.viewerFPS = viewerFPS
@@ -338,7 +342,6 @@ extension TailRemoteSession: DisplayConfiguration {
 }
 
 extension TailRemoteSession: TailRemoteStreamControl {
-    var sessionID: String? { shared.withLock { $0.id } }
     var supportedPresets: [QualityPreset] { [.adaptive, .dataSaver] }
 
     func setPreset(_ preset: QualityPreset) async throws {

@@ -42,6 +42,27 @@ import Testing
         #expect(calls.withLock { $0 } == expected)
     }
 
+    @Test func anotherRedialRecognizesAllEarlierAttempts() async throws {
+        let attempts = Mutex(0)
+        let history = TailRemoteHistory()
+        history.record("first")
+        let backend = TailRemoteBackend(history: history) { request in
+            switch request.url?.path {
+            case "/api/status":
+                let id = attempts.withLock { $0 == 0 ? "first" : "partial" }
+                return (200, Data("{\"platform\":\"linux\",\"displays\":[{\"id\":\"main\"}],\"sessions\":[{\"id\":\"\(id)\"}]}".utf8))
+            case "/api/offer":
+                attempts.withLock { $0 += 1 }
+                return (200, Data(#"{"sessionID":"partial","sdp":"invalid"}"#.utf8))
+            default: return (500, Data())
+            }
+        }
+        for _ in 0..<2 {
+            await #expect(throws: ConnectionFailure.self) { try await backend.connect(request) }
+        }
+        #expect(attempts.withLock { $0 } == 4)
+    }
+
     @Test(arguments: [true, false])
     func abandonedDisplayIsRemovedBeforeFallbackOrCancellation(cancel: Bool) async throws {
         let calls = Mutex<[String]>([])

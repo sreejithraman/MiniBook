@@ -2,7 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import Foundation
+import Synchronization
 public import RemoteDesktopCore
+
+/// Shared by one opening and its redials, including attempts that never deliver a frame.
+final class TailRemoteHistory: Sendable {
+    private let sessions = Mutex<Set<String>>([])
+    var ids: Set<String> { sessions.withLock { $0 } }
+    func record(_ id: String) { sessions.withLock { _ = $0.insert(id) } }
+}
 
 public struct TailRemoteBackend: RemoteDesktopBackend {
     public static let id = "tailremote"
@@ -19,8 +27,18 @@ public struct TailRemoteBackend: RemoteDesktopBackend {
 
     private let send: TailRemoteHost.Send
 
-    public init() { send = TailRemoteHost.perform }
-    init(send: @escaping TailRemoteHost.Send) { self.send = send }
+    private let retry: TailRemoteHistory?
+
+    public init() { self.init(send: TailRemoteHost.perform) }
+    init(history: TailRemoteHistory? = nil, send: @escaping TailRemoteHost.Send) {
+        retry = history
+        self.send = send
+    }
+
+    package static func resuming(_ session: any RemoteSession) -> Self? {
+        guard let viewer = session as? TailRemoteSession else { return nil }
+        return Self(history: viewer.history, send: TailRemoteHost.perform)
+    }
 
     public static func host(from address: String) -> String? {
         let text = address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -56,16 +74,11 @@ public struct TailRemoteBackend: RemoteDesktopBackend {
             request.progress(.reachingHost)
             let host = try TailRemoteHost(endpoint: endpoint, send: send)
             let options = request.options
+            let history = retry ?? TailRemoteHistory()
             func open(hevc: Bool) async throws -> TailRemoteSession {
                 try Task.checkCancellation()
-                let intent: TailRemoteHost.Intent
-                if let session {
-                    intent = .retry(previousID: session.sessionID)
-                } else if let previousID = options.reconnectingSessionID {
-                    intent = .retry(previousID: previousID)
-                } else {
-                    intent = .userInitiated
-                }
+                let intent: TailRemoteHost.Intent = retry == nil && session == nil
+                    ? .userInitiated : .retry(knownIDs: history.ids)
                 let control = options.controlMode == .control
                 let selection = try await host.select(
                     options.displays, refreshRate: options.maximumFramesPerSecond, intent: intent, control: control
@@ -77,7 +90,7 @@ public struct TailRemoteBackend: RemoteDesktopBackend {
                     try Task.checkCancellation()
                     viewer = try TailRemoteSession(host: host, platform: selection.platform, audio: options.wantsAudio,
                                                    control: control, hevc: hevc, clipboard: options.wantsClipboard,
-                                                   createdDisplayID: selection.createdDisplayID)
+                                                   createdDisplayID: selection.createdDisplayID, history: history)
                 } catch {
                     if let id = selection.createdDisplayID { await host.removeCreatedDisplay(id) }
                     throw error

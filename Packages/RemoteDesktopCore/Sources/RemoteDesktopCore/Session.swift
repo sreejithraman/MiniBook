@@ -177,8 +177,6 @@ public struct SessionOptions: Sendable, Hashable {
 
     public var mode: ModePreference
     public var displays: DisplayPreference
-    /// A redial may resume its own host session, but must yield to a newer viewer.
-    public var reconnectingSessionID: String?
     public var allowsHEVC = true
     public var maximumFramesPerSecond: Int
     public var quality: QualityPreset
