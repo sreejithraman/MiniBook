@@ -112,7 +112,8 @@ struct ScreenArrangement {
         screen = SessionLayout.Screen(
             size: size, safe: safe, isFullScreen: isFullScreen, isWindowed: ui.isWindowed, fold: division.map { $0.minX..<$0.maxX }, column: column,
             keyboard: ui.keyboardReaches.reach(in: window, bottomInset: safe.bottom), risen: ui.keyboardHeight(in: window).map { CGFloat($0) },
-            aspect: picture.height > 0 ? CGFloat(picture.width) / CGFloat(picture.height) : 1.6, isLeftToRight: isLeftToRight
+            aspect: picture.height > 0 ? CGFloat(picture.width) / CGFloat(picture.height) : 1.6, isLeftToRight: isLeftToRight,
+            grip: UIDevice.current.userInterfaceIdiom == .pad ? SessionLayout.grip : 0
         )
         contents = session.toolbarContents()
         isShut = column != nil && min(size.width, size.height) < 600

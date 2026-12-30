@@ -20,7 +20,8 @@ private struct Device: Sendable, CustomTestStringConvertible {
          fold: Range<CGFloat>? = nil, covered: [CGRect] = []) {
         self.name = name
         self.covered = covered
-        screen = SessionLayout.Screen(size: CGSize(width: width, height: height), safe: safe, fold: fold, column: column, keyboard: keyboard)
+        screen = SessionLayout.Screen(size: CGSize(width: width, height: height), safe: safe, fold: fold, column: column, keyboard: keyboard,
+                                      grip: name.hasPrefix("iPad") ? SessionLayout.grip : 0)
     }
 
     static let phone = Device("iPhone", 402, 874, safe: ViewInsets(top: 116, bottom: 34), keyboard: 301)
@@ -79,6 +80,9 @@ private extension CGRect {
                         }
                         for covered in device.covered {
                             for part in [whole.slot, whole.keys].compactMap(\.self) { #expect(!part.covers(covered), place) }
+                        }
+                        for x in [device.screen.grip - 100, screen.width - device.screen.grip] {
+                            #expect(!whole.slot.covers(CGRect(x: x, y: screen.height - device.screen.grip, width: 100, height: 100)), place)
                         }
                         if whole.isInColumn {
                             #expect(whole.slot.minX >= (whole.edge == .right ? screen.width - safe.right : 0) && whole.slot.maxX <= (whole.edge == .left ? safe.left : screen.width), place)

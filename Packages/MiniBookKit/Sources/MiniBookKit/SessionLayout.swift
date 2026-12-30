@@ -55,9 +55,12 @@ public struct SessionLayout: Sendable, Hashable {
         /// The desktop's width over its height.
         public var aspect: CGFloat
         public var isLeftToRight: Bool
+        /// The squares in the lower corners with which an iPad's window is resized, also the one that shows nothing. The system
+        /// takes a finger there first.
+        public var grip: CGFloat
 
         public init(size: CGSize, safe: ViewInsets = .zero, isFullScreen: Bool = false, isWindowed: Bool = false, fold: Range<CGFloat>? = nil,
-                    column: Column? = nil, keyboard: CGFloat = 0, risen: CGFloat? = nil, aspect: CGFloat = 1.6, isLeftToRight: Bool = true) {
+                    column: Column? = nil, keyboard: CGFloat = 0, risen: CGFloat? = nil, aspect: CGFloat = 1.6, isLeftToRight: Bool = true, grip: CGFloat = 0) {
             self.size = size
             self.safe = safe
             self.isFullScreen = isFullScreen
@@ -68,6 +71,7 @@ public struct SessionLayout: Sendable, Hashable {
             self.risen = risen.map { max(0, $0) }
             self.aspect = aspect.isFinite && aspect > 0 ? aspect : 1.6
             self.isLeftToRight = isLeftToRight
+            self.grip = grip
         }
 
         /// Panels are beside the desktop, not below it.
@@ -101,6 +105,8 @@ public struct SessionLayout: Sendable, Hashable {
     /// The toolbar across its length, and with the room between it and what is beside it.
     public static let thickness: CGFloat = 52
     static let gap: CGFloat = 8
+    /// As iPadOS 27 has it.
+    public static let grip: CGFloat = 48
     static let depth = thickness + gap
     /// The row of apps with the room around it.
     public static let appRow: CGFloat = 50
@@ -175,7 +181,8 @@ public struct SessionLayout: Sendable, Hashable {
         func sideSpan(to bottom: CGFloat) -> Range<CGFloat> {
             let start = column.map { max($0.free.lowerBound + Self.gap, screen.isFullScreen ? 12 : 0) }
                 ?? max(free.top, Self.gap) + (isWide ? 0 : Self.gap)
-            return start..<max(start, min(bottom, column.map { $0.free.upperBound } ?? bottom))
+            let end = min(bottom, height - screen.grip)
+            return start..<max(start, min(end, column.map { $0.free.upperBound } ?? end))
         }
         if edge.isVertical, sideSpan(to: bottom).length < ToolbarPlan.leastLength(for: contents, withoutKeys: isAcross) {
             edge = .bottom
@@ -249,7 +256,11 @@ public struct SessionLayout: Sendable, Hashable {
         }
 
         if !edge.isVertical {
-            let room = Self.offHinge(free.left..<max(free.left, free.right), of: screen)
+            var room = Self.offHinge(free.left..<max(free.left, free.right), of: screen)
+            if edge == .bottom, free.bottom > height - screen.grip {
+                let start = max(room.lowerBound, screen.grip - 12)
+                room = start..<max(start, min(room.upperBound, width - screen.grip + 12))
+            }
             let most = max(ToolbarPlan.button, room.length - 24)
             plan = .fitting(most, contents: contents)
             let length = min(most, plan.length(of: contents))
