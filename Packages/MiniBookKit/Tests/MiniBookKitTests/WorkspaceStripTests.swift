@@ -1955,6 +1955,20 @@ private final class HeldFiles: FileTransfer {
         #expect(WorkspaceMapLayout.cardsHeight(inDeckOf: 900) == 214)
     }
 
+    @Test func theWorkspacesHaveTheirPageToThemselvesWhereATrackpadWouldBeTooSmall() {
+        func pad(_ deck: Double) -> Double? {
+            WorkspaceMapLayout.workspacesHeight(inDeckOf: deck).flatMap { cards in
+                DeckLayout(in: ViewSize(width: 386, height: deck), mapHeight: cards + WorkspaceMapLayout.rowSpacing + WorkspaceMapLayout.actionsHeight).trackpadRegions.first?.height
+            }
+        }
+        #expect(WorkspaceMapLayout.workspacesHeight(inDeckOf: 215) == nil)
+        #expect(WorkspaceMapLayout.workspacesHeight(inDeckOf: 216) == 166 && pad(216) == nil)
+        #expect(WorkspaceMapLayout.workspacesHeight(inDeckOf: 285) == 235 && pad(285) == nil)
+        #expect(WorkspaceMapLayout.workspacesHeight(inDeckOf: 286) == 166 && pad(286) == 64)
+        #expect(WorkspaceMapLayout.workspacesHeight(inDeckOf: 333) == 197 && pad(333) == 80)
+        #expect(WorkspaceMapLayout.workspacesHeight(inDeckOf: 900) == 214)
+    }
+
     @Test func windowsThatDoNotFitAreBehindTheLastPlace() {
         let card = ViewSize(width: 105, height: 196)
         let few = WorkspaceMapLayout.tiles(for: 3, in: card, isCurrent: false)

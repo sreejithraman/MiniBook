@@ -234,6 +234,8 @@ private struct EqualWidths: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         guard !subviews.isEmpty else { return }
+        // Beside the desktop the gaps give way before a button is narrower than a finger.
+        let gaps = CGFloat(subviews.count - 1), spacing = gaps == 0 ? 0 : min(spacing, max(2, (bounds.width - 44 * CGFloat(subviews.count)) / gaps))
         let width = (bounds.width - spacing * CGFloat(subviews.count - 1)) / CGFloat(subviews.count)
         for (index, view) in subviews.enumerated() {
             view.place(at: CGPoint(x: bounds.minX + CGFloat(index) * (width + spacing), y: bounds.minY), proposal: ProposedViewSize(width: width, height: bounds.height))

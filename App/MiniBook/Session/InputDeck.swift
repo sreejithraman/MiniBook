@@ -240,17 +240,21 @@ private struct DeckPanel: View {
 
     var body: some View {
         GeometryReader { area in
-            let height = area.size.height - (showsRow ? AppRow.height : 0)
             let wantsMap = surface == .trackpad && session.trackpadPage.isAboveTrackpad
             let isApps = session.trackpadPage == .apps
+            // The map says all that the row does, and has its place.
+            let workspacesHeight = wantsMap && !isApps ? WorkspaceMapLayout.workspacesHeight(inDeckOf: area.size.height) : nil
+            let showsRow = showsRow && workspacesHeight == nil
+            let height = area.size.height - (showsRow ? AppRow.height : 0)
             let compactApps = !docked && wantsMap && isApps && WorkspaceMapLayout.cardsHeight(inDeckOf: height) == nil
                 ? DeckLayout.compactAppsHeight(inDeckOf: height) : nil
-            let cardsHeight = !wantsMap ? nil : compactApps ?? (isApps ? spacesHeight(inDeckOf: height) ?? WorkspaceMapLayout.appsHeight(inDeckOf: height)
-                : WorkspaceMapLayout.cardsHeight(inDeckOf: height))
+            let cardsHeight = !wantsMap ? nil : !isApps ? workspacesHeight
+                : compactApps ?? spacesHeight(inDeckOf: height) ?? WorkspaceMapLayout.appsHeight(inDeckOf: height)
             VStack(spacing: AppRow.height - WorkspaceStrip.height) {
                 if showsRow { AppRow(session: session, hasKeys: docked) }
-                touchSurface(cardsHeight: cardsHeight, isCompactApps: compactApps != nil, isShort: wantsMap && cardsHeight == nil && !docked)
+                touchSurface(cardsHeight: cardsHeight, isCompactApps: compactApps != nil, isShort: wantsMap && cardsHeight == nil && !docked, showsRow: showsRow)
             }
+            .animation(reduceMotion ? nil : .controls(), value: workspacesHeight != nil)
         }
         .panelCard(docked: docked, isFlush: isFlush, margins: margins)
         .background {
@@ -267,7 +271,7 @@ private struct DeckPanel: View {
     }
 
     /// What there is a key or a button for between the toolbar and the trackpad.
-    private func commands(on layout: DeckLayout, cardsHeight: Double?) -> Set<SessionCommand> {
+    private func commands(on layout: DeckLayout, cardsHeight: Double?, showsRow: Bool) -> Set<SessionCommand> {
         let context = session.commandContext
         var commands: [SessionCommand] = []
         if showsRow, session.showsWorkspaceStrip {
@@ -288,7 +292,7 @@ private struct DeckPanel: View {
         return Set(commands)
     }
 
-    private func touchSurface(cardsHeight: Double?, isCompactApps: Bool, isShort: Bool) -> some View {
+    private func touchSurface(cardsHeight: Double?, isCompactApps: Bool, isShort: Bool, showsRow: Bool) -> some View {
         GeometryReader { proxy in
             let whole = ViewRect(x: 0, y: 0, width: proxy.size.width, height: proxy.size.height)
             // The strip takes the function row's place. fn and the digits still reach F1 to F12.
@@ -298,7 +302,7 @@ private struct DeckPanel: View {
             let growth = session.uiState.deckTrackpadGrowth
             let showsKeys = surface == .keyboard
             let sharesSurface = showsKeys || cardsHeight != nil
-            let commands = !docked ? [] : self.commands(on: layout, cardsHeight: cardsHeight)
+            let commands = !docked ? [] : self.commands(on: layout, cardsHeight: cardsHeight, showsRow: showsRow)
             let trackpad = sharesSurface ? layout.trackpadRegions : [whole]
             ZStack(alignment: .topLeading) {
                 if sharesSurface {
@@ -321,7 +325,8 @@ private struct DeckPanel: View {
                     }
                     .placed(at: layout.keys)
                     .opacity(1 - growth)
-                    .accessibilityHidden(growth >= 1)
+                    // Said here, "not hidden" would count for more than the panel's own word while More covers it.
+                    .accessibilityHidden(growth >= 1 || session.controls.isMoreOpen)
                     .transition(.opacity)
                     if growth > 0 {
                         TrackpadSurface().opacity(growth)

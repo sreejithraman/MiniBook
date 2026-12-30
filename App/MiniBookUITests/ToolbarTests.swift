@@ -66,7 +66,6 @@ final class ToolbarTests: XCTestCase {
         for (scenario, panel) in [(nil, "mac-apps"), ("omarchy", "workspace-map"), ("vnc", "mac-apps")] {
             let app = XCUIApplication.minibook(scenario: scenario, autoConnect: true)
             app.press(.desktop)
-            let panel = scenario == "omarchy" && !app.element(panel).waitForExistence(timeout: 3) ? "workspace-strip" : panel
             XCTAssertTrue(app.element(panel).waitForExistence(timeout: 5), panel)
             settle()
             app.showInputPanel("Hidden")
@@ -88,10 +87,14 @@ final class ToolbarTests: XCTestCase {
     @MainActor
     func testOmarchysWorkspacesAreOnTopOfEveryPanel() throws {
         let app = connect(scenario: "omarchy")
-        app.press(.desktop)
+        app.press(.trackpad)
         app.buttons["strip-show-windows"].waitToExist().tap()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         XCTAssertTrue(app.buttons["strip-show-windows"].waitForNonExistence(timeout: 10))
+        // The map of them has the row's place.
+        app.press(.desktop)
+        app.element("workspace-map").waitToExist()
+        XCTAssertFalse(app.element("workspace-strip").exists)
         try checkRow(app, first: app.element("workspace-2"), second: app.element("workspace-3"))
     }
 

@@ -36,7 +36,11 @@ public struct WorkspaceMapLayout: Sendable, Hashable {
     static let minimumTrackpad = 96.0
     /// Two rows of cards, each with room for one window above another.
     static let mostHeight = 214.0
-    /// The least height worth showing the map at.
+    /// Two rows of cards whose windows can each be tapped, one in each.
+    static let leastWorkspaces = 2 * (headerHeight + 44 + padding) + spacing
+    /// Under the workspaces the trackpad has this much, or down to ``DeckLayout/minimumPadHeight`` where the cards need it.
+    static let workspacesTrackpad = 80.0
+    /// The least height worth showing a Mac's apps at.
     public static let minimumHeight = 150.0
     /// The row of a card with its number.
     public static let headerHeight = 30.0
@@ -56,7 +60,17 @@ public struct WorkspaceMapLayout: Sendable, Hashable {
     /// The room for the sign of a workspace's layout after its number.
     public static let layoutWidth = 14.0
 
-    /// The height of the cards on a deck this tall, or `nil` where there is no room for them with
+    /// The height of an Omarchy desktop's workspaces on a deck this tall. On a short one they and their buttons have all of
+    /// it, without a trackpad. `nil` where not even those fit.
+    public static func workspacesHeight(inDeckOf height: Double) -> Double? {
+        let room = height - actionsHeight - rowSpacing
+        guard room >= leastWorkspaces else { return nil }
+        let beside = room - rowSpacing
+        guard beside - DeckLayout.minimumPadHeight >= leastWorkspaces else { return room }
+        return min(mostHeight, max(leastWorkspaces, beside - workspacesTrackpad))
+    }
+
+    /// The height of a Mac's apps on a deck this tall, or `nil` where there is no room for them with
     /// their buttons and a trackpad.
     public static func cardsHeight(inDeckOf height: Double) -> Double? {
         height >= minimumDeckHeight ? min(mostHeight, height - belowCards) : nil

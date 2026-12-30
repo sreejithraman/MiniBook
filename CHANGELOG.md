@@ -14,8 +14,9 @@ made from the section for its version, so write entries as plain text for tester
   you switch. Where the toolbar is short, one button stands for all the panels: tap it to open or close the last one,
   or hold it, slide to another and let go. Where the toolbar beside the desktop is too short for your keys while the
   iOS keyboard is up, as on an iPhone Duo on its side, they have a row in the middle above the keyboard.
-- Your Mac's running apps, or your Omarchy workspaces, are now in a row at the top of the trackpad and the apps page,
-  and above the iOS keyboard where there's room. Tap one to switch. This replaces sliding on the apps button.
+- Your Mac's running apps are now in a row at the top of the trackpad and the apps page, and above the iOS keyboard where
+  there's room. Your Omarchy workspaces are too, except on the Workspaces page, whose map shows them all. Tap one to
+  switch. This replaces sliding on the apps button.
 - There's one Paste button. Tap it to paste from this device. Hold it for Login Password and Password…. If iOS asks
   each time, a tip shows the setting that stops it. If pasting is off in Settings, MiniBook says so.
 - More is now a panel of large buttons, in the same place as the keyboard and the trackpad. Tap More again to go back to
@@ -59,7 +60,8 @@ made from the section for its version, so write entries as plain text for tester
   Desktop Only is now called Fit & Hide Controls.
 - MiniBook is better at remembering whether you had the keyboard or the trackpad open. If a mouse is
   connected when a session opens, the trackpad starts hidden.
-- On a small iPhone, Full View opens the whole Apps or Workspaces page.
+- On an upright iPhone, Full View opens the whole Apps page. The Workspaces page has its map and buttons right in the panel,
+  with a trackpad below them where there's room.
 - Signing in now shows which computer or server is asking, and keeps the user name you typed if the password
   was wrong. If the SSH tunnel fails, you can agree to connect once without it. After a dropped connection,
   nothing you type or tap reaches the computer until its new picture is there.

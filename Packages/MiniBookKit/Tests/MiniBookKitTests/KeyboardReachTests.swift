@@ -95,6 +95,38 @@ import Testing
         }
     }
 
+    /// An Omarchy desktop's workspaces and their six buttons are on every iPhone held upright, in a panel as tall as the
+    /// others, on an estimate and with the keyboards measured since. An iPhone with a Home button has no room for a trackpad.
+    @Test(arguments: [(320.0, 568.0, 0.0, 20.0), (375, 667, 0, 20), (375, 812, 34, 50), (393, 852, 34, 59), (402, 874, 34, 62),
+                      (430, 932, 34, 59), (440, 956, 34, 62)], [0.0, 13, 18, 44])
+    func theMapOfWorkspacesFitsInThePanel(phone: (width: Double, height: Double, bottom: Double, top: Double), taller: Double) throws {
+        let reach = KeyboardReaches.estimate(in: ViewSize(width: phone.width, height: phone.height), bottomInset: phone.bottom) + taller
+        let screen = SessionLayout.Screen(size: CGSize(width: phone.width, height: phone.height), safe: ViewInsets(top: phone.top, bottom: phone.bottom),
+                                          keyboard: reach, risen: reach)
+        let layouts = [SessionLayout.Panel.page, .trackpad, .keyboard].map { SessionLayout(screen, panel: $0, contents: ToolbarContents(), hasAppRow: true) }
+        #expect(Set(layouts.map(\.slot)).count == 1 && Set(layouts.map(\.desktop)).count == 1 && Set(layouts.map(\.panel)).count == 1)
+
+        let deck = try #require(layouts[0].panel).height - 16 - max(0, phone.bottom - 14)
+        let cards = try #require(WorkspaceMapLayout.workspacesHeight(inDeckOf: deck))
+        let size = ViewSize(width: phone.width - 16, height: deck)
+        let layout = DeckLayout(in: size, mapHeight: cards + WorkspaceMapLayout.rowSpacing + WorkspaceMapLayout.actionsHeight)
+        #expect(layout.keys.maxY <= deck + 0.01)
+        if let pad = layout.trackpadRegions.first {
+            #expect(pad.height >= DeckLayout.minimumPadHeight && abs(pad.maxY - deck) < 0.01 && pad.minY >= layout.keys.maxY)
+        } else {
+            #expect(phone.bottom == 0 && abs(layout.keys.maxY - deck) < 0.01)
+        }
+        #expect(phone.bottom == 0 || layout.trackpadRegions.first.map { $0.height >= 80 } == true)
+        #expect((size.width - 5 * 2) / 6 >= 44)
+        let map = WorkspaceMapLayout(workspaces: Array(1...5), current: 1, empty: [4, 5], in: ViewSize(width: size.width, height: cards))
+        #expect(map.cards.count == 5)
+        for card in map.cards {
+            #expect(card.frame.width >= 44 && card.frame.height >= 44 && card.frame.maxY <= cards + 0.01)
+            let tiles = WorkspaceMapLayout.tiles(for: 1, in: card.frame.size, isCurrent: card.workspace == 1)
+            #expect(tiles.frames.allSatisfy { $0.height >= 44 })
+        }
+    }
+
     /// Until iOS has said how far up it goes on the other screen, what the last one had moves nothing there.
     @MainActor @Test func aHeightFromBeforeTheFoldIsNotUsedAfterIt() throws {
         let model = try Fixture().makeModel()
