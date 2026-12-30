@@ -9,26 +9,56 @@ import Synchronization
 @preconcurrency import WebRTC
 
 /// WebRTC delivers decoded H.264 as NV12. The shared Metal renderer takes BGRA.
-private final class VideoSink: NSObject, RTCVideoRenderer {
+final class VideoSink: NSObject, RTCVideoRenderer {
     weak var session: TailRemoteSession?
     private let context = CIContext(options: [.cacheIntermediates: false])
+
+    private struct Picture: Sendable {
+        let pixels: CVReadOnlyPixelBuffer
+        let size: PixelSize
+    }
+
+    // Serialize resume with the video callback so a cached picture never overwrites a newer one.
+    private let pending = Mutex<Picture?>(nil)
 
     func setSize(_ size: CGSize) {}
 
     func renderFrame(_ frame: RTCVideoFrame?) {
-        guard let session, session.state == .connected,
-              let frame, let buffer = frame.buffer as? RTCCVPixelBuffer else { return }
-        let size = PixelSize(width: Int(frame.width), height: Int(frame.height))
-        if CVPixelBufferGetPixelFormatType(buffer.pixelBuffer) == kCVPixelFormatType_32BGRA {
-            session.publish(CVReadOnlyPixelBuffer(unsafeBuffer: buffer.pixelBuffer), size: size)
-            return
+        guard let frame, let buffer = frame.buffer as? RTCCVPixelBuffer else { return }
+        let picture = Picture(pixels: CVReadOnlyPixelBuffer(unsafeBuffer: buffer.pixelBuffer),
+                              size: PixelSize(width: Int(frame.width), height: Int(frame.height)))
+        pending.withLock { cached in
+            guard let session else { return }
+            cached = picture
+            if session.state == .connected {
+                publish(picture, to: session)
+                cached = nil
+            }
         }
-        var output: CVPixelBuffer?
-        let attributes = [kCVPixelBufferMetalCompatibilityKey: true] as CFDictionary
-        guard CVPixelBufferCreate(nil, size.width, size.height, kCVPixelFormatType_32BGRA, attributes, &output) == kCVReturnSuccess,
-              let output else { return }
-        context.render(CIImage(cvPixelBuffer: buffer.pixelBuffer), to: output)
-        session.publish(.adopting(output), size: size)
+    }
+
+    func resume() {
+        pending.withLock { cached in
+            guard let session, session.state == .connected, let picture = cached else { return }
+            publish(picture, to: session)
+            cached = nil
+        }
+    }
+
+    private func publish(_ picture: Picture, to session: TailRemoteSession) {
+        let size = picture.size
+        picture.pixels.withUnsafeBuffer { buffer in
+            if CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_32BGRA {
+                session.publish(picture.pixels, size: size)
+                return
+            }
+            var output: CVPixelBuffer?
+            let attributes = [kCVPixelBufferMetalCompatibilityKey: true] as CFDictionary
+            guard CVPixelBufferCreate(nil, size.width, size.height, kCVPixelFormatType_32BGRA, attributes, &output) == kCVReturnSuccess,
+                  let output else { return }
+            context.render(CIImage(cvPixelBuffer: buffer), to: output)
+            session.publish(.adopting(output), size: size)
+        }
     }
 }
 
@@ -51,7 +81,7 @@ final class TailRemoteSession: NSObject, RemoteSession, InputSink, RTCDataChanne
     private let peer: RTCPeerConnection
     private let audioTrack: RTCAudioTrack?
     private let track: RTCVideoTrack
-    private let sink = VideoSink()
+    let sink = VideoSink()
     private let host: TailRemoteHost
     private let platform: TailRemoteHost.Platform
     let history: TailRemoteHistory
@@ -263,6 +293,7 @@ final class TailRemoteSession: NSObject, RemoteSession, InputSink, RTCDataChanne
 
     func resume() async {
         transition(from: .suspended, to: .connected)
+        sink.resume()
         audioTrack?.isEnabled = true
     }
 

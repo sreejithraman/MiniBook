@@ -44,16 +44,29 @@ final class TailRemoteVideoDecoderFactory: RTCDefaultVideoDecoderFactory {
 
 /// WebRTC assembles RTP packets into Annex B access units. VideoToolbox returns
 /// Metal-compatible BGRA, so the renderer can use the decoded surface directly.
-private final class HEVCDecoder: NSObject, RTCVideoDecoder {
-    private final class Receiver: Sendable {
+final class HEVCDecoder: NSObject, RTCVideoDecoder {
+    final class Receiver: Sendable {
         // WebRTC registers a callback on its decode queue and accepts frames on the VT output thread.
         private struct Callback: @unchecked Sendable { let send: RTCVideoDecoderCallback }
         private let callback = Mutex<Callback?>(nil)
 
         func set(_ value: RTCVideoDecoderCallback?) { callback.withLock { $0 = value.map(Callback.init) } }
 
+        private let failed = Mutex(false)
+
+        func takeFailure() -> Bool {
+            failed.withLock { pending in
+                defer { pending = false }
+                return pending
+            }
+        }
+
         func deliver(_ result: Result<DecodedPicture, VideoDecoderError>) {
-            guard case .success(let picture) = result, let target = callback.withLock({ $0 }) else { return }
+            guard case .success(let picture) = result else {
+                failed.withLock { $0 = true }
+                return
+            }
+            guard let target = callback.withLock({ $0 }) else { return }
             picture.surface.withUnsafeBuffer { buffer in
                 let frame = RTCVideoFrame(buffer: RTCCVPixelBuffer(pixelBuffer: buffer), rotation: ._0,
                                           timeStampNs: Int64(picture.timestamp) * 1_000_000_000 / 90_000)
@@ -78,6 +91,12 @@ private final class HEVCDecoder: NSObject, RTCVideoDecoder {
 
     func decode(_ image: RTCEncodedImage, missingFrames: Bool, codecSpecificInfo: (any RTCCodecSpecificInfo)?,
                 renderTimeMs: Int64) -> Int {
+        // An asynchronous VideoToolbox error arrives after WebRTC accepted the last frame.
+        // Report it on the decode queue so WebRTC requests a keyframe.
+        if receiver.takeFailure() {
+            decoder.invalidate()
+            return -1
+        }
         let units = AnnexB.nalUnits(in: image.buffer)
         guard !units.isEmpty else { return -1 }
         let picture = EncodedPicture(codec: .hevc, nalUnits: units, isKeyframe: image.frameType == .videoFrameKey,
@@ -86,6 +105,7 @@ private final class HEVCDecoder: NSObject, RTCVideoDecoder {
             try decoder.decode(picture)
             return 0
         } catch {
+            decoder.invalidate()
             return -1
         }
     }

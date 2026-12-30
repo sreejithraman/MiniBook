@@ -9,6 +9,29 @@ import Testing
 @testable import TailRemoteBackend
 
 @Suite struct TailRemoteSessionTests {
+    @Test func resumeShowsTheLastFrameEvenOnAnIdleDesktop() async throws {
+        let host = try TailRemoteHost(endpoint: .init(host: "desk.example.ts.net", port: 7443)) { _ in (200, Data()) }
+        let session = try TailRemoteSession(host: host, platform: .macos, audio: false, control: false)
+        await session.suspend()
+        for width in [32, 64] {
+            var pixels: CVPixelBuffer?
+            try #require(CVPixelBufferCreate(nil, width, 32, kCVPixelFormatType_32BGRA, nil, &pixels) == kCVReturnSuccess)
+            let buffer = RTCCVPixelBuffer(pixelBuffer: try #require(pixels))
+            session.sink.renderFrame(RTCVideoFrame(buffer: buffer, rotation: ._0, timeStampNs: 0))
+        }
+        #expect(session.layout.displays.isEmpty)
+        await session.resume()
+        #expect(session.layout.displays.first?.pixelSize == PixelSize(width: 64, height: 32))
+        await session.disconnect()
+    }
+
+    @Test func asynchronousDecodeFailureRequestsOneReset() {
+        let receiver = HEVCDecoder.Receiver()
+        receiver.deliver(.failure(.decodeFailed(status: -1)))
+        #expect(receiver.takeFailure())
+        #expect(!receiver.takeFailure())
+    }
+
     @Test(arguments: [true, false]) func codecChangeRequestsRecoveryOnlyOnce(hevc: Bool) async throws {
         let host = try TailRemoteHost(endpoint: .init(host: "desk.example.ts.net", port: 7443)) { _ in (200, Data()) }
         let session = try TailRemoteSession(host: host, platform: .linux, audio: false, control: false, hevc: hevc)
