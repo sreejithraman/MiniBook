@@ -130,20 +130,24 @@ import Testing
     }
 
     @MainActor @Test func slowDiscoveryDoesNotDelayScreenSharing() async throws {
-        var fixture = try Fixture()
-        fixture.computer.host = "desk.example.ts.net"
+        var fixture = try Fixture(holdingAttempt: 1)
+        fixture.computer.awayHost = "desk.example.ts.net"
         fixture.repository.save(fixture.computer, now: fixture.clock.now)
         fixture.repository.setKind(.mac, id: fixture.computer.id)
         fixture.network.hasTailscaleAddress = { true }
         let (answers, continuation) = AsyncStream<ComputerKind>.makeStream()
         defer { continuation.finish() }
         fixture.network.tailRemoteKind = { _, _ in await answers.first(where: { _ in true }) }
-        let model = try await fixture.connectedModel()
+        let model = fixture.makeModel()
         defer { model.disconnect() }
-        #expect(fixture.backend.attempts == 1 && model.tailRemoteOffer == nil)
+        model.start()
+        try await waitUntil { fixture.backend.attempts == 1 }
+        #expect(model.tailRemoteOffer == nil)
         continuation.yield(.mac)
         try await waitUntil { fixture.repository.tailRemoteOffers[fixture.computer.id] != nil }
-        #expect(model.phase == .connected && model.tailRemoteOffer == nil)
+        fixture.backend.answerHeldAttempt()
+        try await waitUntil { model.phase == .connected }
+        #expect(model.tailRemoteOffer == nil)
     }
 
     @MainActor @Test func dismissingTheOfferDoesNotChooseOrConnect() async throws {
