@@ -127,7 +127,7 @@ final class ToolbarEditorTests: XCTestCase {
         picture.press(forDuration: 1)
         back(from: "Preview", app)
         app.buttons["close-toolbar-editor"].tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
     }
 
     /// It would have to be recorded again, so taking it off is asked about.
@@ -166,7 +166,7 @@ final class ToolbarEditorTests: XCTestCase {
         XCTAssertTrue(app.element("edit-files").exists)
         app.buttons["close-toolbar-editor"].tap()
 
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: " 0 key presses")
         app.toolbarKey("pinned-files")
         XCTAssertFalse(pinned(app).contains("pinned-system.missionControl"))
         XCTAssertTrue(pinned(app).contains("pinned-key.41"))
@@ -195,9 +195,9 @@ final class ToolbarEditorTests: XCTestCase {
         app.element("edit-\(recorded)").waitToExist()
         app.buttons["close-toolbar-editor"].tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses"))
+        app.expectRemoteDisplay(staysAt: " 0 key presses")
         app.tapPinnedKey(recorded)
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 3 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: " 3 key presses, 0 clicks")
         // The modifiers are up again: a key types.
         try app.requireHardwareKeys()
         app.typeFirstHardwareKey()
@@ -389,10 +389,10 @@ final class ToolbarEditorTests: XCTestCase {
         let key = app.buttons["pinned-key.40"].waitToExist()
         key.press(forDuration: 1.2)
         XCTAssertFalse(app.buttons["close-toolbar-editor"].waitForExistence(timeout: 2))
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: " 0 key presses")
         // A key sent late by the hold would make it two.
         key.tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 1 key press"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: " 1 key presses")
         // The buttons keep their size and stay inside the toolbar.
         let bar = app.element("control-strip").frame.insetBy(dx: -0.5, dy: -0.5)
         for id in ["pinned-key.40", "more-menu", "paste-menu", "collapse-controls"] {

@@ -44,8 +44,8 @@ final class PasteMenuTests: XCTestCase {
         login.tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 passwords"), "\(app.remoteDisplay.value ?? "")")
         // The session's own tally does not spell a password out.
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “”"))
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "0 clipboard sends"))
+        app.expectRemoteDisplay(staysAt: "typed “”")
+        app.expectRemoteDisplay(staysAt: "0 clipboard sends")
     }
 
     @MainActor
@@ -60,14 +60,14 @@ final class PasteMenuTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 passwords"), "\(app.remoteDisplay.value ?? "")")
         XCTAssertTrue(field.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “”"), "none of it went to the remote display as keys: \(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: "typed “”", "none of it went to the remote display as keys")
 
         app.openPaste(.other).tap()
         app.buttons["password-entry-cancel"].waitToExist().tap()
         XCTAssertTrue(field.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.buttons["more-menu"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 passwords"))
+        app.expectRemoteDisplay(staysAt: "1 passwords")
     }
 
     /// The bar above the keyboard has the system's Paste for the clipboard, and More beside it.
@@ -99,7 +99,7 @@ final class PasteMenuTests: XCTestCase {
         guard isOnToolbar else {
             paste.tap()
             XCTAssertTrue(paste.waitForNonExistence(timeout: 5))
-            XCTAssertTrue(app.waitForRemoteDisplay(containing: "0 clipboard sends"))
+            app.expectRemoteDisplay(staysAt: "0 clipboard sends")
             XCTAssertTrue(app.openPaste(.login).isEnabled)
             return
         }

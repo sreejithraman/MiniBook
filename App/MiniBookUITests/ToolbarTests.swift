@@ -58,7 +58,7 @@ final class ToolbarTests: XCTestCase {
             // Three keys at least where they scroll, and otherwise the button for all of them.
             if keys.exists { XCTAssertGreaterThanOrEqual(max(scrolling.width, scrolling.height), 3 * 43.5, "\(edge)") } else { XCTAssertTrue(app.buttons["pinned-keys"].exists, "\(edge)") }
         }
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"))
+        app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
     }
 
     /// The Mac's apps are on top of the apps page and the trackpad, and above the iOS keyboard. More has the computer there.
@@ -128,7 +128,7 @@ final class ToolbarTests: XCTestCase {
         settle()
         app.buttons["panels"].tap()
         app.element("deck-trackpad").waitToExist()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
     }
 
     @MainActor
@@ -151,9 +151,9 @@ final class ToolbarTests: XCTestCase {
         outside.tap()
         XCTAssertTrue(edit.waitForNonExistence(timeout: 5))
         XCTAssertFalse(pages.exists)
-        XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains(" 0 key presses, 0 clicks, 0 secondary clicks"))
+        app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks, 0 secondary clicks")
         outside.tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 1 clicks, 0 secondary clicks"))
+        app.expectRemoteDisplay(staysAt: " 0 key presses, 1 clicks, 0 secondary clicks")
     }
 
     /// Opening the grid and turning its pages sends nothing.
@@ -166,7 +166,7 @@ final class ToolbarTests: XCTestCase {
         button.tap()
         app.buttons["F1–F12"].waitToExist().tap()
         app.buttons["pinned-key.58"].waitToExist()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses"))
+        app.expectRemoteDisplay(staysAt: " 0 key presses")
         app.buttons["More Keys"].tap()
         app.buttons["pinned-key.80"].waitToExist()
         // A tap on the desktop only closes it.
@@ -174,7 +174,7 @@ final class ToolbarTests: XCTestCase {
         button.tap()
         app.buttons["edit-from-shortcuts"].waitToExist().tap()
         app.buttons["close-toolbar-editor"].waitToExist().tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
         // Beside the handle, Shortcuts has the modifiers too, and stays open to show each state of them.
         XCTAssertTrue(app.buttons["close-toolbar-editor"].waitForNonExistence(timeout: 5))
         app.buttons["collapse-controls"].waitToExist().tap()
@@ -240,7 +240,7 @@ final class ToolbarTests: XCTestCase {
             XCTAssertTrue(edit.waitForNonExistence(timeout: 5))
         }
         close()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
         app.typeFirstHardwareKey()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: " 1 key presses"), "\(app.remoteDisplay.value ?? "")")
@@ -252,7 +252,7 @@ final class ToolbarTests: XCTestCase {
         XCTAssertTrue(arrows.firstMatch.waitForExistence(timeout: 5))
         try XCTUnwrap(arrows.allElementsBoundByIndex.last { $0.isHittable }).tap()
         close()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 2 key presses"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: " 2 key presses")
     }
 
     @MainActor
@@ -273,7 +273,7 @@ final class ToolbarTests: XCTestCase {
             app.buttons["expand-controls"].tap()
             app.buttons["collapse-controls"].waitToExist()
         }
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
     }
 
     /// A control that moves the toolbar takes the next touch where it was, for 400 milliseconds.
@@ -294,7 +294,7 @@ final class ToolbarTests: XCTestCase {
             XCTAssertFalse(grid.intersects(strip.frame), "\(edge): \(grid) over \(strip.frame)")
             closeKeys(app)
         }
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
     }
 
     @MainActor
@@ -364,7 +364,8 @@ final class ToolbarTests: XCTestCase {
             XCTAssertFalse(strip.frame.intersects(pad.frame), "\(strip.frame) over \(pad.frame)")
             XCTAssertTrue(app.buttons["more-menu"].isHittable && app.buttons["collapse-controls"].isHittable)
         }
-        XCTAssertEqual(app.toolbarKey("toolbar-command").value as? String, "On for the next key")
+        // Checked at the end: on an iPad the key beside Command can take its tap, and nothing below is left out for that.
+        let turnedCommand = app.toolbarKey("toolbar-command").value as? String
         app.closeKeys()
         // More stays open too, with its way out in reach.
         app.openMoreRows()
@@ -381,7 +382,8 @@ final class ToolbarTests: XCTestCase {
         XCTAssertTrue(app.turnToLandscape())
         settle()
         pad.tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: ", 1 clicks, 0 secondary clicks"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: ", 1 clicks, 0 secondary clicks")
+        XCTAssertEqual(turnedCommand, "On for the next key", "Command after turning")
     }
 
     /// Dragged to the top, whole or as its handle alone, the toolbar leaves a notice clear.
@@ -394,7 +396,7 @@ final class ToolbarTests: XCTestCase {
         app.buttons["collapse-controls"].tap()
         let handle = app.buttons["expand-controls"].waitToExist()
         notice.waitForFrame("under the handle") { $0.minY >= handle.frame.maxY }
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
     }
 
     @MainActor
@@ -409,6 +411,6 @@ final class ToolbarTests: XCTestCase {
         XCTAssertFalse(tip.frame.intersects(strip.frame), "\(tip.frame) over \(strip.frame)")
         tip.buttons["Close"].tap()
         XCTAssertTrue(tip.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: " 0 clicks")
     }
 }

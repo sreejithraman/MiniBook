@@ -595,6 +595,15 @@ extension XCUIApplication {
     func waitForRemoteDisplay(containing text: String, timeout: TimeInterval = 60) -> Bool {
         remoteDisplay.waitForValue(containing: text, timeout: timeout)
     }
+
+    /// What reached the computer comes to `text`, and nothing is added to it: a stray click or key can come a moment late.
+    /// Any check that something was not sent is one of these. One look would pass before the click has come.
+    func expectRemoteDisplay(staysAt text: String, _ message: String = "", timeout: TimeInterval = 15, for seconds: TimeInterval = 1,
+                             file: StaticString = #filePath, line: UInt = #line) {
+        let isThere = remoteDisplay.waitForValue(containing: text, timeout: timeout)
+        let stays = isThere && remoteDisplay.stays(for: seconds) { (remoteDisplay.value as? String)?.contains(text) == true }
+        XCTAssertTrue(stays, "\(message) \(isThere ? "it was" : "it is not") “\(text)”, now: \(remoteDisplay.value ?? "")", file: file, line: line)
+    }
 }
 
 /// XCTest's own waits pause for a second before their first look, and most of the time what they wait for is there already.
@@ -608,6 +617,9 @@ extension XCUIElement {
     @nonobjc func wait<Value: Equatable>(for property: KeyPath<XCUIElement, Value>, toEqual value: Value, timeout: TimeInterval) -> Bool {
         poll(timeout) { exists && self[keyPath: property] == value }
     }
+
+    /// Whether something is so now and at every look for about a second.
+    func stays(for seconds: TimeInterval = 1, _ isTrue: () -> Bool) -> Bool { !poll(seconds) { !isTrue() } }
 
     /// The last look begins no earlier than the time is up, as one look can take the whole wait on a busy Mac.
     private func poll(_ timeout: TimeInterval, _ isTrue: () -> Bool) -> Bool {

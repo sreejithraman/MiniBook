@@ -20,7 +20,7 @@ final class ConnectionQuestionTests: XCTestCase {
         send.tap()
         app.remoteDisplay.waitToExist(30)
         XCTAssertFalse(code.exists)
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “”, 0 key presses, 0 clicks"), "the code is not the desktop's")
+        app.expectRemoteDisplay(staysAt: "typed “”, 0 key presses, 0 clicks", "the code is not the desktop's")
     }
 
     @MainActor

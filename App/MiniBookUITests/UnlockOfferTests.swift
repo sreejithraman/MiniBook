@@ -26,7 +26,7 @@ final class UnlockOfferTests: XCTestCase {
         XCTAssertEqual(unlock.label, "Unlock with Face ID")
         unlock.tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 passwords"), "\(app.remoteDisplay.value ?? "")")
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “”, 1 key presses"), "typed as a password, after Shift and with no Return: \(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: "typed “”, 1 key presses", "typed as a password, after Shift and with no Return")
         XCTAssertTrue(unlock.waitForNonExistence(timeout: 5), "a password went for this request")
     }
 

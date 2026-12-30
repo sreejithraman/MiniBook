@@ -28,7 +28,7 @@ final class MacAppsTests: XCTestCase {
         app.buttons["Quit"].waitToExist().tap()
         XCTAssertTrue(music.waitForNonExistence(timeout: 10))
         // Nothing reached the Mac as keys.
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "0 key presses"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: "0 key presses")
     }
 
     @MainActor

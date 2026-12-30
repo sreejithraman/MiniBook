@@ -30,7 +30,7 @@ final class MacSpacesTests: XCTestCase {
         // Mail is only there, so the Mac goes to it by itself.
         pick("com.apple.mail", window: "window-12", on: first, in: app)
         XCTAssertTrue(first.wait(for: \.isSelected, toEqual: true, timeout: 10))
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 3 key presses"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: " 3 key presses")
     }
 
     /// On an iPad the page stays beside Shortcuts, and iOS gives its cards the tap that closes the popover.
@@ -52,11 +52,11 @@ final class MacSpacesTests: XCTestCase {
         XCTAssertTrue(edit.waitForNonExistence(timeout: 5))
         // As long as the Mac takes to follow a card.
         Thread.sleep(forTimeInterval: 2)
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks", timeout: 5), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks", timeout: 5)
         XCTAssertTrue(first.isSelected && !card.isSelected)
 
         tapFoot(of: card)
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " \(presses) key presses, 0 clicks", timeout: 10), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: " \(presses) key presses, 0 clicks", timeout: 10)
         XCTAssertTrue(card.wait(for: \.isSelected, toEqual: true, timeout: 5))
     }
 

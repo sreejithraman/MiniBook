@@ -32,9 +32,6 @@ final class DictationTests: XCTestCase {
                           "Stop returned after \(elapsed) s. Dictation can finish on its own at \(scriptDuration) s.")
         XCTAssertTrue(app.element("dictation-bar").waitForNonExistence(timeout: 5))
         // A few of the script's steps on, nothing more was typed. That late words never are is `DictationTests`' in the package.
-        Thread.sleep(forTimeInterval: 3)
-        let value = app.remoteDisplay.value as? String ?? ""
-        XCTAssertFalse(value.contains("tomorrow"), value)
-        XCTAssertTrue(value.contains("typed “Meet me at the café”, 0 key presses"), value)
+        app.expectRemoteDisplay(staysAt: "typed “Meet me at the café”, 0 key presses", for: 3)
     }
 }

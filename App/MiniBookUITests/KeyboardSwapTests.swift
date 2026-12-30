@@ -299,7 +299,7 @@ final class KeyboardSwapTests: XCTestCase {
         for place in try path(app).dropFirst(count - 1) {
             XCTAssertEqual(place.width, zoomed, accuracy: 1)
         }
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "0 key presses, 0 clicks"))
+        app.expectRemoteDisplay(staysAt: "0 key presses, 0 clicks")
     }
 
     /// A session that opens with the keyboard asks iOS for it once. Asked again on the way, as when the keys above it

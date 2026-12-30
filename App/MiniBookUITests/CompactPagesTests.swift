@@ -100,7 +100,7 @@ final class CompactPagesTests: XCTestCase {
         let button = app.buttons["full-page"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         button.press(forDuration: 0.05, thenDragTo: button.withOffset(CGVector(dx: -90, dy: 30)))
         XCTAssertFalse(app.buttons["full-page-done"].waitForExistence(timeout: 1))
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: "0 key presses, 0 clicks")
         capture("compact-apps-after-stroke", app)
 
         app.buttons["full-page"].tap()

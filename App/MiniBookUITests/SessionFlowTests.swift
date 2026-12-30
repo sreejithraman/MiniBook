@@ -65,7 +65,7 @@ final class SessionFlowTests: XCTestCase {
         app.remoteDisplay.pinch(withScale: 2.5, velocity: 2)
         let predicate = NSPredicate(format: "value != %@", before)
         XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: app.remoteDisplay)], timeout: 10), .completed)
-        XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains("1 clicks"), "a pinch must not click")
+        app.expectRemoteDisplay(staysAt: "1 clicks", "a pinch must not click")
 
         app.tapSessionControl("toggle-input-mode")
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "trackpad mode"))
@@ -116,7 +116,7 @@ final class SessionFlowTests: XCTestCase {
         app.buttons["Connect"].tap()
         app.remoteDisplay.waitToExist()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “”, 0 key presses, 0 clicks"))
+        app.expectRemoteDisplay(staysAt: "typed “”, 0 key presses, 0 clicks")
     }
 
     @MainActor
@@ -294,7 +294,7 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: fitted))
         zoom.tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: chosen))
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "0 clicks, 0 secondary clicks"))
+        app.expectRemoteDisplay(staysAt: "0 clicks, 0 secondary clicks")
         // With one display and no monitor, there are no displays to choose, and More leaves them out.
         app.buttons["more-menu"].tap()
         app.buttons["Disconnect"].waitToExist()
@@ -377,7 +377,8 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertEqual(strip.frame, place)
         app.closeMore()
         XCTAssertTrue(key.waitForExistence(timeout: 10))
-        XCTAssertTrue(strip.wait(for: \.frame, toEqual: place, timeout: 5))
+        strip.waitForFrame("where it was") { $0 == place }
+        XCTAssertTrue(strip.stays { strip.frame == place }, "\(strip.frame) and not \(place)")
         check("More closed")
         app.buttons["paste-menu"].press(forDuration: 0.8)
         app.pasteItem(.other).waitToExist()
@@ -387,7 +388,7 @@ final class SessionFlowTests: XCTestCase {
         app.element("shortcut-pages").waitToExist()
         check("the keys")
         app.closeKeys()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
     }
 
     @MainActor
@@ -397,7 +398,7 @@ final class SessionFlowTests: XCTestCase {
         let workspace = app.buttons["workspace-2"].waitToExist()
         let start = app.element("deck-trackpad").waitToExist().coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: workspace.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: "0 key presses, 0 clicks")
         // With the finger up the map is a map again.
         XCTAssertTrue(workspace.waitToExist().isHittable)
         workspace.tap()
@@ -416,7 +417,7 @@ final class SessionFlowTests: XCTestCase {
         app.buttons["cancel-text"].tap()
         app.buttons["Discard Draft"].waitToExist().tap()
         XCTAssertTrue(draft.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “”, 0 key presses, 0 clicks"))
+        app.expectRemoteDisplay(staysAt: "typed “”, 0 key presses, 0 clicks")
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
         XCTAssertFalse(draft.exists, "once is enough")
         app.press(.keyboard)
@@ -497,7 +498,7 @@ final class SessionFlowTests: XCTestCase {
         app.noteWhatShows(["delete", "control-strip"])
         let verbatim = "Teh  cafe's -- \"é\" 😀日本"
         app.typeText(verbatim)
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “\(verbatim)”, 0 key presses"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: "typed “\(verbatim)”, 0 key presses")
         let delete = app.keyboards.keys["delete"].firstMatch.waitToExist()
         // Keys of a keyboard that is off the screen are still there to be found.
         delete.waitForFrame("on screen after typing") { app.windowFrame.insetBy(dx: -1, dy: -1).contains($0) }
@@ -537,7 +538,7 @@ final class SessionFlowTests: XCTestCase {
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: isAcross ? -30 : 0, dy: isAcross ? 0 : -30)), withVelocity: .slow, thenHoldForDuration: 0.2)
         XCTAssertEqual(app.toolbarKey("toolbar-control").value as? String, "Off")
         XCTAssertEqual(fixed.map(\.frame), before)
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
     }
 
     /// Waits until the remote display's accessibility value passes the test.
@@ -803,7 +804,7 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.wait(5) { app.isOpen(.keyboard) || app.isOpen(.trackpad) })
         app.typeKey("k", modifierFlags: chord)
         XCTAssertTrue(app.wait(5) { !app.isOpen(.keyboard) && !app.isOpen(.trackpad) })
-        XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains("typed “b”,"), "only the b was typed at the Mac: \(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: "typed “b”,", "only the b was typed at the Mac")
 
         // Any other combination is the Mac's, ⌘ ones included: ⌘W closes a window there, not this session.
         app.typeKey("w", modifierFlags: .command)
@@ -835,7 +836,7 @@ final class SessionFlowTests: XCTestCase {
         app.moveToolbar(to: .top)
         small.tap()
         handle.waitToExist()
-        XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains("0 clicks"))
+        app.expectRemoteDisplay(staysAt: "0 clicks")
         app.disconnectSession()
         app.buttons["computer-Studio Mac"].waitToExist().tap()
         handle.waitToExist()
@@ -852,7 +853,7 @@ final class SessionFlowTests: XCTestCase {
         more.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.15, thenDragTo: app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)))
         Thread.sleep(forTimeInterval: 0.8)
         XCTAssertEqual(strip.frame, place)
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "0 key presses, 0 clicks"))
+        app.expectRemoteDisplay(staysAt: "0 key presses, 0 clicks")
     }
 
     @MainActor
@@ -864,10 +865,10 @@ final class SessionFlowTests: XCTestCase {
         grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
         let handle = app.buttons["expand-controls"].waitToExist()
         XCTAssertTrue(more.waitForNonExistence(timeout: 5))
-        XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains("0 clicks"))
+        app.expectRemoteDisplay(staysAt: "0 clicks")
         handle.tap()
         more.waitToExist()
-        XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains("0 clicks"))
+        app.expectRemoteDisplay(staysAt: "0 clicks")
     }
 
     @MainActor
@@ -877,53 +878,55 @@ final class SessionFlowTests: XCTestCase {
         app.showInputPanel("System Keyboard")
         app.keyboards.firstMatch.waitToExist()
 
+        func counts(_ presses: Int, clicks: Int) -> String { "typed “”, \(presses) key presses, \(clicks) clicks, 0 secondary clicks" }
         func expect(_ presses: Int, clicks: Int = 0, line: UInt = #line) {
-            let counts = "typed “”, \(presses) key presses, \(clicks) clicks, 0 secondary clicks"
-            XCTAssertTrue(app.waitForRemoteDisplay(containing: counts, timeout: 5), "\(app.remoteDisplay.value ?? "")", line: line)
+            XCTAssertTrue(app.waitForRemoteDisplay(containing: counts(presses, clicks: clicks), timeout: 5), "\(app.remoteDisplay.value ?? "")", line: line)
         }
         func value(_ modifier: String) -> String? { app.toolbarKey("toolbar-\(modifier)").value as? String }
         expect(0)
-        app.toolbarKey("toolbar-command").tap()
-        expect(1)
-        XCTAssertTrue(app.toolbarKey("toolbar-command").waitForValue("On for the next key"))
+        app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
+        expect(0, clicks: 1)
+        // The grid's other pages.
+        app.showKeyboardKey("F5", on: "Function Keys").tap()
+        expect(1, clicks: 1)
+        app.showKeyboardKey("Page Down", on: "More Keys").tap()
+        expect(2, clicks: 1)
         app.closeKeys()
-        app.typeText("c")
-        expect(2)
-        XCTAssertEqual(value("command"), "Off")
+        // The counts only grow, so this is for all that came before too.
+        app.expectRemoteDisplay(staysAt: counts(2, clicks: 1))
 
+        // The modifiers last: on an iPad the key beside one can take its tap. What doesn't need them is above.
+        // Held and lifted, one is a press of its own and is not left on.
+        app.toolbarKey("toolbar-command").press(forDuration: 0.8)
+        expect(3, clicks: 1)
+        XCTAssertEqual(value("command"), "Off")
         app.toolbarKey("toolbar-option").tap()
-        expect(3)
+        expect(4, clicks: 1)
         let shift = app.toolbarKey("toolbar-shift")
         shift.tap()
         shift.tap()
-        expect(4)
+        expect(5, clicks: 1)
         XCTAssertTrue(app.toolbarKey("toolbar-option").waitForValue("On for the next key"))
         XCTAssertEqual(value("shift"), "Locked")
         app.tapPinnedKey("key.41")
-        expect(5)
+        expect(6, clicks: 1)
         XCTAssertEqual(value("option"), "Off")
         XCTAssertEqual(value("shift"), "Locked")
         app.toolbarKey("toolbar-shift").tap()
         XCTAssertEqual(value("shift"), "Off")
-        expect(5)
         app.closeKeys()
+        app.expectRemoteDisplay(staysAt: counts(6, clicks: 1))
 
-        app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
-        expect(5, clicks: 1)
-
-        // Held and lifted, a modifier is a press of its own and is not left on.
-        app.toolbarKey("toolbar-command").press(forDuration: 0.8)
-        expect(6, clicks: 1)
-        XCTAssertEqual(value("command"), "Off")
-        // The grid's other pages.
-        app.showKeyboardKey("F5", on: "Function Keys").tap()
+        app.toolbarKey("toolbar-command").tap()
         expect(7, clicks: 1)
-        app.showKeyboardKey("Page Down", on: "More Keys").tap()
-        expect(8, clicks: 1)
+        XCTAssertTrue(app.toolbarKey("toolbar-command").waitForValue("On for the next key"))
         app.closeKeys()
+        app.typeText("c")
         expect(8, clicks: 1)
+        XCTAssertEqual(value("command"), "Off")
+        // Text again, and not a shortcut.
         app.typeText("d")
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “d”"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: "typed “d”, 8 key presses, 1 clicks, 0 secondary clicks")
     }
 
     /// As beside any other panel, a tap on the desktop is a click there.
@@ -935,7 +938,7 @@ final class SessionFlowTests: XCTestCase {
             app.showInputPanel(panel)
             app.openMoreRows()
             app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.3)).tap()
-            XCTAssertTrue(app.waitForRemoteDisplay(containing: ", \(clicks) clicks, 0 secondary clicks"), "\(app.remoteDisplay.value ?? "")")
+            app.expectRemoteDisplay(staysAt: ", \(clicks) clicks, 0 secondary clicks")
             XCTAssertTrue(app.element("more-panel").exists)
             app.closeMore()
         }
@@ -958,7 +961,7 @@ final class SessionFlowTests: XCTestCase {
         (app.ownButton(of: .trackpad) ?? app.buttons["panels"]).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
         app.element("deck-trackpad").waitToExist()
         XCTAssertFalse(app.buttons["paste-clipboard"].exists)
-        XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains("0 clipboard sends"))
+        app.expectRemoteDisplay(staysAt: "0 clipboard sends")
     }
 
     @MainActor
@@ -974,7 +977,7 @@ final class SessionFlowTests: XCTestCase {
         let button = app.ownButton(of: .trackpad) ?? app.buttons["panels"]
         button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
         app.element("deck-trackpad").waitToExist()
-        XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains("0 clicks, 0 secondary clicks"))
+        app.expectRemoteDisplay(staysAt: "0 clicks, 0 secondary clicks")
     }
 
     @MainActor
@@ -987,7 +990,7 @@ final class SessionFlowTests: XCTestCase {
         let button = try XCTUnwrap(app.ownButton(of: .keyboard))
         button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
         XCTAssertTrue(app.element("deck-trackpad").waitForNonExistence(timeout: 5))
-        XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains("0 clicks, 0 secondary clicks"))
+        app.expectRemoteDisplay(staysAt: "0 clicks, 0 secondary clicks")
     }
 
     @MainActor
@@ -1092,19 +1095,19 @@ final class SessionFlowTests: XCTestCase {
         expand.coordinate(withNormalizedOffset: centre).withOffset(CGVector(dx: 0, dy: -20)).tap()
         XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
         XCTAssertTrue(expand.isSelected)
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: ", 1 clicks, 0 secondary clicks"))
+        app.expectRemoteDisplay(staysAt: ", 1 clicks, 0 secondary clicks")
         XCTAssertFalse(keys.isSelected)
         XCTAssertGreaterThan(trackpad.frame.height, smallPad.height)
         XCTAssertLessThanOrEqual(controls.frame.maxY, trackpad.frame.minY)
         // The trackpad alone is the whole deck, and takes a tap there.
         trackpad.tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “a”, 1 key presses, 2 clicks, 0 secondary clicks"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: "typed “a”, 1 key presses, 2 clicks, 0 secondary clicks")
         XCTAssertTrue(keys.isHittable)
         keys.coordinate(withNormalizedOffset: centre).withOffset(CGVector(dx: 0, dy: 20)).tap()
         keyboard.waitToExist()
         XCTAssertTrue(keys.isSelected)
         XCTAssertFalse(expand.isSelected)
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “a”, 1 key presses, 2 clicks, 0 secondary clicks"))
+        app.expectRemoteDisplay(staysAt: "typed “a”, 1 key presses, 2 clicks, 0 secondary clicks")
 
         // The row can be too short for Zoom, and More has its sizes.
         app.tapSessionControl("zoom-presets")
@@ -1160,7 +1163,7 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertEqual(app.buttons["strip-menu"].waitToExist().label, menu.label)
         XCTAssertFalse(app.element("modifier-command-right").exists)
         menu.tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “”, 2 key presses"))
+        app.expectRemoteDisplay(staysAt: "typed “”, 2 key presses")
         XCTAssertEqual(app.element("modifier-command").value as? String, "Off")
         app.buttons["strip-show-windows"].tapAtRest()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
@@ -1468,7 +1471,8 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertFalse(app.buttons["enter-full-screen"].exists)
         XCTAssertTrue(app.remoteDisplay.exists)
         app.showControls()
-        XCTAssertFalse(app.isOpen(.keyboard) || app.isOpen(.trackpad))
+        XCTAssertTrue(app.stays { !app.isOpen(.keyboard) && !app.isOpen(.trackpad) })
+        app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
         app.exitFullScreen()
         app.disconnectSession()
         app.buttons["computer-Studio Mac"].waitToExist()
@@ -1487,13 +1491,13 @@ final class SessionFlowTests: XCTestCase {
         // The pointer goes with the finger, and no key is pressed where it lifts.
         let start = trackpad.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: app.element("mac-key-g").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “a”,"), "\(app.remoteDisplay.value ?? "")")
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: "typed “a”,")
+        app.expectRemoteDisplay(staysAt: " 0 clicks")
         // With the finger up the keys are keys again.
         app.element("mac-key-g").tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “ag”"), "\(app.remoteDisplay.value ?? "")")
         trackpad.tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clicks"))
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “ag”,"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: "typed “ag”,")
     }
 }

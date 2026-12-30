@@ -35,7 +35,7 @@ final class MoreMenuTests: XCTestCase {
             XCTAssertTrue(app.element("more-panel").exists && !app.buttons["more-back"].exists && !app.element("more-reason").exists, id)
             XCTAssertTrue(app.sessionTitle.exists && app.remoteDisplay.exists, id)
         }
-        XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains(" 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
         // A tile can be tapped while the list still counts the finger that dragged it.
         let tile = app.buttons["paste-password-menu"]
         app.moreRow(tile)
@@ -72,7 +72,7 @@ final class MoreMenuTests: XCTestCase {
         XCTAssertTrue(app.whyUnavailable(app.buttons["keyboard-shortcuts"]).contains("Not available"))
         XCTAssertFalse(app.buttons["more-back"].exists)
         app.closeMore()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
         // Small, only the handle is left, whatever was chosen to stay beside it.
         app.buttons["collapse-controls"].waitToExist().tap()
         app.buttons["expand-controls"].waitToExist()
@@ -96,7 +96,7 @@ final class MoreMenuTests: XCTestCase {
         app.typeKey("b", modifierFlags: [])
         // Escape closes it too, but the simulators often lose the one a test presses.
         app.closeMore()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
         // The desktop has the keyboard back.
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
         app.typeFirstHardwareKey()

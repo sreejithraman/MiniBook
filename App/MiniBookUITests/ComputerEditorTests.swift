@@ -100,11 +100,12 @@ final class ComputerEditorTests: XCTestCase {
         let marked = away.value as? String ?? ""
         XCTAssertTrue(marked.contains("1") && !marked.hasSuffix("1"), marked)
 
-        // The row after it, which the keyboard covers on an iPad. Only an iPhone shows here that Connection closes.
+        // The row after it goes. On an iPad the keyboard covers that one, and the arrow says it.
         let mode = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Mode")).firstMatch
-        if UIDevice.current.userInterfaceIdiom == .phone { mode.waitToExist() }
+        let isPhone = UIDevice.current.userInterfaceIdiom == .phone
+        (isPhone ? mode : connection.images["expanded"]).waitToExist()
         connection.tap()
-        XCTAssertTrue(mode.waitForNonExistence(timeout: 5), "Connection closed")
+        XCTAssertTrue(isPhone ? mode.waitForNonExistence(timeout: 5) : connection.images["collapsed"].waitForExistence(timeout: 5), "Connection closed")
         XCTAssertTrue(app.keyboards.firstMatch.exists, "the keyboard stays")
         app.typeText("2")
         XCTAssertEqual(away.value as? String, marked.replacingOccurrences(of: "1", with: "12"), "the caret stays where it was")

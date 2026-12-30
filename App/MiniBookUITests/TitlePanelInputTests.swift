@@ -34,10 +34,10 @@ final class TitlePanelInputTests: XCTestCase {
         pressKeys(in: app)
         XCTAssertTrue(grid.exists)
         app.closeKeys()
-        XCTAssertEqual(tally(app), sent)
+        expectNothingSent(since: sent, in: app)
         XCTAssertTrue(keyboard.frame.intersects(app.windowFrame))
         expectKeysReachTheDesktop(app, showsKeyboard: true)
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 2 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: " 2 key presses, 0 clicks")
     }
 
     @MainActor
@@ -50,7 +50,7 @@ final class TitlePanelInputTests: XCTestCase {
         pressKeys(in: app)
         app.buttons["Done"].tap()
         XCTAssertTrue(app.buttons["Done"].waitForNonExistence(timeout: 5))
-        XCTAssertEqual(tally(app), sent)
+        expectNothingSent(since: sent, in: app)
         expectKeysReachTheDesktop(app, showsKeyboard: false)
 
         for showsKeyboard in [false, true] {
@@ -62,7 +62,7 @@ final class TitlePanelInputTests: XCTestCase {
             pressKeys(in: app)
             cancel.tap()
             XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
-            XCTAssertEqual(tally(app), sentLater)
+            expectNothingSent(since: sentLater, in: app)
             expectKeysReachTheDesktop(app, showsKeyboard: showsKeyboard)
         }
     }
@@ -90,7 +90,7 @@ final class TitlePanelInputTests: XCTestCase {
             XCTAssertTrue(new.exists, "\(second.button) stays open")
             app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.45)).tap()
             XCTAssertTrue(new.waitForNonExistence(timeout: 5), "\(second.button) closes")
-            XCTAssertEqual(tally(app), sent, "\(first.button) to \(second.button), a key at once: \(isQuick)")
+            expectNothingSent(since: sent, "\(first.button) to \(second.button), a key at once: \(isQuick)", in: app)
             expectKeysReachTheDesktop(app, showsKeyboard: showsKeyboard)
         }
     }
@@ -113,7 +113,7 @@ final class TitlePanelInputTests: XCTestCase {
                 XCTAssertTrue(app.element(displays.content).waitForNonExistence(timeout: 5))
                 XCTAssertTrue(app.element(files.content).waitForNonExistence(timeout: 5))
                 XCTAssertFalse(app.element(files.content).waitForExistence(timeout: 1.5), "it stays closed, Escape after \(delay) s")
-                XCTAssertEqual(tally(app), sent)
+                expectNothingSent(since: sent, in: app)
                 expectKeysReachTheDesktop(app, showsKeyboard: showsKeyboard)
                 title.tap()
                 app.element(files.content).waitToExist()
@@ -170,7 +170,7 @@ final class TitlePanelInputTests: XCTestCase {
             XCTAssertTrue(panel.exists, "\(button) stays open")
             app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.45)).tap()
             XCTAssertTrue(panel.waitForNonExistence(timeout: 5), "\(button) closes")
-            XCTAssertEqual(tally(app), sent, button)
+            expectNothingSent(since: sent, button, in: app)
             expectKeysReachTheDesktop(app, showsKeyboard: showsKeyboard)
         }
     }
@@ -191,6 +191,11 @@ final class TitlePanelInputTests: XCTestCase {
     private func tally(_ app: XCUIApplication) -> String {
         let value = app.remoteDisplay.value as? String ?? ""
         return value.range(of: "typed ").map { String(value[$0.lowerBound...]) }?.replacing(/, (has|no) keyboard focus.*/, with: "") ?? value
+    }
+
+    @MainActor
+    private func expectNothingSent(since sent: String, _ message: String = "", in app: XCUIApplication, line: UInt = #line) {
+        XCTAssertTrue(app.remoteDisplay.stays { tally(app) == sent }, "\(message): \(tally(app)) and not \(sent)", line: line)
     }
 
     @MainActor
