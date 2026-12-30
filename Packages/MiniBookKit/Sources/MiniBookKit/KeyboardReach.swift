@@ -98,6 +98,35 @@ extension DeckLayout {
     }
 }
 
+/// What iOS's report of the system keyboard means for a view that fills the window.
+public enum KeyboardReport: Sendable, Equatable {
+    /// Docked, and this far up from the bottom of the view.
+    case up(Double)
+    /// An iPad's, over the desktop.
+    case floating
+    case gone
+    /// Left from before the screen was turned, opened or shut, or come before the view has its new size. While turning, iOS
+    /// takes the keyboard away with such a report and does not always say that it is back.
+    case outdated
+
+    /// Both in the screen's coordinates.
+    public init(frame: ViewRect, isHide: Bool, view: ViewRect, screen: ViewSize, canFloat: Bool) {
+        let isFullWidth = abs(frame.width - screen.width) <= 1
+        // As narrow as an iPhone's. The one from before a turn, which iOS can shrink to the new width, is wider on any iPad.
+        let isSmall = canFloat && frame.width <= 450
+        if view.width > screen.width + 1 || view.height > screen.height + 1 {
+            self = .outdated
+        } else if isHide || frame.height <= 0 || frame.y >= screen.height - 1 {
+            self = frame.width <= 0 || isSmall || isFullWidth && frame.y >= screen.height - 1 ? .gone : .outdated
+        } else if isFullWidth, frame.maxY >= screen.height - 1 {
+            self = frame.y >= view.maxY - 1 ? .gone : .up(view.maxY - max(frame.y, view.y))
+        } else {
+            // One that is undocked is as wide as the screen. The old one ends where the screen did.
+            self = isSmall || canFloat && isFullWidth && abs(frame.maxY - screen.width) > 1 ? .floating : .outdated
+        }
+    }
+}
+
 extension SessionUIState {
     /// `nil` too where the last report is from before the device was turned, opened or shut: that one says nothing here.
     public func keyboardHeight(in window: ViewSize) -> Double? {

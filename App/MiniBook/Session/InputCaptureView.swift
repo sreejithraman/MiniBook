@@ -139,6 +139,9 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     private let emptyInputView = UIView(frame: .zero)
     /// Takes back that there is no keyboard, which iOS also says while one is on its way.
     private var absence: Task<Void, Never>?
+    /// Where iOS last said the keyboard is on the screen. `nil`: away.
+    private var lastKeyboard: CGRect?
+    private var measuredSize = CGSize.zero
     /// A fingerprint of the last hardware key and when it went down, to recognise the same text
     /// arriving a second time through the text-input path.
     private var lastHardwareText: (hash: Int, time: TimeInterval)?
@@ -656,20 +659,44 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     /// last one was, and what iOS reports only puts it right.
     @objc private func keyboardFrameChanged(_ notification: Notification) {
         guard let window, let end = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
-        let keyboard = convert(end, from: window.screen.coordinateSpace)
-        let isHidden = notification.name == UIResponder.keyboardWillHideNotification || keyboard.height <= 0 || keyboard.minY >= bounds.maxY - 1
-        // An iPad's floating keyboard is over the desktop and leaves the toolbar where it is.
-        let isFloating = keyboard.maxY < bounds.maxY - 1 || keyboard.width < bounds.width - 1
-        guard !isHidden, !isFloating else { return expectAbsence(after: isHidden ? .milliseconds(400) : .zero) }
-        absence?.cancel()
-        let reach = bounds.maxY - max(keyboard.minY, bounds.minY)
-        session?.setKeyboardHeight(reach, in: ViewSize(width: bounds.width, height: bounds.height))
-        guard showsSoftwareKeyboard, isFirstResponder else { return }
+        let isHide = notification.name == UIResponder.keyboardWillHideNotification
+        lastKeyboard = isHide || end.height <= 0 ? nil : end
+        guard let reach = measureKeyboard(end, isHide: isHide), showsSoftwareKeyboard, isFirstResponder else { return }
         takeKeyboardForTest()
         // Not one still turning with the device.
-        if notification.name == UIResponder.keyboardDidChangeFrameNotification, abs(keyboard.width - bounds.width) <= 1 {
+        if notification.name == UIResponder.keyboardDidChangeFrameNotification, abs(end.width - bounds.width) <= 1 {
             session?.noteKeyboardReach(reach, in: ViewSize(width: bounds.width, height: bounds.height), bottomInset: window.safeAreaInsets.bottom)
         }
+    }
+
+    /// `end` is on the screen. Says how far up a docked one goes.
+    @discardableResult
+    private func measureKeyboard(_ end: CGRect, isHide: Bool = false) -> Double? {
+        guard let screen = window?.screen else { return nil }
+        let size = ViewSize(width: bounds.width, height: bounds.height), place = convert(bounds, to: screen.coordinateSpace)
+        let report = KeyboardReport(
+            frame: ViewRect(x: end.minX, y: end.minY, width: end.width, height: end.height), isHide: isHide,
+            view: ViewRect(x: place.minX, y: place.minY, width: bounds.width, height: bounds.height),
+            screen: ViewSize(width: screen.bounds.width, height: screen.bounds.height), canFloat: traitCollection.userInterfaceIdiom == .pad
+        )
+        switch report {
+        case .up(let reach):
+            absence?.cancel()
+            session?.setKeyboardHeight(reach, in: size)
+            return reach
+        case .floating: expectAbsence(after: .zero)
+        case .gone: expectAbsence(after: .milliseconds(400))
+        case .outdated: break
+        }
+        return nil
+    }
+
+    /// An iPad tells where the keyboard is before this view has turned with it.
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard surface == .stage, bounds.size != measuredSize else { return }
+        measuredSize = bounds.size
+        if let lastKeyboard { measureKeyboard(lastKeyboard) }
     }
 
     /// Unless a keyboard is reported before then. One that a question or a sheet took away for now keeps its place.

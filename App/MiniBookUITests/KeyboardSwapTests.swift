@@ -345,6 +345,24 @@ final class KeyboardSwapTests: XCTestCase {
         try check("trackpad-after-turn", app, from: keyboard, within: 1)
     }
 
+    /// The toolbar stays above the keyboard however soon the device is turned back.
+    @MainActor
+    func testTurningThereAndBack() throws {
+        let app = try launch()
+        try XCTSkipUnless(app.windowFrame.height > app.windowFrame.width, "only on a device held upright")
+        app.press(.keyboard)
+        XCTAssertTrue(app.wait(5) { app.isOpen(.keyboard) })
+        try requireKeyboard(app, "there-and-back")
+        let old = try places(app, of: ["control-strip"])
+        for turn in 1...4 {
+            XCTAssertTrue(app.turnToLandscape())
+            XCUIDevice.shared.orientation = .portrait
+            app.remoteDisplay.waitForFrame("upright") { $0.height > $0.width }
+            let bar = app.element("control-strip"), top = try XCTUnwrap(old["control-strip"])
+            XCTAssertTrue(app.wait(5) { abs(bar.frame.minY - top) <= 1 }, "turn \(turn): the toolbar is at \(bar.frame.minY), not \(top)")
+        }
+    }
+
     /// The page above the trackpad leaves everything where the keyboard has it, on the smallest phone too, and all of it
     /// can be used. Goes from the page to the keyboard, back, and to the keyboard again.
     @MainActor
