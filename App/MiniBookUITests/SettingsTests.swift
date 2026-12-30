@@ -116,7 +116,7 @@ final class SettingsTests: XCTestCase {
     func testKnownHostsAreCountedAndForgotten() {
         let app = XCUIApplication.minibook(scenario: "mac-apps", autoConnect: true)
         app.press(.desktop)
-        app.buttons["apps-show"].waitToExist().tap()
+        app.buttons["apps-show"].tapAtRest()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         app.macApp("com.apple.mail").waitToExist()
         app.disconnectSession()

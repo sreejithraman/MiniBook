@@ -746,7 +746,7 @@ final class ScreenshotTests: XCTestCase {
     func testWorkspaceMap() {
         capture("52-session-workspace-map", scenario: "omarchy", autoConnect: true) { app in
             app.openWorkspaceMap()
-            app.buttons["map-show-windows"].waitToExist().tap()
+            app.buttons["map-show-windows"].tapAtRest()
             app.buttons["Trust"].firstMatch.waitToExist().tap()
             XCTAssertTrue(app.buttons["Trust"].firstMatch.waitForNonExistence(timeout: 5))
             app.showWorkspaceMap()
@@ -762,7 +762,7 @@ final class ScreenshotTests: XCTestCase {
         ] {
             capture(name, scenario: scenario, autoConnect: true, settle: 1.5) { app in
                 app.openWorkspaceMap()
-                app.buttons["map-show-windows"].waitToExist().tap()
+                app.buttons["map-show-windows"].tapAtRest()
                 app.buttons["Trust"].firstMatch.waitToExist().tap()
                 XCTAssertTrue(app.buttons["Trust"].firstMatch.waitForNonExistence(timeout: 5))
                 app.showWorkspaceMap()
@@ -775,7 +775,7 @@ final class ScreenshotTests: XCTestCase {
         guard UIDevice.current.userInterfaceIdiom == .phone else { return }
         capture("63d-workspace-more-windows", scenario: "omarchy-crowded", autoConnect: true, settle: 1.5) { app in
             app.openWorkspaceMap()
-            app.buttons["map-show-windows"].waitToExist().tap()
+            app.buttons["map-show-windows"].tapAtRest()
             app.buttons["Trust"].firstMatch.waitToExist().tap()
             XCTAssertTrue(app.buttons["Trust"].firstMatch.waitForNonExistence(timeout: 5))
             app.showWorkspaceMap()
@@ -788,7 +788,7 @@ final class ScreenshotTests: XCTestCase {
     func testMacApps() {
         capture("60-session-mac-apps", scenario: "mac-apps", autoConnect: true) { app in
             app.press(.desktop)
-            app.buttons["apps-show"].waitToExist().tap()
+            app.buttons["apps-show"].tapAtRest()
             app.buttons["Trust"].firstMatch.waitToExist().tap()
             app.macApp("com.apple.mail").waitToExist()
         }
@@ -881,7 +881,7 @@ final class ScreenshotTests: XCTestCase {
     @MainActor
     private func showSpaces(of scenario: String, in app: XCUIApplication) {
         app.press(.desktop)
-        app.buttons["apps-show"].waitToExist().tap()
+        app.buttons["apps-show"].tapAtRest()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         app.buttons[scenario != "mac-spaces-backup" && MacSpacesTests.hasSpaces ? "space-1" : "space-next"].waitToExist()
     }
