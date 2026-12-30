@@ -51,9 +51,10 @@ public struct CoveredArea: Sendable, Hashable {
             }
             return nil
         }
-        let isBack = isInFront && wasBehind
+        // What was reported of this screen behind the other app was only provisional.
+        let isBack = isInFront && wasBehind, isNew = before != nil
         (before, wasBehind) = (nil, !isInFront)
-        guard let new, let regions, screen.size == self.screen?.size, !Self.hasTurned(from: regions, to: new) else {
+        guard !isNew, let new, let regions, screen.size == self.screen?.size, !Self.hasTurned(from: regions, to: new) else {
             self = CoveredArea()
             (self.regions, least, self.screen) = (new, new, screen)
             return nil

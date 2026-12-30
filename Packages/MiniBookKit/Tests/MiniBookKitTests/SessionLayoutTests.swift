@@ -488,6 +488,10 @@ private extension CGRect {
         #expect(area.regions == turnedCamera)
         let after = area.report(turnedCamera, on: Self.turned)
         #expect(after == nil && area.regions == turnedCamera && area.least == turnedCamera)
+        // What it said behind the other app may have been without the camera.
+        _ = area.report([], on: shut, isInFront: false)
+        let front = area.report(camera, on: shut)
+        #expect(front == nil && area.regions == camera && area.least == camera)
         // One that starts there has nothing else to go by.
         var new = CoveredArea()
         _ = new.report(turnedCamera, on: Self.turned, isInFront: false)

@@ -246,6 +246,20 @@ public struct ViewportModel: Sendable, Hashable, Codable {
         return pan(by: delta)
     }
 
+    /// What to show on the way here from `start`, with this share of the way left. Only the ends are clamped.
+    public func approached(from start: ViewportModel, left: Double) -> ViewportModel {
+        func between(_ end: Double, _ start: Double) -> Double { end + (start - end) * left }
+        let (end, begin) = (safeAreaInsets, start.safeAreaInsets)
+        var model = self
+        model.inputs.safeAreaInsets = ViewInsets(
+            top: between(end.top, begin.top), left: between(end.left, begin.left),
+            bottom: between(end.bottom, begin.bottom), right: between(end.right, begin.right)
+        )
+        model.scale = between(scale, start.scale)
+        model.origin = ViewPoint(x: between(origin.x, start.origin.x), y: between(origin.y, start.origin.y))
+        return model
+    }
+
     /// How fast the content should move, in points per second, while something is being dragged at
     /// `point`. Non-zero only within `edgeWidth` of an edge of the available area, and only in
     /// directions the content can still move. Feed `velocity × elapsed` to ``pan(by:)``.

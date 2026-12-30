@@ -138,6 +138,94 @@ import Testing
         model.disconnect()
     }
 
+    /// Shows the way to `goal` as an animation does. `until`: cut short there.
+    private func glide(_ model: SessionModel, to goal: ViewInsets, until end: Double = 1) {
+        let start = model.uiState.viewport.safeAreaInsets, size = CGSize(width: 402, height: 874)
+        for step in 0...10 {
+            let part = end * Double(step) / 10
+            func at(_ side: KeyPath<ViewInsets, Double>) -> Double { start[keyPath: side] + (goal[keyPath: side] - start[keyPath: side]) * part }
+            let insets = part == 1 ? goal : ViewInsets(top: at(\.top), left: at(\.left), bottom: at(\.bottom), right: at(\.right))
+            model.stageLayoutChanged(size: size, safeArea: insets, goal: goal, deviceScale: 3)
+            #expect(model.uiState.viewport.safeAreaInsets.distance(to: insets) < 0.01)
+        }
+    }
+
+    /// The desktop glides with the toolbar and the panels, and ends where it would have without the way there.
+    @Test func aZoomedDesktopEndsAtTheSamePlaceHoweverItGetsThere() async throws {
+        let model = try await Fixture().connectedModel()
+        defer { model.disconnect() }
+        model.setInputMode(.trackpad)
+        let size = CGSize(width: 402, height: 874)
+        let places: [ViewInsets] = [
+            .init(top: 60, bottom: 70), .init(top: 60, bottom: 400), .init(top: 110, bottom: 20),
+            .init(top: 60, left: 50, bottom: 350), .init(top: 60, bottom: 20, right: 50),
+        ]
+        for start in places {
+            for goal in places where goal != start {
+                for (zoom, shift, spot) in [(1.6, 0.0, 0.5), (2.9, -300, 0.95), (4, -900, 0.05), (4, 900, 0.95), (1, 0, 0.5)] {
+                    model.stageLayoutChanged(size: size, safeArea: start, deviceScale: 3)
+                    let content = model.uiState.viewport.contentSize
+                    model.uiState.pointer = PixelPoint(x: Double(content.width) * spot, y: Double(content.height) * spot)
+                    model.uiState.viewport.setMode(.fit)
+                    if zoom > 1 {
+                        model.uiState.viewport.setScale(model.uiState.viewport.fitScale * zoom, around: ViewPoint(x: 200, y: 400))
+                        model.uiState.viewport.pan(by: ViewVector(dx: shift, dy: shift))
+                    }
+                    let before = model.uiState.viewport
+                    model.stageLayoutChanged(size: size, safeArea: goal, deviceScale: 3)
+                    let atOnce = model.uiState.viewport
+
+                    model.uiState.viewport = before
+                    glide(model, to: goal)
+                    #expect(model.uiState.viewport == atOnce)
+
+                    // Another change on the way ends where the two would have, one after the other.
+                    model.stageLayoutChanged(size: size, safeArea: start, deviceScale: 3)
+                    let back = model.uiState.viewport
+                    model.uiState.viewport = before
+                    glide(model, to: goal, until: 0.6)
+                    glide(model, to: start)
+                    #expect(model.uiState.viewport == back)
+                }
+            }
+        }
+    }
+
+    @Test func aTapOnAMovingDesktopLandsWhereItIsSeen() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        model.stageLayoutChanged(size: CGSize(width: 402, height: 874), safeArea: .init(top: 60, bottom: 20), deviceScale: 3)
+        glide(model, to: .init(top: 60, bottom: 400), until: 0.5)
+        let shown = model.uiState.viewport
+        let spot = ViewPoint(x: 130, y: shown.contentFrame.y + shown.contentFrame.height / 3)
+        for samples in tap(at: spot, time: 3) { model.handleTouches(samples, on: .stage) }
+        glide(model, to: .init(top: 60, bottom: 400))
+        let down = try #require(fixture.backend.sessions[0].receivedInput.compactMap(\.pointer).first { $0.buttons == .primary })
+        let expected = shown.remotePoint(for: spot)
+        #expect(abs(down.position.x - expected.x) < 1 && abs(down.position.y - expected.y) < 1)
+    }
+
+    /// What moves the desktop meanwhile keeps its say, and the pointer stays in sight of where the desktop ends.
+    @Test func theDesktopCanBeZoomedAndThePointerMovedOnTheWay() async throws {
+        let model = try await Fixture().connectedModel()
+        defer { model.disconnect() }
+        model.setInputMode(.trackpad)
+        model.stageLayoutChanged(size: CGSize(width: 402, height: 874), safeArea: .init(top: 60, bottom: 20), deviceScale: 3)
+        model.zoomFromTrackpad(to: model.uiState.viewport.fitScale * 2.5)
+        let goal = ViewInsets(top: 60, bottom: 400)
+        glide(model, to: goal, until: 0.5)
+        let scale = model.uiState.viewport.scale * 1.2
+        model.zoomFromTrackpad(to: scale)
+        glide(model, to: goal, until: 0.5)
+        let low = model.uiState.viewport.availableRect
+        model.uiState.pointer = model.uiState.viewport.remotePoint(for: ViewPoint(x: low.midX, y: low.maxY - 1))
+        glide(model, to: goal)
+        let end = model.uiState.viewport, pointer = end.viewPoint(for: model.uiState.pointer)
+        #expect(abs(end.scale - scale) < 0.0001)
+        #expect(end.safeAreaInsets == goal && pointer.y <= end.availableRect.maxY && pointer.y >= end.availableRect.minY)
+    }
+
     @Test func theZoomSliderHoldsOnToFitAndActualSize() async throws {
         let model = try await Fixture().connectedModel()
         defer { model.disconnect() }

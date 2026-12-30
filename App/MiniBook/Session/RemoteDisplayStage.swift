@@ -241,10 +241,11 @@ struct RemoteDisplayStage: View {
             }
             .background {
                 // The renderer draws the desktop where it is told to, so each step of the way is told.
-                StageLayout(session: session, size: size, scale: displayScale, insets: picture)
+                StageLayout(session: session, size: size, scale: displayScale, goal: picture, insets: picture)
                     .animation(reduceMotion ? nil : .controls(), value: picture)
-                    // Turned or opened, it is another stage.
+                    // Turned or opened, it is another stage, and the one before has no more to say.
                     .id(size)
+                    .transition(.identity)
             }
         }
         // The keyboard must not resize the stage; the viewport model slides the desktop instead.
@@ -258,6 +259,7 @@ private struct StageLayout: View, Animatable {
     let session: SessionModel
     let size: CGSize
     let scale: CGFloat
+    let goal: ViewInsets
     var insets: ViewInsets
 
     nonisolated var animatableData: AnimatablePair<AnimatablePair<Double, Double>, AnimatablePair<Double, Double>> {
@@ -268,12 +270,13 @@ private struct StageLayout: View, Animatable {
     private struct Metrics: Equatable {
         var size: CGSize
         var insets: ViewInsets
+        var goal: ViewInsets
         var scale: CGFloat
     }
 
     var body: some View {
-        Color.clear.onChange(of: Metrics(size: size, insets: insets, scale: scale), initial: true) { _, new in
-            session.stageLayoutChanged(size: new.size, safeArea: new.insets, deviceScale: new.scale)
+        Color.clear.onChange(of: Metrics(size: size, insets: insets, goal: goal, scale: scale), initial: true) { _, new in
+            session.stageLayoutChanged(size: new.size, safeArea: new.insets, goal: new.goal, deviceScale: new.scale)
         }
     }
 }

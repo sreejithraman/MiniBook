@@ -160,7 +160,7 @@ final class KeyboardSwapTests: XCTestCase {
         let width = try safeWindow(app).width
         XCTAssertEqual(dismissing ? end.width : start.width, width, accuracy: 1, name)
         for place in way {
-            XCTAssertEqual(place.width, min(width, place.room * 2560 / 1600), accuracy: 1, "\(name): Fit on the way")
+            XCTAssertLessThanOrEqual(place.width, min(width, place.room * 2560 / 1600) + 1, "\(name): inside its room on the way")
             if abs(start.width - end.width) <= 1 {
                 XCTAssertEqual(place.width, start.width, accuracy: 1, "\(name): the desktop's scale on the way")
             }

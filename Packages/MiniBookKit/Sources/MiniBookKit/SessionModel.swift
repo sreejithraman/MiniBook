@@ -338,6 +338,8 @@ public final class SessionModel: Identifiable {
     /// Touch mode, when the remote machine takes fingers as they are: it stands in for
     /// `touchInterpreter`.
     @ObservationIgnored private var directTouch: DirectTouchInterpreter?
+    /// The desktop on its way to make room: where it ends, and what was last shown of the way.
+    @ObservationIgnored private var stageMove: (end: ViewportModel, shown: ViewportModel, pointer: PixelPoint)?
     @ObservationIgnored var stageTrackpad = TrackpadInterpreter(zoomAnchor: .touchCentroid)
     @ObservationIgnored var deckTrackpad = TrackpadInterpreter(zoomAnchor: .pointer)
     /// Which of the deck's touches type and which are the trackpad's while the Mac keyboard is up.
@@ -3061,15 +3063,26 @@ public final class SessionModel: Identifiable {
 
     /// The stage view's geometry, in its own coordinate space. `safeArea`: what the desktop keeps free of, the toolbar and
     /// the open panel too.
-    public func stageLayoutChanged(size: CGSize, safeArea: ViewInsets, deviceScale: Double) {
-        var viewport = uiState.viewport
-        viewport.viewSize = ViewSize(width: size.width, height: size.height)
-        let isCovered = safeArea != viewport.safeAreaInsets
-        viewport.safeAreaInsets = safeArea
-        viewport.deviceScale = deviceScale
-        guard viewport != uiState.viewport else { return }
+    ///
+    /// `goal` is where an animation of the insets ends. The desktop's own place there is decided once, so it doesn't depend on
+    /// the steps between, and each of them shows it nearer.
+    public func stageLayoutChanged(size: CGSize, safeArea: ViewInsets, goal: ViewInsets? = nil, deviceScale: Double) {
+        let shown = uiState.viewport, goal = goal ?? safeArea
+        // Moved or zoomed on the way, it goes on from there.
+        let last = stageMove.flatMap { $0.shown == shown ? $0 : nil }
+        var end = last?.end ?? shown
+        let isCovered = goal != end.safeAreaInsets
+        end.viewSize = ViewSize(width: size.width, height: size.height)
+        end.safeAreaInsets = goal
+        end.deviceScale = deviceScale
         // A panel that opens over a zoomed desktop leaves the pointer in sight.
-        if isCovered, acceptsInput, uiState.inputMode == .trackpad || deckPage != nil { viewport.reveal(uiState.pointer) }
+        if isCovered || last.map({ $0.pointer != uiState.pointer }) == true, acceptsInput, uiState.inputMode == .trackpad || deckPage != nil {
+            end.reveal(uiState.pointer)
+        }
+        let left = safeArea.distance(to: goal), before = shown.safeAreaInsets.distance(to: goal)
+        let viewport = left > 0 && before > 0 && shown.viewSize == end.viewSize ? end.approached(from: shown, left: min(left / before, 1)) : end
+        stageMove = left > 0 ? (end, viewport, uiState.pointer) : nil
+        guard viewport != shown else { return }
         uiState.viewport = viewport
         pushGeometry()
         paneChanged()
