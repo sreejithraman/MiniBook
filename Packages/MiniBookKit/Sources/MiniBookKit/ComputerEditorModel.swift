@@ -228,7 +228,7 @@ public final class ComputerEditorModel: Identifiable {
     public var isWakeAddressValid: Bool { wakeAddressProblem == nil }
 
     public var canSave: Bool {
-        if isTailRemote { return isAddressValid && password.isEmpty && tunnelPassword.isEmpty && !isSaving }
+        if isTailRemote { return isAddressValid && (!isNew || (password.isEmpty && tunnelPassword.isEmpty)) && !isSaving }
         return isAddressValid && isAwayAddressValid && isPortValid && isTunnelPortValid && isWakeAddressValid && !isSaving
     }
 
@@ -262,7 +262,7 @@ public final class ComputerEditorModel: Identifiable {
 
     /// Shown under the address field once something invalid has been typed.
     public var addressProblem: String? {
-        if isTailRemote && (!password.isEmpty || !tunnelPassword.isEmpty) {
+        if isNew && isTailRemote && (!password.isEmpty || !tunnelPassword.isEmpty) {
             return String(localized: "Clear the passwords before adding a TailRemote host.", bundle: #bundle)
         }
         if (isTailRemote || isNew && address.hasPrefix("https://")) && !isAddressValid {

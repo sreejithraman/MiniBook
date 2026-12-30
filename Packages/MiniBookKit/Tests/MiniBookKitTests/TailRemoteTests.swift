@@ -374,6 +374,21 @@ import Testing
         #expect(unknown == .adaptive)
     }
 
+    @MainActor @Test func editingATailRemoteNameKeepsTheFilesPassword() async throws {
+        let fixture = try Fixture()
+        let computer = fixture.computer.usingTailRemote(on: "desk.example.ts.net")
+        fixture.repository.save(computer, now: fixture.clock.now)
+        let key = SecretKey.sshPassword(for: computer, server: computer.tunnelServer)
+        try fixture.secrets.setSecret("files", for: key)
+        let editor = ComputerEditorModel(configuration: computer, isNew: false, repository: fixture.repository,
+                                         secrets: fixture.secrets, clock: fixture.clock, onSave: {})
+        editor.configuration.name = "Renamed"
+        #expect(editor.addressProblem == nil)
+        #expect(editor.canSave)
+        #expect(await editor.save()?.name == "Renamed")
+        #expect(fixture.secrets.hasSecret(for: key))
+    }
+
     @MainActor @Test func savedHostReopensWithOneProtocolAndNoTunnel() async throws {
         let repository = ComputerRepository(container: try ComputerRepository.makeContainer(inMemory: true))
         let secrets = InMemorySecretStore()
