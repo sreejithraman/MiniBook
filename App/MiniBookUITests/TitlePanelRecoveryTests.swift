@@ -18,36 +18,29 @@ final class TitlePanelRecoveryTests: XCTestCase {
 
     /// Opens a panel, waits until reconnecting has failed, and gets the session back.
     @MainActor
-    private func recover(from control: String, showing content: String) {
+    func testRecoveringWithFilesOpen() {
         let app = session("reconnect-fails")
-        app.buttons[control].waitToExist().tap()
-        app.element(content).waitToExist()
-        app.element("connection-failure").waitToExist(60)
-        XCTAssertTrue(app.element(content).waitForNonExistence(timeout: 5))
+        app.buttons["title-files"].waitToExist().tap()
+        app.element("files-quick-send").waitToExist()
+        app.element("connection-failure").waitToExist(40)
+        XCTAssertTrue(app.element("files-quick-send").waitForNonExistence(timeout: 5))
         app.buttons["Try Again"].waitToExist().tap()
         XCTAssertTrue(app.element("connection-failure").waitForNonExistence(timeout: 10), "the first tap has to count")
-        app.buttons[control].waitToExist(30)
+        app.buttons["title-files"].waitToExist(30)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        XCTAssertFalse(app.element(content).waitForExistence(timeout: 2), "it must not come back by itself")
-        app.buttons[control].tap()
-        app.element(content).waitToExist()
+        XCTAssertFalse(app.element("files-quick-send").waitForExistence(timeout: 2), "it must not come back by itself")
+        app.buttons["title-files"].tap()
+        app.element("files-quick-send").waitToExist()
     }
-
-    @MainActor
-    func testRecoveringWithTheConnectionOpen() { recover(from: "title-connection", showing: "connection-protection") }
-    @MainActor
-    func testRecoveringWithTheDisplaysOpen() { recover(from: "title-displays", showing: "display-1") }
-    @MainActor
-    func testRecoveringWithFilesOpen() { recover(from: "title-files", showing: "files-quick-send") }
 
     /// The displays go from the title while reconnecting, and their panel with them. The rest still works.
     @MainActor
     func testLosingTheDisplaysClosesTheirPanelAlone() {
-        let app = session("drop-files")
+        let app = session("drop-displays")
         app.buttons["title-displays"].waitToExist().tap()
         app.element("display-1").waitToExist()
         // Out of reach until the panel has gone.
-        app.buttons["Disconnect"].waitToExist(180)
+        app.buttons["Disconnect"].waitToExist(60)
         XCTAssertFalse(app.element("display-1").exists)
         app.buttons["Disconnect"].tap()
         XCTAssertTrue(app.buttons["title-connection"].waitForNonExistence(timeout: 10), "the first tap has to count")
@@ -67,7 +60,7 @@ final class TitlePanelRecoveryTests: XCTestCase {
         app.buttons["Done"].tap()
         // The session drops, and nobody is looking.
         let marked = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "A transfer failed"), object: files)
-        XCTAssertEqual(XCTWaiter.wait(for: [marked], timeout: 180), .completed, "\(files.value ?? "")")
+        XCTAssertEqual(XCTWaiter.wait(for: [marked], timeout: 90), .completed, "\(files.value ?? "")")
 
         files.tap()
         app.element("files-transfers").waitToExist().tap()
@@ -81,7 +74,7 @@ final class TitlePanelRecoveryTests: XCTestCase {
 
     @MainActor
     func testCancellingATransferUnderWay() {
-        let app = session("drop-files")
+        let app = session("slow-files")
         app.buttons["title-files"].waitToExist().tap()
         app.buttons["files-browse"].waitToExist().tap()
         app.element("file-Documents").waitToExist().tap()

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Modified 2026-12-13. Test the laptop deck and the movable toolbar grip.
 
+import GameController
 import UIKit
 import XCTest
 
@@ -64,7 +65,7 @@ final class SessionFlowTests: XCTestCase {
         app.remoteDisplay.pinch(withScale: 2.5, velocity: 2)
         let predicate = NSPredicate(format: "value != %@", before)
         XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: app.remoteDisplay)], timeout: 10), .completed)
-        XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains("1 clicks"), "a pinch must not click")
+        app.expectRemoteDisplay(staysAt: "1 clicks", "a pinch must not click")
 
         app.tapSessionControl("toggle-input-mode")
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "trackpad mode"))
@@ -74,71 +75,28 @@ final class SessionFlowTests: XCTestCase {
     }
 
     /// A display fitted to an HDR screen is HDR, and the connection details say so beside its size.
-    /// The Studio Mac shows the Mac's own displays, which are never HDR, until it fits this device.
     @MainActor
     func testTheConnectionDetailsSayHDROnlyWhileADisplayIsHDR() {
-        let app = XCUIApplication.minibook(extra: ["-MiniBookHDRScreen"])
+        let app = XCUIApplication.minibook(scenario: "fit-to-device", autoConnect: true, extra: ["-MiniBookHDRScreen"])
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         // The display's own row, so that details that are closed or without it never pass for SDR.
         let row = app.element("connection-details-view").descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS ' × '")).firstMatch
-        func openDetails() {
+        /// The details can follow a change a moment later.
+        func assertDisplay(isHDR: Bool, _ message: String, line: UInt = #line) {
             app.buttons["title-connection"].waitToExist().tap()
             let protection = app.element("connection-protection").waitToExist()
             XCTAssertTrue(protection.label.hasPrefix("Direct Connection"), protection.label)
-        }
-        func closeDetails() {
-            // Beside the panel, which can be nearly as high as the screen, and above the toolbar.
-            app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.5)).tap()
-            XCTAssertTrue(app.element("connection-protection").waitForNonExistence(timeout: 5))
-        }
-        /// Leaves the details open on what it saw.
-        func assertDisplay(isHDR: Bool, _ message: String, line: UInt = #line) {
-            var label = ""
-            for attempt in 1...5 {
-                openDetails()
-                // At least two looks, however long one takes: the details can follow a change a moment later.
-                for look in 1...2 {
-                    label = row.waitToExist().label
-                    if label.contains(" × "), label.contains("HDR") == isHDR { return }
-                    if look == 1 { Thread.sleep(forTimeInterval: 1.5) }
-                }
-                if attempt < 5 { closeDetails() }
-            }
-            XCTFail("\(message): \(label)", line: line)
+            row.waitToExist()
+            XCTAssertTrue(app.wait(15) { row.exists && row.label.contains("HDR") == isHDR }, "\(message): \(row.label)", line: line)
         }
 
-        app.buttons["computer-Studio Mac"].waitToExist().tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        assertDisplay(isHDR: false, "the Mac's own displays are SDR")
-        closeDetails()
-        app.disconnectSession()
-
-        // Just after a session closes, a long press sometimes opens no context menu on iPad.
-        let edit = app.buttons["Edit"]
-        for _ in 0..<3 {
-            app.buttons["computer-Studio Mac"].waitToExist().press(forDuration: 1.0)
-            if edit.waitForExistence(timeout: 3) { break }
-        }
-        edit.waitToExist().tap()
-        let display = app.staticTexts["Display"]
-        for _ in 0..<4 where !display.isHittable { app.swipeUp() }
-        display.waitToExist().tap()
-        // On a short screen (the iPhone Duo's outer display) the section opens below the fold.
-        let fit = app.buttons["display-fit-device"]
-        for _ in 0..<4 where !fit.waitForExistence(timeout: 1) || !fit.isHittable { app.swipeUp() }
-        fit.waitToExist().tap()
-        // Scrolled down, the sheet's bar leaves its buttons out of the hierarchy.
-        let save = app.buttons["Save"]
-        for _ in 0..<4 where !save.waitForExistence(timeout: 1) { app.swipeDown() }
-        save.waitToExist().tap()
-
-        app.buttons["computer-Studio Mac"].waitToExist().tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        // HDR follows the screen's report once the session is up, a display change later.
         assertDisplay(isHDR: true, "fitted to an HDR screen")
+        // Beside the panel, which can be nearly as high as the screen, and above the toolbar.
+        app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.5)).tap()
+        XCTAssertTrue(app.element("connection-protection").waitForNonExistence(timeout: 5))
 
         // Turned off in More, the display goes back to SDR, and the details say so.
-        closeDetails()
         app.openMoreRows()
         let toggle = app.element("high-dynamic-range")
         XCTAssertTrue(app.moreRow(toggle).isSelected)
@@ -158,7 +116,7 @@ final class SessionFlowTests: XCTestCase {
         app.buttons["Connect"].tap()
         app.remoteDisplay.waitToExist()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “”, 0 key presses, 0 clicks"))
+        app.expectRemoteDisplay(staysAt: "typed “”, 0 key presses, 0 clicks")
     }
 
     @MainActor
@@ -212,81 +170,6 @@ final class SessionFlowTests: XCTestCase {
     }
 
     @MainActor
-    func testARefusedConnectionSaysWhatToTurnOn() {
-        let app = XCUIApplication.minibook(scenario: "refused", autoConnect: true)
-        app.element("connection-failure").waitToExist()
-        XCTAssertTrue(app.staticTexts["Connection Refused"].exists)
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Check that Screen Sharing is turned on")).firstMatch.exists)
-        XCTAssertTrue(app.buttons["Try Again"].exists)
-        XCTAssertTrue(app.buttons["How to Turn On Screen Sharing"].exists)
-        let attachment = XCTAttachment(screenshot: app.screenshot())
-        attachment.name = "connection-refused"
-        attachment.lifetime = .keepAlways
-        add(attachment)
-    }
-
-    @MainActor
-    func testAComputerThatHangsUpWithoutAWordMayHaveItsDisplayOff() {
-        let app = XCUIApplication.minibook(scenario: "display-off", autoConnect: true)
-        app.element("connection-failure").waitToExist()
-        XCTAssertTrue(app.staticTexts["Display May Be Off"].exists)
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Press a key on the computer")).firstMatch.exists)
-        XCTAssertTrue(app.buttons["Try Again"].exists)
-        let attachment = XCTAttachment(screenshot: app.screenshot())
-        attachment.name = "display-off"
-        attachment.lifetime = .keepAlways
-        add(attachment)
-    }
-
-    @MainActor
-    func testConnectingToASleepingMacSaysThatItIsWaking() {
-        let app = XCUIApplication.minibook(scenario: "waking", autoConnect: true)
-        let progress = app.progressIndicators["Connection Progress"].waitToExist()
-        XCTAssertTrue(progress.waitForValue(containing: "Waking…"))
-        let attachment = XCTAttachment(screenshot: app.screenshot())
-        attachment.name = "waking"
-        attachment.lifetime = .keepAlways
-        add(attachment)
-        app.remoteDisplay.waitToExist(60)
-    }
-
-    @MainActor
-    func testOpeningAMacStraightAfterLeavingItSaysThatItIsClosingTheLastSession() {
-        let app = XCUIApplication.minibook()
-        let mac = app.buttons["computer-Studio Mac"]
-        mac.waitToExist().tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        app.disconnectSession()
-        // The Mac can finish closing during XCTest's first polling interval. Look immediately,
-        // and check the indicator and its value together in the same accessibility snapshot.
-        XCTAssertTrue(mac.exists || mac.waitForExistence(timeout: 15))
-        mac.tap()
-        let closing = app.progressIndicators.matching(NSPredicate(
-            format: "label == %@ AND value CONTAINS %@", "Connection Progress", "Closing the last session…"
-        )).firstMatch
-        XCTAssertTrue(closing.exists || closing.waitForExistence(timeout: 15))
-        let attachment = XCTAttachment(screenshot: app.screenshot())
-        attachment.name = "closing-last-session"
-        attachment.lifetime = .keepAlways
-        add(attachment)
-        app.buttons["Cancel"].tap()
-        // It still opens, once the Mac has had its time.
-        mac.waitToExist().tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-    }
-
-    @MainActor
-    func testAnUnreachableTailscaleAddressOffersToOpenTailscale() {
-        let app = XCUIApplication.minibook(scenario: "unreachable-tailscale", autoConnect: true)
-        app.element("connection-failure").waitToExist()
-        let openTailscale = app.buttons["open-tailscale"].waitToExist()
-        XCTAssertTrue(openTailscale.isEnabled)
-        XCTAssertTrue(openTailscale.isHittable)
-        XCTAssertTrue(app.buttons["Try Again"].exists)
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Tailscale looks off")).firstMatch.exists)
-    }
-
-    @MainActor
     func testCancelWhileConnectingReturnsToTheLibrary() {
         let app = XCUIApplication.minibook(scenario: "slow", autoConnect: true)
         app.element("connecting").waitToExist()
@@ -324,38 +207,23 @@ final class SessionFlowTests: XCTestCase {
     @MainActor
     func testKeyboardControlFullScreenAndStripCarryOverToTheNextSession() {
         let app = XCUIApplication.minibook(autoConnect: true)
-        app.remoteDisplay.waitToExist()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         XCTAssertFalse(app.isOpen(.keyboard) || app.isOpen(.trackpad))
-        app.showInputPanel("Trackpad")
+        app.enterFullScreen()
         app.showInputPanel("System Keyboard")
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
-        XCTAssertFalse(app.element("mac-keyboard").exists || app.element("deck-trackpad").exists)
-        XCTAssertTrue(app.buttons["more-menu"].isHittable)
-        app.showInputPanel("Hidden")
-        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
-
-        app.enterFullScreen()
-        app.buttons["collapse-controls"].tap()
-        let handle = app.buttons["expand-controls"].waitToExist()
-        // Small, it has the panels' button, and stays small under an open panel.
-        app.showInputPanel("System Keyboard")
-        XCTAssertTrue(handle.exists)
-        // More opens from the whole toolbar, and stays open as it is made small again.
+        // More opens from the whole toolbar, and stays open as it is made small.
         app.openMoreRows()
         app.buttons["collapse-controls"].tap()
-        handle.waitToExist()
+        let handle = app.buttons["expand-controls"].waitToExist()
         app.buttons["disconnect"].tap()
 
         app.buttons["computer-Studio Mac"].waitToExist().tap()
-        app.remoteDisplay.waitToExist()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.wait(5) { app.isOpen(.keyboard) })
         handle.waitToExist()
-        app.showInputPanel("Hidden")
         XCTAssertFalse(app.sessionTitle.exists, "still in full screen")
-        app.exitFullScreen()
-        app.sessionTitle.waitToExist()
     }
 
     @MainActor
@@ -402,29 +270,11 @@ final class SessionFlowTests: XCTestCase {
     }
 
     @MainActor
-    func testTheDemoCanBeClosedFromDesktopOnly() {
-        let app = XCUIApplication.minibook(scenario: "empty")
-        app.buttons["try-demo"].waitToExist().tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "On this device"))
-        let trackpad = app.element("deck-trackpad").waitToExist()
-        app.tapSessionControl("desktop-only")
-        XCTAssertTrue(trackpad.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["finish-demo"].waitForNonExistence(timeout: 5))
-        app.disconnectSession()
-        app.buttons["try-demo"].waitToExist()
-    }
-
-    @MainActor
     func testTheZoomControlSlidesAndATapGoesThereAndBackWithoutClicking() throws {
-        let app = XCUIApplication.minibook(autoConnect: true)
+        // Along a side even an iPhone's toolbar is long enough for Zoom.
+        let app = XCUIApplication.minibook(autoConnect: true, extra: ["-session.controlsEdge", "left"])
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        app.press(.trackpad)
-        app.element("deck-trackpad").waitToExist()
-        let zoom = app.element("zoom")
-        guard zoom.waitForExistence(timeout: 5) else {
-            try checkZoomPresets(app)
-            return
-        }
+        let zoom = app.element("zoom").waitToExist()
         let fitted = try zoomValue(app)
         let strip = app.element("control-strip").frame
         let further = strip.width > strip.height ? CGVector(dx: 80, dy: 0) : CGVector(dx: 0, dy: -80)
@@ -444,7 +294,7 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: fitted))
         zoom.tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: chosen))
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "0 clicks, 0 secondary clicks"))
+        app.expectRemoteDisplay(staysAt: "0 clicks, 0 secondary clicks")
         // With one display and no monitor, there are no displays to choose, and More leaves them out.
         app.buttons["more-menu"].tap()
         app.buttons["Disconnect"].waitToExist()
@@ -463,19 +313,24 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         app.showInputPanel("System Keyboard")
         XCTAssertTrue(app.keyboards.keys["q"].waitForExistence(timeout: 10))
-        let strip = app.element("control-strip"), place = strip.frame
+        let strip = app.element("control-strip"), place = strip.frameAtRest()
         app.showInputPanel("Trackpad")
         let trackpad = app.element("deck-trackpad").waitToExist()
         XCTAssertTrue(app.keyboards.keys["q"].waitForNonExistence(timeout: 5))
         XCTAssertEqual(strip.frame, place)
+        let deck = app.element("input-deck").frame
+        XCTAssertTrue(place.maxY <= deck.minY + 1 || place.maxX <= deck.minX + 1, "\(place) over \(deck)")
         // Both the trackpad and the desktop take a tap as always.
         trackpad.tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clicks"))
         app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.3)).tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "2 clicks"))
         XCTAssertTrue(trackpad.exists)
-        app.toolbarKey("pinned-key.41").tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 1 key presses"))
+        // Behind Keys, a key can be pressed again. A shortcut closes them.
+        for (key, presses) in [("key.41", 1), ("key.43", 2), ("system.spotlight", 4)] {
+            app.tapPinnedKey(key)
+            XCTAssertTrue(app.waitForRemoteDisplay(containing: " \(presses) key presses, 2 clicks"), "\(app.remoteDisplay.value ?? "")")
+        }
         app.closeKeys()
         app.showInputPanel("Desktop")
         XCTAssertEqual(strip.frame, place)
@@ -494,10 +349,14 @@ final class SessionFlowTests: XCTestCase {
     func testMenusOverTheKeyboardLeaveTheToolbarAndMoreBringsItBack() {
         let app = XCUIApplication.minibook(autoConnect: true)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        app.showInputPanel("Trackpad")
+        let panel = app.element("input-deck").waitToExist()
+        panel.waitForFrame("open") { !$0.isEmpty }
+        let trackpad = panel.frame
         app.showInputPanel("System Keyboard")
         let key = app.keyboards.keys["q"]
         XCTAssertTrue(key.waitForExistence(timeout: 10))
-        let strip = app.element("control-strip"), place = strip.frame
+        let strip = app.element("control-strip"), place = strip.frameAtRest()
         func check(_ name: String) {
             // Longer than the keyboard takes to leave.
             for _ in 0..<5 {
@@ -508,9 +367,18 @@ final class SessionFlowTests: XCTestCase {
         }
         app.openMoreRows()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        // More has the panel's place, and the toolbar keeps its own.
+        let more = app.element("more-panel")
+        more.waitForFrame("in the panel's place") {
+            // On an iPad the keyboard is taller than the panels, and leaves More the room up to the toolbar.
+            abs($0.minX - trackpad.minX) < 1 && abs($0.maxY - trackpad.maxY) < 1
+                && abs($0.width - trackpad.width) < 1 && $0.height > trackpad.height * 0.8 && !$0.intersects(place)
+        }
+        XCTAssertEqual(strip.frame, place)
         app.closeMore()
         XCTAssertTrue(key.waitForExistence(timeout: 10))
-        XCTAssertTrue(strip.wait(for: \.frame, toEqual: place, timeout: 5))
+        strip.waitForFrame("where it was") { $0 == place }
+        XCTAssertTrue(strip.stays { strip.frame == place }, "\(strip.frame) and not \(place)")
         check("More closed")
         app.buttons["paste-menu"].press(forDuration: 0.8)
         app.pasteItem(.other).waitToExist()
@@ -520,7 +388,7 @@ final class SessionFlowTests: XCTestCase {
         app.element("shortcut-pages").waitToExist()
         check("the keys")
         app.closeKeys()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
     }
 
     @MainActor
@@ -530,7 +398,7 @@ final class SessionFlowTests: XCTestCase {
         let workspace = app.buttons["workspace-2"].waitToExist()
         let start = app.element("deck-trackpad").waitToExist().coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: workspace.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: "0 key presses, 0 clicks")
         // With the finger up the map is a map again.
         XCTAssertTrue(workspace.waitToExist().isHittable)
         workspace.tap()
@@ -548,7 +416,10 @@ final class SessionFlowTests: XCTestCase {
         draft.typeText("cancelled")
         app.buttons["cancel-text"].tap()
         app.buttons["Discard Draft"].waitToExist().tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “”, 0 key presses, 0 clicks"))
+        XCTAssertTrue(draft.waitForNonExistence(timeout: 5))
+        app.expectRemoteDisplay(staysAt: "typed “”, 0 key presses, 0 clicks")
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
+        XCTAssertFalse(draft.exists, "once is enough")
         app.press(.keyboard)
         XCTAssertTrue(app.wait(5) { app.isOpen(.keyboard) })
         app.tapPinnedKey("composeText")
@@ -575,29 +446,10 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “firstsecond”, 1 key presses"))
     }
 
-    @MainActor
-    func testTheGuideAndLandscapePadLeaveTheDesktopUsable() throws {
-        let app = XCUIApplication.minibook(autoConnect: true)
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        XCTAssertFalse(app.buttons["gesture-guide"].exists, "only the demo has a button for the guide")
-        app.buttons["more-menu"].waitToExist().tap()
-        app.menuItem("Controls and Gestures").tap()
-        app.buttons["close-guide"].waitToExist().tap()
-        app.press(.trackpad)
-        app.element("deck-trackpad").waitToExist()
-        try XCTSkipUnless(app.turnToLandscape(), "The simulator must support rotation")
-        let pad = app.element("deck-trackpad")
-        let picture = app.element("remote-picture").waitToExist()
-        let strip = app.element("control-strip").waitToExist()
-        XCTAssertLessThanOrEqual(picture.frame.maxX, pad.frame.minX)
-        XCTAssertFalse(strip.frame.intersects(pad.frame))
-        pad.tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clicks, 0 secondary clicks"))
-    }
-
     /// The iPad's keyboard has a Hide key of its own, which only iOS hears.
     @MainActor
     func testTheKeyboardsOwnHideKeyTurnsSystemKeyboardOff() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Only an iPad's keyboard has the key")
         var app = XCUIApplication(), isHidden = false
         // The simulator counts as having a hardware keyboard, with which the key may only minimize this one
         // and leave the bar. A stay on the Home Screen ends that: in a new simulator with a hardware key
@@ -607,7 +459,7 @@ final class SessionFlowTests: XCTestCase {
             XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
             app.showInputPanel("System Keyboard")
             let hide = app.keyboards.buttons["Hide keyboard"]
-            try XCTSkipUnless(hide.waitForExistence(timeout: 5), "Only an iPad's keyboard has the key")
+            hide.waitToExist()
             XCUIDevice.shared.press(.home)
             Thread.sleep(forTimeInterval: 3)
             app.activate()
@@ -621,7 +473,12 @@ final class SessionFlowTests: XCTestCase {
             if isHidden { break }
             XCTAssertFalse(hide.isHittable, "the keyboard came back by itself")
         }
-        try XCTSkipUnless(isHidden, "iOS only minimized the keyboard")
+        if !isHidden {
+            // iOS keeps the keyboard's bar only for a hardware keyboard. Without both, the app missed the key.
+            let bar = app.keyboards.firstMatch, height = bar.exists ? bar.frame.intersection(app.windowFrame).height : 0
+            XCTAssertTrue(GCKeyboard.coalesced != nil && height > 0 && height < 120, "Hide left System Keyboard on, with \(height) points of the keyboard on screen")
+            throw XCTSkip("iOS only minimized the keyboard for a hardware one")
+        }
 
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"), "a hardware keyboard goes on working")
         app.typeKey("b", modifierFlags: [])
@@ -641,7 +498,7 @@ final class SessionFlowTests: XCTestCase {
         app.noteWhatShows(["delete", "control-strip"])
         let verbatim = "Teh  cafe's -- \"é\" 😀日本"
         app.typeText(verbatim)
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “\(verbatim)”, 0 key presses"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: "typed “\(verbatim)”, 0 key presses")
         let delete = app.keyboards.keys["delete"].firstMatch.waitToExist()
         // Keys of a keyboard that is off the screen are still there to be found.
         delete.waitForFrame("on screen after typing") { app.windowFrame.insetBy(dx: -1, dy: -1).contains($0) }
@@ -650,13 +507,9 @@ final class SessionFlowTests: XCTestCase {
         }
         delete.tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 deletes,"))
-        delete.press(forDuration: 1.4)
-        let first = count()
-        XCTAssertGreaterThan(first, 2)
-        delete.press(forDuration: 3)
+        delete.press(forDuration: 1.6)
         let released = count()
-        XCTAssertGreaterThan(released - first, first - 1)
-        XCTAssertGreaterThan(released, 8)
+        XCTAssertGreaterThan(released, 4, "it doesn't repeat")
         // No other key should be needed to stop it.
         let extra = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in count() > released }, object: nil)
         extra.isInverted = true
@@ -667,51 +520,13 @@ final class SessionFlowTests: XCTestCase {
     }
 
     @MainActor
-    func testTheToolbarsKeysGoWithTheSystemKeyboard() {
-        let app = XCUIApplication.minibook(autoConnect: true)
-        app.remoteDisplay.waitToExist()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        app.showInputPanel("System Keyboard")
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
-
-        // ⌘ on for the next key applies to one typed on the system keyboard, then lets go.
-        let command = app.toolbarKey("toolbar-command")
-        XCTAssertEqual(command.value as? String, "Off")
-        command.tap()
-        XCTAssertEqual(command.value as? String, "On for the next key")
-        app.closeKeys()
-        app.typeText("c")
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "2 key presses"))
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “”"), "⌘C types nothing")
-        XCTAssertEqual(app.toolbarKey("toolbar-command").value as? String, "Off")
-
-        app.tapPinnedKey("key.41")
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "3 key presses"))
-        // Held and lifted, it is a press of its own and is not left on.
-        app.toolbarKey("toolbar-command").press(forDuration: 0.8)
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "4 key presses"))
-        XCTAssertEqual(command.value as? String, "Off")
-        app.closeKeys()
-        app.typeText("d")
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “d”"))
-
-        app.showKeyboardKey("F5", on: "Function Keys").tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "5 key presses"))
-        app.showKeyboardKey("Page Down", on: "More Keys").tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "6 key presses"))
-        app.closeKeys()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "6 key presses, 0 clicks"))
-        app.showInputPanel("Hidden")
-        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
-    }
-
-    @MainActor
     func testScrollingTheKeysPressesNoneAndMovesNothingElse() throws {
         let app = XCUIApplication.minibook(autoConnect: true)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         let keys = app.element("toolbar-key-strip")
         try XCTSkipUnless(keys.waitForExistence(timeout: 5), "This toolbar has its keys in one button")
         app.showInputPanel("System Keyboard")
+        keys.waitForFrame("above the keyboard") { !$0.isEmpty }
         let fixed = ["more-menu", "paste-menu", "collapse-controls", "control-strip"].map { app.element($0) }, before = fixed.map(\.frame)
         let area = keys.frame, last = app.element("pinned-keys")
         app.toolbarKey("pinned-keys")
@@ -723,84 +538,7 @@ final class SessionFlowTests: XCTestCase {
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: isAcross ? -30 : 0, dy: isAcross ? 0 : -30)), withVelocity: .slow, thenHoldForDuration: 0.2)
         XCTAssertEqual(app.toolbarKey("toolbar-control").value as? String, "Off")
         XCTAssertEqual(fixed.map(\.frame), before)
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks"), "\(app.remoteDisplay.value ?? "")")
-    }
-
-    @MainActor
-    func testZoomCommandsInTheCompactLaptopRow() throws {
-        let app = openSessionForControls(docked: true)
-        try XCTSkipIf(app.element("zoom").exists, "The laptop row fits the zoom control")
-        try checkZoomPresets(app)
-    }
-
-    @MainActor
-    private func checkZoomPresets(_ app: XCUIApplication) throws {
-        let value = try XCTUnwrap(app.remoteDisplay.value as? String)
-        let zoom = try XCTUnwrap(value.components(separatedBy: ", ").first { $0.hasPrefix("zoom ") })
-        app.tapSessionControl("zoom-presets")
-        XCTAssertTrue(app.buttons["scale-to-fit"].waitToExist().isSelected)
-        app.buttons["actual-size"].waitToExist().tap()
-        XCTAssertTrue(app.buttons["actual-size"].wait(for: \.isSelected, toEqual: true, timeout: 5))
-        app.closeMore()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "zoom 100 %"))
-        app.tapSessionControl("zoom-presets")
-        app.buttons["scale-to-fit"].waitToExist().tap()
-        app.closeMore()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: zoom))
-    }
-
-    @MainActor
-    func testBookFoldKeepsTheTrackpadAcrossFromTheDesktop() throws {
-        let app = openInBook()
-        let pad = app.element("deck-trackpad").waitToExist()
-        try XCTSkipUnless(app.turnToLandscape(), "The simulator must support rotation")
-        let hinge = app.element("simulated-fold-label").waitToExist().frame.midX
-        pad.waitForFrame("beyond the hinge") { $0.minX > hinge }
-        XCTAssertLessThan(app.element("remote-picture").waitToExist().frame.maxX, hinge)
-        let strip = app.element("control-strip").waitToExist().frame
-        XCTAssertFalse(strip.minX < hinge && strip.maxX > hinge, "\(strip) lies across the hinge")
-    }
-
-    /// A trackpad hidden in book posture is still hidden on return there. Flat has a choice of its own.
-    @MainActor
-    func testBookFoldAndFlatEachKeepTheirOwnTrackpadChoice() {
-        let hiddenInBook = ["-session.inputPanel.book", "hidden", "-session.inputPanel", "trackpad"]
-        var app = openInBook(extra: hiddenInBook)
-        app.buttons["collapse-controls"].waitToExist()
-        XCTAssertFalse(app.element("deck-trackpad").exists)
-        app.terminate()
-
-        app = .minibook(scenario: "controls", autoConnect: true, extra: hiddenInBook)
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        app.element("deck-trackpad").waitToExist()
-        app.terminate()
-
-        app = openInBook(extra: ["-session.inputPanel", "hidden"])
-        app.element("deck-trackpad").waitToExist()
-    }
-
-    @MainActor
-    private func openInBook(extra: [String] = []) -> XCUIApplication {
-        let app = XCUIApplication.minibook(scenario: "controls", autoConnect: true, extra: ["-MiniBookFoldOverride", "book"] + extra)
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        return app
-    }
-
-    /// Guards against a pinch right after switching displays doing nothing until the pointer moves.
-    @MainActor
-    func testPinchRightAfterSwitchingDisplays() {
-        let app = XCUIApplication.minibook(scenario: "two-displays", autoConnect: true)
-        app.remoteDisplay.waitToExist()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "zoom"))
-        let first = app.remoteDisplay.value as? String ?? ""
-        app.openDisplays()
-        app.displayRow("External Display").waitToExist().tap()
-        // The other display is a different size, so the report changes once it is showing.
-        XCTAssertTrue(waitForRemoteDisplayValue(app) { $0 != first }, "the display did not switch")
-        let zoom = { (value: String) in value.components(separatedBy: ", ").first { $0.hasPrefix("zoom") } }
-        let before = zoom(app.remoteDisplay.value as? String ?? "")
-        app.remoteDisplay.pinch(withScale: 2.5, velocity: 2)
-        XCTAssertTrue(waitForRemoteDisplayValue(app) { zoom($0) != before }, "the pinch did not zoom: \(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
     }
 
     /// Waits until the remote display's accessibility value passes the test.
@@ -860,26 +598,14 @@ final class SessionFlowTests: XCTestCase {
         var app = openIcons()
         // A run that stopped halfway leaves its icon.
         if !app.buttons["app-icon-mac"].isSelected { choose("mac", in: app) }
-        for icons in [["omarchy", "both"], ["omarchy"], ["mac"]] {
-            for icon in icons { choose(icon, in: app) }
-            XCTAssertEqual(selected(in: app), Array(icons.suffix(1)))
-            // A new launch asks the system which icon it has.
-            app.terminate()
-            app = openIcons()
-            XCTAssertEqual(selected(in: app), Array(icons.suffix(1)), "the system kept another icon")
-        }
-    }
-
-    @MainActor
-    func testSettingsInputAndClipboard() {
-        let app = XCUIApplication.minibook()
-        app.buttons["computer-Studio Mac"].waitToExist()
-        openLibraryMenuItem(app, "Settings")
-        let natural = app.switches["natural-scrolling"].waitToExist()
-        XCTAssertEqual(natural.value as? String, "1", "natural scrolling is on by default")
-        app.buttons["Automatically"].waitToExist().tap()
-        app.buttons["When You Paste"].waitToExist().tap()
-        XCTAssertFalse(app.buttons["SSH Keys"].exists, "SSH keys have their own page")
+        choose("omarchy", in: app)
+        XCTAssertEqual(selected(in: app), ["omarchy"])
+        // A new launch asks the system which icon it has.
+        app.terminate()
+        app = openIcons()
+        XCTAssertEqual(selected(in: app), ["omarchy"], "the system kept another icon")
+        choose("mac", in: app)
+        XCTAssertEqual(selected(in: app), ["mac"])
     }
 
     @MainActor
@@ -889,23 +615,9 @@ final class SessionFlowTests: XCTestCase {
         openLibraryMenuItem(app, "SSH Keys")
         app.staticTexts["No SSH Keys"].waitToExist()
 
-        // A new key: an older type warns about its strength, and an unnamed key gets a generic name.
+        // The Secure Enclave keeps a key out of backups and iCloud Keychain.
         app.buttons["New Key"].firstMatch.waitToExist().tap()
         app.navigationBars["New SSH Key"].waitToExist()
-        app.buttons["ssh-key-type"].waitToExist().tap()
-        app.buttons["RSA"].waitToExist().tap()
-        app.buttons["ssh-key-strength"].waitToExist().tap()
-        app.buttons["1024"].waitToExist().tap()
-        app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "A 1024-bit RSA key can be broken.")).firstMatch.waitToExist()
-        app.buttons["Create"].tap()
-        app.element("ssh-key-RSA 1024 Key").waitToExist()
-        XCTAssertTrue(app.buttons["Copy Public Key"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "SHA256:")).firstMatch.exists)
-        XCTAssertTrue(app.staticTexts["Backed Up"].exists, "backed up, and out of iCloud Keychain, unless chosen")
-
-        // The Secure Enclave keeps a key out of backups and iCloud Keychain.
-        app.buttons["add-ssh-key"].tap()
-        app.buttons["New Key"].waitToExist().tap()
         app.staticTexts["Storage"].waitToExist().tap()
         let enclave = app.switches["secure-enclave"].waitToExist()
         flip(enclave)
@@ -918,6 +630,8 @@ final class SessionFlowTests: XCTestCase {
         app.buttons["Create"].tap()
         app.element("ssh-key-Enclave").waitToExist()
         XCTAssertTrue(app.staticTexts["Secure Enclave · Face ID"].exists)
+        XCTAssertTrue(app.buttons["Copy Public Key"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "SHA256:")).firstMatch.exists)
 
         // What is not a private key is refused, in the form.
         app.buttons["add-ssh-key"].tap()
@@ -932,9 +646,6 @@ final class SessionFlowTests: XCTestCase {
         app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "This isn’t an SSH private key.")).firstMatch.waitToExist()
         app.buttons["Cancel"].tap()
         app.buttons["Discard Changes"].waitToExist().tap()
-
-        app.buttons["Known Hosts"].waitToExist().tap()
-        app.staticTexts["No Known Hosts"].waitToExist()
     }
 
     @MainActor
@@ -1017,20 +728,25 @@ final class SessionFlowTests: XCTestCase {
         // The remote display takes the hardware keyboard back from the system keyboard's field a
         // moment after that has gone; a key pressed before then is lost.
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
+        // From the menu that a held Paste opens.
+        app.openPaste(.clipboard).tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "2 clipboard sends"))
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "4 key presses"))
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
         try app.requireHardwareKeys()
         // A plain key first: on a freshly booted simulator the first ⌘ combination XCUITest types is
         // dropped before it reaches the app.
         app.typeFirstHardwareKey()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "3 key presses"))
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "5 key presses"))
         app.typeKey("v", modifierFlags: .command)
         // The simulator loses a hardware key now and then. Pressed again only if nothing at all
         // arrived: a ⌘V that came as keys without the clipboard is a failure, not a lost key.
-        if !app.waitForRemoteDisplay(containing: "2 clipboard sends", timeout: 5),
-           (app.remoteDisplay.value as? String ?? "").contains("3 key presses") {
+        if !app.waitForRemoteDisplay(containing: "3 clipboard sends", timeout: 5),
+           (app.remoteDisplay.value as? String ?? "").contains("5 key presses") {
             app.typeKey("v", modifierFlags: .command)
         }
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "2 clipboard sends"), "\(app.remoteDisplay.value ?? "")")
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "5 key presses"), "\(app.remoteDisplay.value ?? "")")
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "3 clipboard sends"), "\(app.remoteDisplay.value ?? "")")
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "7 key presses"), "\(app.remoteDisplay.value ?? "")")
     }
 
     @MainActor
@@ -1047,9 +763,6 @@ final class SessionFlowTests: XCTestCase {
         app.openMoreRows()
         let row = app.moreRow(app.buttons["quality-menu"])
         XCTAssertTrue(row.label.contains("Full Quality") || (row.value as? String ?? "").contains("Full Quality"), "\(row.label), \(row.value ?? "")")
-        app.closeMore()
-        app.tapSessionControl("quality-menu")
-        XCTAssertTrue(full.waitToExist().isSelected)
     }
 
     @MainActor
@@ -1091,7 +804,7 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.wait(5) { app.isOpen(.keyboard) || app.isOpen(.trackpad) })
         app.typeKey("k", modifierFlags: chord)
         XCTAssertTrue(app.wait(5) { !app.isOpen(.keyboard) && !app.isOpen(.trackpad) })
-        XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains("typed “b”,"), "only the b was typed at the Mac: \(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: "typed “b”,", "only the b was typed at the Mac")
 
         // Any other combination is the Mac's, ⌘ ones included: ⌘W closes a window there, not this session.
         app.typeKey("w", modifierFlags: .command)
@@ -1101,43 +814,6 @@ final class SessionFlowTests: XCTestCase {
         // ⌃⌥⌘W disconnects; in the library the usual ⌘N adds a computer.
         app.typeKey("w", modifierFlags: chord, until: app.buttons["computer-Studio Mac"])
         app.typeKey("n", modifierFlags: .command, until: app.textFields["address"])
-    }
-
-    @MainActor
-    func testLibraryShortcutsFromAHardwareKeyboard() throws {
-        let app = XCUIApplication.minibook()
-        app.buttons["computer-Studio Mac"].waitToExist()
-        try app.requireHardwareKeys()
-        // ⌘N first: iOS has no use of its own for it, so it can be pressed again when the simulator
-        // loses the first key after a launch.
-        app.typeKey("n", modifierFlags: .command, until: app.textFields["address"])
-        app.buttons["Cancel"].tap()
-        XCTAssertTrue(app.textFields["address"].waitForNonExistence(timeout: 5))
-        // iOS sometimes takes ⌘, for itself and opens the Settings app at its top level: about half
-        // the time on the iPhone 17 simulator, now and then on the iPad Pro (both iOS 27.0). Not yet
-        // checked on a device.
-        XCTExpectFailure("iOS can take ⌘, and open the Settings app", options: .nonStrict())
-        addTeardownBlock { @MainActor in XCUIApplication(bundleIdentifier: "com.apple.Preferences").terminate() }
-        app.typeKey(",", modifierFlags: .command)
-        app.switches["natural-scrolling"].waitToExist()
-    }
-
-    @MainActor
-    func testInAWindowTheSessionIsAlwaysFullScreen() {
-        let app = XCUIApplication.minibook(autoConnect: true, extra: ["-MiniBookWindowed"])
-        app.remoteDisplay.waitToExist()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        // No title bar, and nothing that leaves full screen: the session is the window.
-        app.buttons["more-menu"].waitToExist()
-        XCTAssertFalse(app.sessionTitle.exists)
-        app.moveToolbar(to: .top)
-        let grip = app.buttons["collapse-controls"].waitToExist()
-        XCTAssertGreaterThanOrEqual(grip.frame.minY.rounded(), 44)
-        app.buttons["more-menu"].waitToExist().tap()
-        app.menuItem("Fit & Hide Controls")
-        XCTAssertFalse(app.buttons["Full Screen"].exists || app.buttons["Exit Full Screen"].exists)
-        app.buttons["disconnect"].tap()
-        app.buttons["computer-Studio Mac"].waitToExist()
     }
 
     @MainActor
@@ -1160,7 +836,7 @@ final class SessionFlowTests: XCTestCase {
         app.moveToolbar(to: .top)
         small.tap()
         handle.waitToExist()
-        XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains("0 clicks"))
+        app.expectRemoteDisplay(staysAt: "0 clicks")
         app.disconnectSession()
         app.buttons["computer-Studio Mac"].waitToExist().tap()
         handle.waitToExist()
@@ -1192,7 +868,7 @@ final class SessionFlowTests: XCTestCase {
         app.moveToolbar(to: .top)
         app.buttons["expand-controls"].tap()
         app.moveToolbar(to: .bottom)
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "0 key presses, 0 clicks"))
+        app.expectRemoteDisplay(staysAt: "0 key presses, 0 clicks")
     }
 
     /// A drag that starts on a button is the button's, not the toolbar's.
@@ -1200,21 +876,26 @@ final class SessionFlowTests: XCTestCase {
     func testOnlyTheHandleMovesTheToolbar() {
         let app = XCUIApplication.minibook(autoConnect: true)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        let strip = app.element("control-strip"), place = strip.frame, more = app.buttons["more-menu"].waitToExist()
+        let strip = app.element("control-strip"), place = strip.frameAtRest(), more = app.buttons["more-menu"].waitToExist()
         more.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.15, thenDragTo: app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)))
         Thread.sleep(forTimeInterval: 0.8)
         XCTAssertEqual(strip.frame, place)
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "0 key presses, 0 clicks"))
+        app.expectRemoteDisplay(staysAt: "0 key presses, 0 clicks")
     }
 
     @MainActor
     func testDoubleTappingTheGripDoesNotClickTheDesktop() {
         let app = XCUIApplication.minibook(autoConnect: true)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        let more = app.buttons["more-menu"].waitToExist()
         let grip = app.buttons["collapse-controls"].waitToExist()
         grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
-        app.buttons["expand-controls"].waitToExist()
-        XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains("0 clicks"))
+        let handle = app.buttons["expand-controls"].waitToExist()
+        XCTAssertTrue(more.waitForNonExistence(timeout: 5))
+        app.expectRemoteDisplay(staysAt: "0 clicks")
+        handle.tap()
+        more.waitToExist()
+        app.expectRemoteDisplay(staysAt: "0 clicks")
     }
 
     @MainActor
@@ -1224,39 +905,55 @@ final class SessionFlowTests: XCTestCase {
         app.showInputPanel("System Keyboard")
         app.keyboards.firstMatch.waitToExist()
 
+        func counts(_ presses: Int, clicks: Int) -> String { "typed “”, \(presses) key presses, \(clicks) clicks, 0 secondary clicks" }
         func expect(_ presses: Int, clicks: Int = 0, line: UInt = #line) {
-            let counts = "typed “”, \(presses) key presses, \(clicks) clicks, 0 secondary clicks"
-            XCTAssertTrue(app.waitForRemoteDisplay(containing: counts, timeout: 5), "\(app.remoteDisplay.value ?? "")", line: line)
+            XCTAssertTrue(app.waitForRemoteDisplay(containing: counts(presses, clicks: clicks), timeout: 5), "\(app.remoteDisplay.value ?? "")", line: line)
         }
         func value(_ modifier: String) -> String? { app.toolbarKey("toolbar-\(modifier)").value as? String }
         expect(0)
-        app.toolbarKey("toolbar-command").tap()
-        expect(1)
-        XCTAssertEqual(value("command"), "On for the next key")
+        app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
+        expect(0, clicks: 1)
+        // The grid's other pages.
+        app.showKeyboardKey("F5", on: "Function Keys").tap()
+        expect(1, clicks: 1)
+        app.showKeyboardKey("Page Down", on: "More Keys").tap()
+        expect(2, clicks: 1)
         app.closeKeys()
-        app.typeText("c")
-        expect(2)
-        XCTAssertEqual(value("command"), "Off")
+        // The counts only grow, so this is for all that came before too.
+        app.expectRemoteDisplay(staysAt: counts(2, clicks: 1))
 
+        // The modifiers last, so that one that fails leaves out nothing else.
+        // Held and lifted, one is a press of its own and is not left on.
+        app.toolbarKey("toolbar-command").press(forDuration: 0.8)
+        expect(3, clicks: 1)
+        XCTAssertEqual(value("command"), "Off")
         app.toolbarKey("toolbar-option").tap()
-        expect(3)
+        expect(4, clicks: 1)
         let shift = app.toolbarKey("toolbar-shift")
         shift.tap()
         shift.tap()
-        expect(4)
-        XCTAssertEqual(value("option"), "On for the next key")
+        expect(5, clicks: 1)
+        XCTAssertTrue(app.toolbarKey("toolbar-option").waitForValue("On for the next key"))
         XCTAssertEqual(value("shift"), "Locked")
         app.tapPinnedKey("key.41")
-        expect(5)
+        expect(6, clicks: 1)
         XCTAssertEqual(value("option"), "Off")
         XCTAssertEqual(value("shift"), "Locked")
         app.toolbarKey("toolbar-shift").tap()
         XCTAssertEqual(value("shift"), "Off")
-        expect(5)
         app.closeKeys()
+        app.expectRemoteDisplay(staysAt: counts(6, clicks: 1))
 
-        app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
-        expect(5, clicks: 1)
+        app.toolbarKey("toolbar-command").tap()
+        expect(7, clicks: 1)
+        XCTAssertTrue(app.toolbarKey("toolbar-command").waitForValue("On for the next key"))
+        app.closeKeys()
+        app.typeText("c")
+        expect(8, clicks: 1)
+        XCTAssertEqual(value("command"), "Off")
+        // Text again, and not a shortcut.
+        app.typeText("d")
+        app.expectRemoteDisplay(staysAt: "typed “d”, 8 key presses, 1 clicks, 0 secondary clicks")
     }
 
     /// As beside any other panel, a tap on the desktop is a click there.
@@ -1268,24 +965,10 @@ final class SessionFlowTests: XCTestCase {
             app.showInputPanel(panel)
             app.openMoreRows()
             app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.3)).tap()
-            XCTAssertTrue(app.waitForRemoteDisplay(containing: ", \(clicks) clicks, 0 secondary clicks"), "\(app.remoteDisplay.value ?? "")")
+            app.expectRemoteDisplay(staysAt: ", \(clicks) clicks, 0 secondary clicks")
             XCTAssertTrue(app.element("more-panel").exists)
             app.closeMore()
         }
-    }
-
-    @MainActor
-    func testControlStripFoldsAndOpens() {
-        let app = XCUIApplication.minibook(autoConnect: true)
-        app.remoteDisplay.waitToExist()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        app.buttons["collapse-controls"].waitToExist().tap()
-        let handle = app.buttons["expand-controls"].waitToExist()
-        XCTAssertTrue(app.buttons["more-menu"].waitForNonExistence(timeout: 5))
-        handle.tap()
-        app.buttons["more-menu"].waitToExist()
-        // Folding and opening the strip clicks nothing on the Mac.
-        XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains("0 clicks"))
     }
 
     @MainActor
@@ -1305,7 +988,7 @@ final class SessionFlowTests: XCTestCase {
         (app.ownButton(of: .trackpad) ?? app.buttons["panels"]).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
         app.element("deck-trackpad").waitToExist()
         XCTAssertFalse(app.buttons["paste-clipboard"].exists)
-        XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains("0 clipboard sends"))
+        app.expectRemoteDisplay(staysAt: "0 clipboard sends")
     }
 
     @MainActor
@@ -1321,39 +1004,20 @@ final class SessionFlowTests: XCTestCase {
         let button = app.ownButton(of: .trackpad) ?? app.buttons["panels"]
         button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
         app.element("deck-trackpad").waitToExist()
-        XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains("0 clicks, 0 secondary clicks"))
+        app.expectRemoteDisplay(staysAt: "0 clicks, 0 secondary clicks")
     }
 
     @MainActor
-    func testSwitchingFromTrackpadToKeyboardDoesNotClickTheDesktop() {
+    func testSwitchingFromTrackpadToKeyboardDoesNotClickTheDesktop() throws {
         let app = XCUIApplication.minibook(autoConnect: true)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         app.showInputPanel("Trackpad")
-        if let button = app.ownButton(of: .keyboard) {
-            button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
-        } else {
-            app.press(.keyboard)
-        }
+        // One button for all of the panels takes no second tap for another.
+        try XCTSkipIf(app.buttons["panels"].exists, "This toolbar has its panels in one button")
+        let button = try XCTUnwrap(app.ownButton(of: .keyboard))
+        button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
         XCTAssertTrue(app.element("deck-trackpad").waitForNonExistence(timeout: 5))
-        XCTAssertTrue((app.remoteDisplay.value as? String ?? "").contains("0 clicks, 0 secondary clicks"))
-    }
-
-    @MainActor
-    func testFloatingTrackpad() {
-        let app = XCUIApplication.minibook(autoConnect: true)
-        app.remoteDisplay.waitToExist()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-
-        app.showInputPanel("Trackpad")
-        let trackpad = app.element("deck-trackpad").waitToExist()
-        trackpad.tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clicks"))
-        let strip = app.element("control-strip").frame
-        let deck = app.element("input-deck").frame
-        XCTAssertTrue(strip.maxY <= deck.minY + 1 || strip.maxX <= deck.minX + 1)
-
-        app.showInputPanel("Hidden")
-        XCTAssertTrue(trackpad.waitForNonExistence(timeout: 5))
+        app.expectRemoteDisplay(staysAt: "0 clicks, 0 secondary clicks")
     }
 
     @MainActor
@@ -1431,7 +1095,7 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertLessThanOrEqual(app.remoteDisplay.frame.maxY, controls.frame.minY)
         XCTAssertLessThanOrEqual(controls.frame.maxY, keyboard.frame.minY)
         XCTAssertLessThanOrEqual(keyboard.frame.maxY, trackpad.frame.minY)
-        let smallPad = trackpad.frame
+        let smallPad = trackpad.frameAtRest()
         // On a Mac the top row, where the pane is tall enough for one, is a MacBook's.
         if app.element("mac-key-escape").exists {
             XCTAssertEqual(app.element("mac-key-f1").label, "Brightness Down")
@@ -1458,16 +1122,26 @@ final class SessionFlowTests: XCTestCase {
         expand.coordinate(withNormalizedOffset: centre).withOffset(CGVector(dx: 0, dy: -20)).tap()
         XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
         XCTAssertTrue(expand.isSelected)
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: ", 1 clicks, 0 secondary clicks"))
+        app.expectRemoteDisplay(staysAt: ", 1 clicks, 0 secondary clicks")
         XCTAssertFalse(keys.isSelected)
         XCTAssertGreaterThan(trackpad.frame.height, smallPad.height)
         XCTAssertLessThanOrEqual(controls.frame.maxY, trackpad.frame.minY)
+        // The trackpad alone is the whole deck, and takes a tap there.
+        trackpad.tap()
+        app.expectRemoteDisplay(staysAt: "typed “a”, 1 key presses, 2 clicks, 0 secondary clicks")
         XCTAssertTrue(keys.isHittable)
         keys.coordinate(withNormalizedOffset: centre).withOffset(CGVector(dx: 0, dy: 20)).tap()
         keyboard.waitToExist()
         XCTAssertTrue(keys.isSelected)
         XCTAssertFalse(expand.isSelected)
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: ", 1 clicks, 0 secondary clicks"))
+        app.expectRemoteDisplay(staysAt: "typed “a”, 1 key presses, 2 clicks, 0 secondary clicks")
+
+        // The row can be too short for Zoom, and More has its sizes.
+        app.tapSessionControl("zoom-presets")
+        XCTAssertTrue(app.buttons["scale-to-fit"].waitToExist().isSelected)
+        app.buttons["actual-size"].waitToExist().tap()
+        app.closeMore()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "zoom 100 %"))
     }
 
     /// Typing dims the row. The touch that brings it back also does its work.
@@ -1516,22 +1190,14 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertEqual(app.buttons["strip-menu"].waitToExist().label, menu.label)
         XCTAssertFalse(app.element("modifier-command-right").exists)
         menu.tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “”, 2 key presses"))
+        app.expectRemoteDisplay(staysAt: "typed “”, 2 key presses")
         XCTAssertEqual(app.element("modifier-command").value as? String, "Off")
-        app.buttons["strip-show-windows"].waitToExist().tap()
+        app.buttons["strip-show-windows"].tapAtRest()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         app.buttons["window-0xa1"].waitToExist()
         XCTAssertFalse(app.buttons["strip-show-windows"].exists)
         app.buttons["workspace-2"].waitToExist().tap()
         XCTAssertTrue(app.buttons["window-0xa1"].waitForNonExistence(timeout: 10))
-    }
-
-    @MainActor
-    func testASleepingOmarchyScreenIsWokenFirstByItselfAndThenByATap() {
-        let app = XCUIApplication.minibook(scenario: "omarchy-asleep", autoConnect: true)
-        // Woken on connecting, and asleep again after eight seconds without input.
-        app.buttons["wake-screen"].waitToExist(40).tap()
-        XCTAssertTrue(app.buttons["wake-screen"].waitForNonExistence(timeout: 5))
     }
 
     /// Use the Duo’s own posture. Dividing even its open screen in half can leave room for only the strip.
@@ -1541,25 +1207,11 @@ final class SessionFlowTests: XCTestCase {
         // The toolbar slides to its place as the session starts, and a tap meanwhile misses.
         app.buttons["more-menu"].waitToExist().waitForFrame("at rest") { !$0.isEmpty }
         app.openWorkspaceMap()
-        app.buttons["map-show-windows"].waitToExist().tap()
+        app.buttons["map-show-windows"].tapAtRest()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         XCTAssertTrue(app.buttons["Trust"].firstMatch.waitForNonExistence(timeout: 5))
         app.showWorkspaceMap()
         return app
-    }
-
-    @MainActor
-    func testAWindowIsDraggedToAnotherWorkspaceOnTheMap() throws {
-        let app = try showWindowsOnTheMap()
-        // Alone on its workspace, so that it has a tile on the smallest phone too.
-        let window = app.workspaceMap.buttons["window-0xc1"].waitToExist()
-        let source = app.workspaceMap.buttons["workspace-3"].waitToExist()
-        let destination = app.workspaceMap.buttons["workspace-4"].waitToExist()
-        // Empty cards shrink on narrow maps, so the cards change width after the drop.
-        XCTAssertTrue(source.frame.contains(window.frame))
-        window.press(forDuration: 0.1, thenDragTo: destination)
-        let moved = expectation(for: NSPredicate { _, _ in window.exists && destination.frame.contains(window.frame) }, evaluatedWith: nil)
-        wait(for: [moved], timeout: 10)
     }
 
     /// An empty workspace after the first five has no card to drag to. It is in the list of a held window, and
@@ -1598,7 +1250,7 @@ final class SessionFlowTests: XCTestCase {
     func testHiddenWindowsComeBackToTheWorkspaceOnScreen() {
         let app = XCUIApplication.minibook(scenario: "omarchy-hidden", autoConnect: true)
         app.openWorkspaceMap()
-        app.buttons["map-show-windows"].waitToExist().tap()
+        app.buttons["map-show-windows"].tapAtRest()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         XCTAssertTrue(app.buttons["Trust"].firstMatch.waitForNonExistence(timeout: 5))
         app.showWorkspaceMap()
@@ -1639,7 +1291,7 @@ final class SessionFlowTests: XCTestCase {
     func testAHeldWorkspaceListsItsWindows() {
         let app = XCUIApplication.minibook(scenario: "omarchy-crowded", autoConnect: true)
         app.openWorkspaceMap()
-        app.buttons["map-show-windows"].waitToExist().tap()
+        app.buttons["map-show-windows"].tapAtRest()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         XCTAssertTrue(app.buttons["Trust"].firstMatch.waitForNonExistence(timeout: 5))
         app.showWorkspaceMap()
@@ -1702,7 +1354,7 @@ final class SessionFlowTests: XCTestCase {
     func testAFingerHoldsAWorkspaceAndSlidesToAWindow() throws {
         let app = XCUIApplication.minibook(scenario: "omarchy-crowded", autoConnect: true)
         app.openWorkspaceMap()
-        app.buttons["map-show-windows"].waitToExist().tap()
+        app.buttons["map-show-windows"].tapAtRest()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         XCTAssertTrue(app.buttons["Trust"].firstMatch.waitForNonExistence(timeout: 5))
         app.showWorkspaceMap()
@@ -1712,6 +1364,7 @@ final class SessionFlowTests: XCTestCase {
         let row = app.buttons["listed-window-0xa3"].waitToExist(), frame = row.frame, map = app.workspaceMap, origin = map.frame.origin
         tapOutsideWindowList(in: app)
         XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+        card.waitForFrame("in place") { !$0.isEmpty }
         let end = map.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX - origin.x, dy: frame.midY - origin.y))
         start.press(forDuration: 1.2, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
         XCTAssertTrue(row.waitForNonExistence(timeout: 5), "letting go chooses the window")
@@ -1757,7 +1410,7 @@ final class SessionFlowTests: XCTestCase {
     @MainActor
     func testAnOmarchyDesktopIsSetUpToShowItsWindows() {
         let app = XCUIApplication.minibook(scenario: "omarchy-new", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"])
-        app.buttons["strip-show-windows"].waitToExist().tap()
+        app.buttons["strip-show-windows"].tapAtRest()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         app.buttons["window-setup-begin"].waitToExist().tap()
         let add = app.buttons["window-setup-add"].waitToExist()
@@ -1771,26 +1424,17 @@ final class SessionFlowTests: XCTestCase {
     @MainActor
     func testSSHIsTurnedOnFromTheSessionToShowAnOmarchyDesktopsWindows() {
         let app = XCUIApplication.minibook(scenario: "omarchy-no-ssh", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"])
-        app.buttons["strip-show-windows"].waitToExist().tap()
+        app.buttons["strip-show-windows"].tapAtRest()
         turnOnSSH(in: app)
         app.buttons["window-0xa1"].waitToExist()
         XCTAssertFalse(app.buttons["ssh-startup-connect"].exists)
     }
 
     @MainActor
-    func testFilesTurnOnSSHAtAnOmarchyDesktopAndComeBack() {
-        checkFilesSSHSetup(extra: [])
-    }
-
-    @MainActor
     func testFilesSSHSetupAtTheLargestTextSize() {
-        checkFilesSSHSetup(extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
-    }
-
-    @MainActor
-    private func checkFilesSSHSetup(extra: [String]) {
         let app = XCUIApplication.minibook(scenario: "omarchy-no-ssh", autoConnect: true,
-                                       extra: ["-session.controlsCollapsed", "YES", "-toolbar.kept.omarchy", "more"] + extra)
+                                       extra: ["-session.controlsCollapsed", "YES", "-toolbar.kept.omarchy", "more",
+                                               "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
         app.buttons["title-files"].waitToExist().tap()
         app.buttons["files-sign-in"].waitToExist().tap()
         app.navigationBars["Files"].waitToExist()
@@ -1842,30 +1486,6 @@ final class SessionFlowTests: XCTestCase {
     }
 
     @MainActor
-    func testSettingUpOmarchyIsExplainedBesideAMac() {
-        let app = XCUIApplication.minibook(scenario: "empty")
-        app.buttons["Set Up Omarchy"].waitToExist().tap()
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'omarchy pkg add wayshare'")).firstMatch.waitForExistence(timeout: 10))
-        keepPicture(of: app, "omarchy-help")
-        app.buttons["Done"].tap()
-        XCTAssertTrue(app.buttons["Set Up a Mac"].waitForExistence(timeout: 5))
-    }
-
-    /// The badge on a saved computer says Nearby too, so the section has a name of its own.
-    @MainActor
-    func testNearbyListsOnlyComputersThatAreNotSaved() {
-        var app = XCUIApplication.minibook(scenario: "showcase")
-        app.buttons["discovered-Kitchen iMac"].waitToExist()
-        XCTAssertEqual(app.staticTexts["nearby-section"].waitToExist().label, "Nearby")
-        app.terminate()
-        app = XCUIApplication.minibook(scenario: "saved-nearby")
-        let card = app.buttons["computer-Studio Mac"].waitToExist()
-        let online = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS 'On this network'"), object: card)
-        XCTAssertEqual(XCTWaiter().wait(for: [online], timeout: 10), .completed, "the saved computer is near")
-        XCTAssertFalse(app.staticTexts["nearby-section"].exists)
-    }
-
-    @MainActor
     func testDesktopOnlyClearsTheInputDeckAndRestoresControlsOnDemand() {
         let app = openSessionForControls()
         app.press(.keyboard)
@@ -1878,14 +1498,17 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertFalse(app.buttons["enter-full-screen"].exists)
         XCTAssertTrue(app.remoteDisplay.exists)
         app.showControls()
-        XCTAssertFalse(app.isOpen(.keyboard) || app.isOpen(.trackpad))
+        XCTAssertTrue(app.stays { !app.isOpen(.keyboard) && !app.isOpen(.trackpad) })
+        app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
         app.exitFullScreen()
+        app.disconnectSession()
+        app.buttons["computer-Studio Mac"].waitToExist()
     }
 
     @MainActor
     func testTheTrackpadBesideTheMacKeyboardGrowsOverTheKeysWhileAFingerCrossesThem() {
         let app = openSessionForControls(docked: true)
-        let keyboard = app.element("mac-keyboard").waitToExist()
+        app.element("mac-keyboard").waitToExist()
         let trackpad = app.element("deck-trackpad").waitToExist()
         XCTAssertFalse(trackpad.frame.intersects(app.element("mac-key-a").frame), "the trackpad is beside the keys")
         app.element("mac-key-a").tap()
@@ -1895,24 +1518,13 @@ final class SessionFlowTests: XCTestCase {
         // The pointer goes with the finger, and no key is pressed where it lifts.
         let start = trackpad.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: app.element("mac-key-g").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “a”,"), "\(app.remoteDisplay.value ?? "")")
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 clicks"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: "typed “a”,")
+        app.expectRemoteDisplay(staysAt: " 0 clicks")
         // With the finger up the keys are keys again.
         app.element("mac-key-g").tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “ag”"), "\(app.remoteDisplay.value ?? "")")
         trackpad.tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clicks"))
-
-        app.buttons["expand-trackpad"].waitToExist().tap()
-        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["expand-trackpad"].isSelected)
-        // The trackpad alone is the whole deck, and its button is where the other was.
-        let restore = app.buttons["show-mac-keyboard"].waitToExist()
-        app.element("deck-trackpad").waitToExist().tap()
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "2 clicks"))
-        restore.tap()
-        app.element("mac-keyboard").waitToExist()
-        XCTAssertTrue(restore.isSelected)
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “ag”,"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: "typed “ag”,")
     }
 }

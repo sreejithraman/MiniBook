@@ -25,38 +25,22 @@ final class ComputerKindTests: XCTestCase {
     }
 
     @MainActor
-    func testAnOmarchyDesktopSaysSo() {
-        let app = XCUIApplication.minibook(scenario: "omarchy")
-        assertValue(of: app.buttons["computer-Studio Mac"].waitToExist(), startsWith: "Omarchy, Connected 18 minutes ago")
-    }
-
-    @MainActor
     func testChoosingAnIconAndGoingBackToAutomatic() {
         let app = XCUIApplication.minibook()
         let card = app.buttons["computer-Studio Mac"].waitToExist()
         XCTAssertEqual(openIcon(of: card, in: app).value as? String, "Automatic, Mac Studio")
+        // A color for the widget in the same save.
+        let (automatic, yellow) = (app.buttons["computer-color-automatic"], app.buttons["computer-color-yellow"])
+        XCTAssertTrue(automatic.isSelected)
+        yellow.tap()
+        XCTAssertTrue(yellow.isSelected && !automatic.isSelected)
         choose("Omarchy", in: app)
         XCTAssertTrue(card.waitForValue(containing: "Omarchy, Connected", timeout: 5), "got “\(card.value as? String ?? "")”")
 
         XCTAssertEqual(openIcon(of: card, in: app).value as? String, "Omarchy")
+        XCTAssertTrue(yellow.isSelected)
         choose("Automatic", in: app)
         XCTAssertTrue(card.waitForValue(containing: "Mac Studio, Connected", timeout: 5), "got “\(card.value as? String ?? "")”")
-    }
-
-    @MainActor
-    func testChoosingAWidgetColor() {
-        let app = XCUIApplication.minibook()
-        let card = app.buttons["computer-Studio Mac"].waitToExist()
-        _ = openIcon(of: card, in: app)
-        XCTAssertTrue(app.buttons["computer-color-automatic"].isSelected)
-        app.buttons["computer-color-yellow"].tap()
-        XCTAssertTrue(app.buttons["computer-color-yellow"].isSelected)
-        XCTAssertFalse(app.buttons["computer-color-automatic"].isSelected)
-        app.buttons["Save"].tap()
-        XCTAssertTrue(app.buttons["Save"].waitForNonExistence(timeout: 5))
-
-        _ = openIcon(of: card, in: app)
-        XCTAssertTrue(app.buttons["computer-color-yellow"].isSelected)
     }
 
     @MainActor

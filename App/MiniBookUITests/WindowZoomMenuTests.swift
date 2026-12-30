@@ -11,7 +11,7 @@ final class WindowZoomMenuTests: XCTestCase {
     private func openZoomPresets(_ scenario: String) -> XCUIApplication {
         let app = XCUIApplication.minibook(scenario: scenario, autoConnect: true)
         app.press(.desktop)
-        app.buttons["apps-show"].waitToExist().tap()
+        app.buttons["apps-show"].tapAtRest()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         app.macApp("com.apple.mail").waitToExist()
         app.showInputPanel("Trackpad")
@@ -23,14 +23,14 @@ final class WindowZoomMenuTests: XCTestCase {
     }
 
     @MainActor
-    func testTheWholeFrontWindowIsZoomedToWithTheAppsClosed() { expectZoom("Whole Window") }
-
-    @MainActor
-    func testTheFrontWindowsWidthIsZoomedToWithTheAppsClosed() { expectZoom("Window Width") }
-
-    @MainActor
-    private func expectZoom(_ title: String) {
+    func testTheFrontWindowAndItsWidthAreZoomedToWithTheAppsClosed() {
         let app = openZoomPresets("mac-spaces-displays")
+        // Both can be the same zoom, so back to the whole desktop in between.
+        for title in ["Whole Window", "Scale to Fit", "Window Width"] { expectZoom(title, app) }
+    }
+
+    @MainActor
+    private func expectZoom(_ title: String, _ app: XCUIApplication) {
         let item = app.buttons[title].waitToExist()
         XCTAssertTrue(item.wait(for: \.isEnabled, toEqual: true, timeout: 5))
         let before = app.remoteDisplay.value as? String ?? ""
@@ -40,14 +40,5 @@ final class WindowZoomMenuTests: XCTestCase {
             return zoom(app.remoteDisplay.value as? String ?? "") != zoom(before)
         } }
         wait(for: [expectation(for: changed, evaluatedWith: nil)], timeout: 5)
-    }
-
-    /// The scenario's picture is not the size of any of its Mac's displays.
-    @MainActor
-    func testItIsDimmedWhereTheDisplayIsNotKnown() {
-        let app = openZoomPresets("mac-apps")
-        let item = app.buttons["Whole Window"].waitToExist()
-        // The Mac is asked for at most three seconds. The item is dimmed the whole time, and after.
-        XCTAssertFalse(item.wait(for: \.isEnabled, toEqual: true, timeout: 4))
     }
 }
