@@ -109,6 +109,9 @@ public enum KeyboardReport: Sendable, Equatable {
     /// takes the keyboard away with such a report and does not always say that it is back.
     case outdated
 
+    /// Lower than a button, a keyboard is still on its way up or down. How far it gets is not always reported.
+    public static let least = 44.0
+
     /// Both in the screen's coordinates.
     public init(frame: ViewRect, isHide: Bool, view: ViewRect, screen: ViewSize, canFloat: Bool) {
         let isFullWidth = abs(frame.width - screen.width) <= 1
@@ -118,6 +121,8 @@ public enum KeyboardReport: Sendable, Equatable {
             self = .outdated
         } else if isHide || frame.height <= 0 || frame.y >= screen.height - 1 {
             self = frame.width <= 0 || isSmall || isFullWidth && frame.y >= screen.height - 1 ? .gone : .outdated
+        } else if frame.height < Self.least {
+            self = .outdated
         } else if isFullWidth, frame.maxY >= screen.height - 1 {
             self = frame.y >= view.maxY - 1 ? .gone : .up(view.maxY - max(frame.y, view.y))
         } else {

@@ -360,8 +360,8 @@ final class KeyboardSwapTests: XCTestCase {
             app.remoteDisplay.waitForFrame("upright") { $0.height > $0.width }
             let bar = app.element("control-strip"), top = try XCTUnwrap(old["control-strip"])
             XCTAssertTrue(app.wait(5) { abs(bar.frame.minY - top) <= 1 }, "turn \(turn): the toolbar is at \(bar.frame.minY), not \(top)")
-            // A report from before the turn can come late, and is made up for a second after that.
-            XCTAssertTrue(bar.stays(for: 2) { abs(bar.frame.minY - top) <= 1 }, "turn \(turn): the toolbar went on to \(bar.frame.minY), not \(top)")
+            // iOS can report the right place first and a wrong one just after.
+            XCTAssertFalse(app.wait(2) { abs(bar.frame.minY - top) > 1 }, "turn \(turn): the toolbar went on to \(bar.frame.minY), not \(top)")
             XCTAssertTrue(app.isOpen(.keyboard), "turn \(turn)")
         }
     }

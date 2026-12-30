@@ -435,6 +435,33 @@ final class ToolbarTests: XCTestCase {
         app.expectRemoteDisplay(staysAt: " 1 key presses")
     }
 
+    /// The tip stays beside the panels' one button as the device turns. Over it, it would take the button's taps.
+    @MainActor
+    func testThePanelsButtonAndItsTipAfterATurn() throws {
+        let app = connect()
+        defer { XCUIDevice.shared.orientation = .portrait }
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        let button = app.buttons["panels"], strip = app.element("control-strip"), tip = app.element("TipView")
+        try XCTSkipUnless(button.exists, "This toolbar has a button for each panel")
+        func tap(_ place: String) {
+            for count in 1...4 {
+                let wasOpen = button.isSelected
+                button.tap()
+                XCTAssertTrue(app.wait(5) { button.isSelected != wasOpen }, "\(place), tap \(count) did nothing")
+                settle()
+                XCTAssertTrue(tip.exists, "\(place), tap \(count): no tip")
+                XCTAssertFalse(tip.frame.intersects(strip.frame), "\(place), tap \(count): \(tip.frame) over \(strip.frame)")
+            }
+        }
+        tap("before a turn")
+        for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
+            XCUIDevice.shared.orientation = orientation
+            app.remoteDisplay.waitForFrame("turned") { ($0.width > $0.height) == orientation.isLandscape }
+            settle()
+            tap(orientation.isLandscape ? "on its side" : "upright again")
+        }
+    }
+
     @MainActor
     func testTheZoomTipIsBesideTheToolbarAndCloses() {
         let app = connect(extra: ["-session.controlsEdge", "left"])

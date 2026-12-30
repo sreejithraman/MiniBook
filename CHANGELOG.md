@@ -41,6 +41,8 @@ made from the section for its version, so write entries as plain text for tester
 - Fixed: on an open iPhone Duo held upright, the toolbar could float high above the trackpad with an empty gap below it.
 - Fixed: with the iOS keyboard open, turning an iPhone or iPad sideways and back could leave the toolbar behind the
   keyboard. To try it: open the keyboard, then turn the device sideways and quickly back.
+- Fixed: after turning the device, the "Hold to switch panels" tip could cover the button it's about, so taps on it did
+  nothing. To try it: on an iPhone, tap that button until the tip shows, turn the phone sideways, then tap it again.
 - If you paste and start typing, your keys wait for the paste. Finishing the paste no longer clears a word you’re
   composing or repeats Tab after you lift your finger. The demo has no Paste button.
 - When MiniBook detects a lock, unlock or switch to or from a password field, it discards input

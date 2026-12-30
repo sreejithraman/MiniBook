@@ -56,7 +56,6 @@ struct ControlStrip: View {
     /// Open while a finger is on the panels' one button.
     @State private var panelList: PanelList?
     @State private var panelFrame: CGRect?
-    @State private var tipSize = CGSize.zero
     @State private var previousTarget: PreviousTarget?
     private var settings = LaptopKeyboardSettings()
     @Environment(\.layoutDirection) private var layoutDirection
@@ -402,13 +401,28 @@ struct ControlStrip: View {
     }
 
     private func tip(_ tip: some Tip, beside frame: CGRect) -> some View {
-        // Across the screen the control is near the edge, too near for a tip with its arrow in the middle.
-        TipView(tip, arrowEdge: layout.edge.isVertical ? tipEdge : nil)
-            .frame(width: 230)
-            .fixedSize(horizontal: false, vertical: true)
-            .environment(\.layoutDirection, layoutDirection)
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { tipSize = $0 }
-            .position(layout.centre(beside: frame, size: tipSize))
+        Placed(centre: { layout.centre(beside: frame, size: $0) }) {
+            // Across the screen the control is near the edge, too near for a tip with its arrow in the middle.
+            TipView(tip, arrowEdge: layout.edge.isVertical ? tipEdge : nil)
+                .frame(width: 230)
+                .fixedSize(horizontal: false, vertical: true)
+                .environment(\.layoutDirection, layoutDirection)
+        }
+    }
+
+    /// Puts its content where its size at that moment says. A size that is kept can be of another moment, such as the middle
+    /// of a turn, and then a tip lies over the button it is about and takes its taps.
+    private struct Placed: Layout {
+        let centre: (CGSize) -> CGPoint
+
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { proposal.replacingUnspecifiedDimensions() }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            for view in subviews {
+                let centre = centre(view.sizeThatFits(.unspecified))
+                view.place(at: CGPoint(x: bounds.minX + centre.x, y: bounds.minY + centre.y), anchor: .center, proposal: .unspecified)
+            }
+        }
     }
 
     /// The side of a tip its arrow is on: the toolbar's side, seen from the tip.
