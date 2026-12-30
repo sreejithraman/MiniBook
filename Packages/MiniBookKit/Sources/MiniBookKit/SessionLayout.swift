@@ -412,12 +412,12 @@ public struct ToolbarDrag: Sendable, Hashable {
 
     /// What there is to see of a toolbar whose frame is changing from a row to a column or back. It is as thick as ever, and
     /// goes in to the handle's end and out again.
-    public static func capsule(in frame: CGRect) -> CGRect {
+    public static func capsule(in frame: CGRect, isLeftToRight: Bool = true) -> CGRect {
         let thickness = SessionLayout.thickness, extra = min(frame.width, frame.height) - thickness
         guard extra > 0 else { return frame }
         let length = max(frame.width, frame.height) - extra
         let (width, height) = frame.width > frame.height ? (length, thickness) : (thickness, length)
-        return CGRect(x: frame.maxX - width, y: frame.maxY - height, width: width, height: height)
+        return CGRect(x: isLeftToRight ? frame.maxX - width : frame.minX, y: frame.maxY - height, width: width, height: height)
     }
 }
 

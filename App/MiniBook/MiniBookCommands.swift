@@ -202,7 +202,7 @@ struct MiniBookCommands: Commands {
                 }
                 if !isDocked {
                     Divider()
-                    Toggle(InputPanel.hidden.title, isOn: Binding(get: { session?.uiState.inputPanel == .hidden }, set: { if $0 { session?.setInputPanel(.hidden) } }))
+                    Toggle(InputPanel.hidden.title, isOn: Binding(get: { session.map { $0.uiState.inputPanel == .hidden && !$0.controls.isMoreOpen } == true }, set: { if $0 { session?.setInputPanel(.hidden) } }))
                         .keyboardShortcut(inputShortcut(for: nil))
                 }
             }

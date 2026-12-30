@@ -65,10 +65,51 @@ import Testing
         #expect(model.uiState.isMoreGivingWay && !model.controls.hasFocus)
         model.controls.moreGaveWay()
         #expect(!model.uiState.isMoreGivingWay)
-        // Straight to another panel there is nothing to wait for.
+        // Straight to another panel there is nothing to wait for, unless that is the keyboard.
         model.openMore()
         model.setDeckPage(.trackpad)
         #expect(!model.controls.isMoreOpen && !model.uiState.isMoreGivingWay && model.shownPage == .trackpad)
+        model.openMore()
+        model.setDeckPage(.keyboard)
+        #expect(model.uiState.isMoreGivingWay && model.shownPage == .keyboard)
+        model.setInputPanel(.hidden)
+        #expect(!model.uiState.isMoreGivingWay)
+        model.openMore()
+        model.setInputPanel(.systemKeyboard)
+        #expect(model.uiState.isMoreGivingWay && model.shownPage == .keyboard)
+    }
+
+    /// Its field is where More is, and takes the keyboard.
+    @Test func thePasswordFieldTakesMoresPlace() async throws {
+        let model = try await Fixture().connectedModel()
+        defer { model.disconnect() }
+        model.setInputPanel(.systemKeyboard)
+        model.openMore()
+        model.setPasswordEntryPresented(true)
+        #expect(model.uiState.isPasswordEntryPresented && !model.controls.hasFocus && !model.uiState.isMoreGivingWay)
+    }
+
+    @Test func moreIsNotThereAgainAfterReconnecting() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        model.setInputPanel(.systemKeyboard)
+        model.openMore()
+        model.disconnect()
+        try await waitUntil { !model.phase.showsRemoteDisplay }
+        #expect(!model.controls.isMoreOpen && !model.controls.hasFocus && !model.uiState.isMoreGivingWay)
+    }
+
+    /// Escape is for what is in front.
+    @Test func escapeLeavesMoreForLast() async throws {
+        let model = try await Fixture().connectedModel()
+        defer { model.disconnect() }
+        model.openMore()
+        model.setShortcutsOpen(true) { model.setShortcutsOpen(false) }
+        model.controls.escapeLocalPanel()
+        #expect(!model.controls.isShortcutsOpen && model.controls.isMoreOpen)
+        model.controls.escapeLocalPanel()
+        #expect(!model.controls.isMoreOpen)
     }
 
     /// Also the one that More is in the place of.
@@ -92,6 +133,7 @@ import Testing
         model.setInputPanel(.systemKeyboard)
         model.openMore()
         for (isBook, isDocked) in [(true, false), (false, true), (false, false)] {
+            model.setDeckDocked(isDocked)
             model.setInputContext(isBook: isBook, accessories: [], isDiscovering: false, isDocked: isDocked)
             #expect(model.controls.isMoreOpen && !model.uiState.isKeyboardRequested)
         }

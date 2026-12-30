@@ -341,7 +341,11 @@ final class SessionFlowTests: XCTestCase {
         // Small, it has the panels' button, and stays small under an open panel.
         app.showInputPanel("System Keyboard")
         XCTAssertTrue(handle.exists)
-        app.disconnectSession()
+        // More opens from the whole toolbar, and stays open as it is made small again.
+        app.openMoreRows()
+        app.buttons["collapse-controls"].tap()
+        handle.waitToExist()
+        app.buttons["disconnect"].tap()
 
         app.buttons["computer-Studio Mac"].waitToExist().tap()
         app.remoteDisplay.waitToExist()
@@ -484,9 +488,10 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertFalse(trackpad.exists)
     }
 
-    /// More, Paste and the grid of keys open over the keyboard without closing it, so the toolbar does not move.
+    /// Paste and the grid of keys open over the keyboard without closing it, so the toolbar does not move. More has
+    /// the keyboard's place, and closing it brings back both.
     @MainActor
-    func testMoreOpensOverTheKeyboardWithoutMovingTheToolbar() {
+    func testMenusOverTheKeyboardLeaveTheToolbarAndMoreBringsItBack() {
         let app = XCUIApplication.minibook(autoConnect: true)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         app.showInputPanel("System Keyboard")
@@ -502,8 +507,10 @@ final class SessionFlowTests: XCTestCase {
             }
         }
         app.openMoreRows()
-        check("More")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         app.closeMore()
+        XCTAssertTrue(key.waitForExistence(timeout: 10))
+        XCTAssertTrue(strip.wait(for: \.frame, toEqual: place, timeout: 5))
         check("More closed")
         app.buttons["paste-menu"].press(forDuration: 0.8)
         app.pasteItem(.other).waitToExist()

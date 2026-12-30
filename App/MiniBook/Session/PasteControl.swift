@@ -66,6 +66,8 @@ extension View {
                         .position(x: frame.midX, y: frame.midY)
                 }
             }
+            // The place is from the left, and `position` would count from the right.
+            .environment(\.layoutDirection, .leftToRight)
             .accessibilityHidden(true)
         }
     }

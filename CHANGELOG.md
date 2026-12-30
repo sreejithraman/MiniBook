@@ -19,7 +19,7 @@ made from the section for its version, so write entries as plain text for tester
 - There's one Paste button. Tap it to paste from this device. Hold it for Login Password and Password…. If iOS asks
   each time, a tip shows the setting that stops it. If pasting is off in Settings, MiniBook says so.
 - More is now a panel of large buttons, in the same place as the keyboard and the trackpad. Tap More again to go back to
-  what you had open. Your computer's name is at the top and shows how it's connected, with Disconnect always beside it.
+  what you had open. Your computer's name is at the top and shows how it's connected, with Disconnect beside it.
   Zoom, Displays and All Shortcuts open in the same panel, and it keeps your place when you go back. A dimmed button says why
   when you tap it. To try it: with the iOS keyboard open, tap More, scroll, then tap More again.
 - Paste's choices and the extra keys open over the desktop, and the iOS keyboard stays up.

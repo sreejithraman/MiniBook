@@ -20,6 +20,8 @@ struct ControlStrip: View {
         var toolbar: ToolbarDrag
         /// With the toolbar where it would go.
         var layout: SessionLayout
+        /// When it last changed its shape.
+        var turned: TimeInterval
     }
 
     /// One set of buttons. A row, a column and a pill are not the same buttons, so none makes its own way from one to another.
@@ -98,7 +100,7 @@ struct ControlStrip: View {
         .leadsToMore(session, plan: layout.isCollapsed ? .collapsed : layout.plan)
         .onChange(of: SessionControls.Toolbar(length: layout.edge.isVertical ? layout.slot.height : layout.slot.width, isVertical: layout.edge.isVertical,
                                               plan: layout.plan, contents: contents), initial: true) { _, toolbar in session.controls.toolbar = toolbar }
-        .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: layout)
+        .animation(motion, value: layout)
         .onChange(of: isDragging) { _, isDragging in
             if !isDragging, drag != nil {
                 leaveFace()
@@ -107,7 +109,10 @@ struct ControlStrip: View {
         }
     }
 
-    private var motion: Animation? { reduceMotion ? nil : .snappy(duration: 0.3) }
+    private static let motionTime = 0.35
+    private var motion: Animation? { motion(for: Self.motionTime) }
+    /// Not a spring: what is left of an earlier one is added to it, and both end on time.
+    private func motion(for time: TimeInterval) -> Animation? { reduceMotion ? nil : .timingCurve(0.22, 1, 0.36, 1, duration: time) }
 
     // MARK: The bar
 
@@ -117,8 +122,7 @@ struct ControlStrip: View {
         let face = face(of: drag), vertical = face.vertical
         let frame = held.map { CGRect(x: $0.start.x - arrangement.contents.pillLength / 2, y: $0.start.y - SessionLayout.thickness / 2,
                                       width: arrangement.contents.pillLength, height: SessionLayout.thickness) } ?? layout.bar
-        // Apart from the travel, which has no time of its own.
-        return Moving(frame: frame) { bar($0, layout: layout, face: face, vertical: vertical) }.offset(held?.travel ?? .zero)
+        return Moving(frame: frame, travel: held?.travel ?? .zero, isLeftToRight: layoutDirection == .leftToRight) { bar($0, layout: layout, face: face, vertical: vertical) }
     }
 
     /// `frame` is where it is at this moment, for everything in it alike.
@@ -134,7 +138,8 @@ struct ControlStrip: View {
                         // The old ones are gone before the new ones are there. Only the fade has this time: where they are is the bar's.
                         .animation(isShown ? .easeIn(duration: 0.16).delay(0.08) : .easeOut(duration: 0.1)) { $0.opacity(isShown ? 1 : 0) }
                         .allowsHitTesting(isShown)
-                        .accessibilityHidden(!isShown)
+                        // `false` would show VoiceOver what is hidden inside, such as the handle’s mark.
+                        .accessibilityHidden(true, isEnabled: !isShown)
                         .transition(.asymmetric(insertion: .opacity.animation(.easeIn(duration: 0.16).delay(0.08)), removal: .identity))
                 }
             }
@@ -254,10 +259,14 @@ struct ControlStrip: View {
         let target = SessionLayout.target(of: point, on: arrangement.screen, in: layout.bounds)
         var toolbar = drag?.toolbar ?? ToolbarDrag(from: layout.edge, at: point)
         // With Reduce Motion it stays small, and the outline alone says where it goes.
-        let turns = toolbar.follow(point, to: target, at: Date.timeIntervalSinceReferenceDate, mayGrow: !reduceMotion) || drag == nil
+        let now = Date.timeIntervalSinceReferenceDate
+        let turns = toolbar.follow(point, to: target, at: now, mayGrow: !reduceMotion) || drag == nil
         let goal = arrangement.layout(at: layout.position(at: target.edge, point: point, travel: travel, arrange: arrangement.layout))
         if turns { leaveFace() }
-        withAnimation(turns || toolbar.isGrown ? motion : nil) { drag = Drag(toolbar: toolbar, layout: goal) }
+        let turned = turns ? now : drag?.turned ?? now
+        // It catches up with the finger as it becomes small, and then stays with it. A change without an animation would end the one before.
+        let left = toolbar.isGrown ? Self.motionTime : turned + Self.motionTime - now
+        withAnimation(left > 0.01 ? motion(for: left) : nil) { drag = Drag(toolbar: toolbar, layout: goal, turned: turned) }
     }
 
     private func settle(_ changes: () -> Void) {
@@ -499,14 +508,23 @@ private struct ToolbarDivider: View {
 /// there, and lose it with every move of a finger.
 private struct Moving<Content: View>: View, Animatable {
     var frame: CGRect
+    /// How far the finger has taken it. An `offset` has a clock of its own, and after a late frame the toolbar would be off
+    /// the screen until both are there.
+    var travel: CGSize
+    let isLeftToRight: Bool
     @ViewBuilder var content: (CGRect) -> Content
 
-    nonisolated var animatableData: CGRect.AnimatableData {
-        get { frame.animatableData }
-        set { frame.animatableData = newValue }
+    nonisolated var animatableData: AnimatablePair<CGRect.AnimatableData, CGSize.AnimatableData> {
+        get { AnimatablePair(frame.animatableData, travel.animatableData) }
+        set {
+            frame.animatableData = newValue.first
+            travel.animatableData = newValue.second
+        }
     }
 
-    var body: some View { content(ToolbarDrag.capsule(in: frame)) }
+    var body: some View {
+        content(ToolbarDrag.capsule(in: frame, isLeftToRight: isLeftToRight).offsetBy(dx: travel.width, dy: travel.height))
+    }
 }
 
 /// What is seen of the handle. It belongs to the buttons beside it, and fades with them.

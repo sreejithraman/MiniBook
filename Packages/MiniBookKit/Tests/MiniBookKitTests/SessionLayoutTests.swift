@@ -368,6 +368,9 @@ private extension CGRect {
     @Test func itIsNeverThickerThanAToolbar() {
         let row = CGRect(x: 12, y: 60, width: 645, height: SessionLayout.thickness), column = CGRect(x: 605, y: 90, width: SessionLayout.thickness, height: 760)
         #expect(ToolbarDrag.capsule(in: row) == row && ToolbarDrag.capsule(in: column) == column)
+        // From right to left a row has its handle at the other end.
+        let half = CGRect(x: 308, y: 75, width: 348, height: 406)
+        #expect(ToolbarDrag.capsule(in: half).maxX == half.maxX && ToolbarDrag.capsule(in: half, isLeftToRight: false).minX == half.minX)
         var last = row
         for step in 0...100 {
             let part = CGFloat(step) / 100

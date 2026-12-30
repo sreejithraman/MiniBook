@@ -14,6 +14,8 @@ struct SessionMoreMenu: View {
     /// What the toolbar it is on shows.
     let plan: ToolbarPlan
     @AccessibilityFocusState private var isFocused: Bool
+    /// What was open as More opened.
+    @State private var pageBefore: DeckPage?
 
     var body: some View {
         let warns = session.marksMoreAsNotSecure
@@ -34,7 +36,10 @@ struct SessionMoreMenu: View {
         }
         .buttonStyle(StripButtonStyle())
         .accessibilityFocused($isFocused)
-        .onChange(of: isOpen) { _, isOpen in if !isOpen { isFocused = true } }
+        .onChange(of: isOpen) { _, isOpen in
+            // Not when another panel took its place, whose button has VoiceOver's focus.
+            if isOpen { pageBefore = session.deckPage } else if session.shownPage == pageBefore { isFocused = true }
+        }
         .accessibilityLabel("More")
         .accessibilityAddTraits(isOpen ? .isSelected : [])
         .accessibilityHint(isOpen ? Text("Hides this panel") : Text("Shows this panel"))
@@ -299,7 +304,7 @@ struct MorePanel: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: page)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: reason)
         .environment(\.sessionAccent, session.accent)
-        .background { if session.controls.isMoreOpen { LocalFocus(onEscape: close).transition(.identity) } }
+        .background { if session.controls.isMoreOpen { LocalFocus(onEscape: session.controls.escapeLocalPanel).transition(.identity) } }
         .background { RowFingerReader(finger: finger) }
         .environment(\.rowFinger, finger)
         .task(id: reason) {

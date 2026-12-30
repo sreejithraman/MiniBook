@@ -24,6 +24,18 @@ final class PasteMenuTests: XCTestCase {
         return app
     }
 
+    /// The button is over the toolbar and not in it. It has to be at its own place from right to left too, and not on a key.
+    @MainActor
+    func testPasteIsWhereItIsSeenFromRightToLeft() {
+        let app = connect(extra: ["-AppleTextDirection", "YES", "-NSForceRightToLeftWritingDirection", "YES"])
+        let shift = app.buttons["toolbar-shift"].waitToExist()
+        XCTAssertTrue(shift.isHittable)
+        shift.tap()
+        XCTAssertTrue(shift.waitForValue(containing: "On"))
+        app.buttons["paste-menu"].press(forDuration: 0.8)
+        app.pasteItem(.other).waitToExist()
+    }
+
     /// Held, Paste has both passwords, and so does More. Paste itself is in More only where the toolbar has none.
     @MainActor
     func testPasswordsAreInPasteAndInMore() {

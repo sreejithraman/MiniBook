@@ -424,7 +424,7 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
 
     private func handle(_ press: UIPress, isDown: Bool) -> Bool {
         guard surface == .stage, let session, session.acceptsInput, let key = press.key else { return false }
-        if key.keyCode == .keyboardEscape, isDown ? session.controls.isLocalPanelOpen : closedPanelWithEscape {
+        if key.keyCode == .keyboardEscape, isDown ? session.controls.hasFocus : closedPanelWithEscape {
             // Its key-up is not for the computer either, nor for UIKit, which would end the typing.
             closedPanelWithEscape = isDown
             if isDown { session.controls.escapeLocalPanel() }

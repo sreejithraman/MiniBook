@@ -394,11 +394,13 @@ public final class SessionUIState {
         didSet {
             guard isMoreOpen != oldValue else { return }
             keyboardHeight = nil
-            isMoreGivingWay = oldValue && isKeyboardRequested
+            isMoreGivingWay = false
+            if oldValue { letMoreGiveWay() }
         }
     }
     /// More is closed and still shown, for the system keyboard to come up over.
     public internal(set) var isMoreGivingWay = false
+    func letMoreGiveWay() { isMoreGivingWay = isKeyboardRequested }
     @ObservationIgnored private(set) var isApplyingPanel = false
 
     /// Shows a panel that the person did not choose just now.

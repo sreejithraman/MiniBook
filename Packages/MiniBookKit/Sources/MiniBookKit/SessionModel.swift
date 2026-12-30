@@ -109,6 +109,8 @@ public final class SessionModel: Identifiable {
             case .connecting, .connected, .reconnecting: break
             }
             endStalePictureInPicture()
+            // It is not to be there again over the next connection.
+            if !phase.showsRemoteDisplay { controls.dropMore() }
         }
     }
     public private(set) var info: SessionInfo?
@@ -1437,7 +1439,9 @@ public final class SessionModel: Identifiable {
 
     public func setDeckPage(_ page: DeckPage) {
         guard deckPages.contains(page), page != shownPage else { return }
+        let isFromMore = uiState.isMoreOpen
         controls.closeMore()
+        defer { if isFromMore { uiState.letMoreGiveWay() } }
         guard page != deckPage else { return }
         // The trackpad moves down to make room for the map, and back.
         cancelGestures()
@@ -2838,7 +2842,9 @@ public final class SessionModel: Identifiable {
 
     /// What the keyboard control shows at the bottom of the screen. Kept for the next session.
     public func setInputPanel(_ panel: InputPanel) {
-        if !uiState.isApplyingPanel { controls.closeMore() }
+        let isFromMore = uiState.isMoreOpen && !uiState.isApplyingPanel
+        if isFromMore { controls.closeMore() }
+        defer { if isFromMore { uiState.letMoreGiveWay() } }
         guard !computer.observeOnly, panel != uiState.inputPanel else { return }
         // Folded like a laptop the lower pane holds the trackpad or the Mac keyboard, nothing else.
         // Switching between those two is about that pane only: unfolded, what was there before
@@ -3004,6 +3010,8 @@ public final class SessionModel: Identifiable {
     public func setPasswordEntryPresented(_ presented: Bool) {
         guard presented != uiState.isPasswordEntryPresented, (acceptsInput && uiState.presentedTool == nil) || !presented else { return }
         if presented {
+            // The field has the keyboard, and the room it is in.
+            controls.dropMore()
             cancelDictation()
             cancelLoginPassword()
             releaseAllInput()
@@ -4109,7 +4117,7 @@ public final class SessionModel: Identifiable {
 
     /// A modifier still under a finger belongs to the next key, after this text.
     @discardableResult
-    func commitMarkedText() -> Bool {
+    private func commitMarkedText() -> Bool {
         guard !deliveringPaste, acceptsInput, let text = takeMarkedText?(), !text.isEmpty else { return false }
         type(text)
         return true

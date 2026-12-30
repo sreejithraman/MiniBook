@@ -59,8 +59,8 @@ public final class SessionControls {
     /// A control of this app has the keyboard: keys must not reach the computer.
     public var hasFocus: Bool { isMoreOpen || isLocalPanelOpen }
 
-    /// Escape, where the iOS keyboard stays up and the panel does not get it.
-    public func escapeLocalPanel() { if isMoreOpen { closeMore() } else { (closeShortcuts ?? closePanel)?() } }
+    /// Escape, where the panel does not get it itself. What is in front goes first.
+    public func escapeLocalPanel() { (closeShortcuts ?? closePanel ?? { self.closeMore() })() }
 
     /// What the title bar offers now.
     public var titleCommands: Set<SessionCommand> { isTitleHidden ? [] : titleOffers }
@@ -73,6 +73,12 @@ public final class SessionControls {
     /// The system keyboard covers it, or does not come.
     public func moreGaveWay() {
         if ui.isMoreGivingWay { ui.isMoreGivingWay = false }
+    }
+
+    /// Closes it at once, where nothing comes up over it.
+    public func dropMore() {
+        closeMore()
+        moreGaveWay()
     }
 
     private static let all = NSMapTable<SessionModel, SessionControls>.weakToStrongObjects()
@@ -94,7 +100,6 @@ extension SessionModel {
         guard !controls.isMoreOpen, phase.showsRemoteDisplay else { return }
         letGoOfHardwareKeys()
         cancelGestures()
-        commitMarkedText()
         uiState.isMoreOpen = true
     }
 

@@ -141,6 +141,7 @@ struct SessionScreen: View {
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
             session.setLocalPanelOpen(false)
+            session.controls.dropMore()
             // The session stays open behind the library: nothing may stay pressed meanwhile. (App
             // lifecycle events reach every session from `SessionLifecycle`.)
             session.releaseAllInput()
