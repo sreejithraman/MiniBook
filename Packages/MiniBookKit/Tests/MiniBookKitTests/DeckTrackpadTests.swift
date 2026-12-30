@@ -79,47 +79,12 @@ private func cell(of layout: DeckLayout) -> (width: Double, height: Double) {
         #expect(pad.height >= 88 && pad.width == size.width)
     }
 
-    @Test(arguments: [Surface.iPhoneUpright, ViewSize(width: 402, height: 764),
-                      ViewSize(width: 600, height: 350), ViewSize(width: 800, height: 200),
-                      ViewSize(width: 834, height: 1120)])
-    func aNarrowOrUprightWindowKeepsTheTrackpadBelowTheDesktop(size: ViewSize) {
-        #expect(DeckLayout.sidePanelWidth(in: size) == nil)
-    }
-
-    @Test(arguments: [ViewSize(width: 620, height: 370), ViewSize(width: 734, height: 380),
-                      ViewSize(width: 1174, height: 750), ViewSize(width: 1366, height: 990)])
-    func aWideWindowLeavesRoomForTheToolbarAndPadSideBySide(size: ViewSize) throws {
-        let width = try #require(DeckLayout.sidePanelWidth(in: size))
-        #expect((310...420).contains(width))
-        #expect(size.width - width >= 310)
-    }
-
-    @Test func theTrackpadsEdgeCanBeDraggedWithinLimits() {
-        let size = ViewSize(width: 859, height: 629)
-        #expect(DeckLayout.sidePanelWidth(in: size, preferred: 400) == 400)
-        #expect(DeckLayout.sidePanelWidth(in: size, preferred: 50) == 68)
-        #expect(DeckLayout.sidePanelWidth(in: size, preferred: 50, showsMap: true) == 310)
-        #expect(DeckLayout.sidePanelWidth(in: size, preferred: 400, showsMap: true) == 400)
-        #expect(DeckLayout.sidePanelWidth(in: size, preferred: 5000) == 549)
-        #expect(DeckLayout.sidePanelWidth(in: size, preferred: .nan) == 310)
-        // Past a fold it always has the whole pane, and upright it is below the desktop.
-        #expect(DeckLayout.sidePanelWidth(in: ViewSize(width: 870, height: 800), bookFold: 428..<440, preferred: 320) == 430)
-        #expect(DeckLayout.sidePanelWidth(in: ViewSize(width: 663, height: 942), preferred: 320) == nil)
-    }
-
     @Test func theToolbarsPartOfTheColumnIsClearOfTheCamera() {
-        #expect(DeckLayout.freeSpan(height: 663, occluded: [29..<66, 0..<82]) == 86..<651)
-        #expect(DeckLayout.freeSpan(height: 663, occluded: [581..<663]) == 12..<577)
+        #expect(DeckLayout.freeSpan(height: 663, occluded: [29..<66, 0..<82]) == 82..<663)
+        #expect(DeckLayout.freeSpan(height: 663, occluded: [581..<663]) == 0..<581)
         // The Dynamic Island is in the middle, and what is left on either side is too short.
         #expect(DeckLayout.freeSpan(height: 402, occluded: [138..<264]) == nil)
-        #expect(DeckLayout.freeSpan(height: 663, occluded: []) == 12..<651)
-    }
-
-    @Test func bookPlacesTheTrackpadBeyondTheHingeWhenBothPanesFit() {
-        let size = ViewSize(width: 870, height: 800)
-        #expect(DeckLayout.sidePanelWidth(in: size, bookFold: 428..<440) == 430)
-        #expect(DeckLayout.sidePanelWidth(in: size, bookFold: 309..<321) == nil)
-        #expect(DeckLayout.sidePanelWidth(in: size, bookFold: 549..<561) == nil)
+        #expect(DeckLayout.freeSpan(height: 663, occluded: []) == 0..<663)
     }
 
     @Test(arguments: [Surface.iPhoneOnItsSide, Surface.duoOpenOnItsSide])
@@ -912,29 +877,6 @@ private struct Seeded: RandomNumberGenerator {
 
 @MainActor
 @Suite struct DeckTrackpadSessionTests {
-    @Test(arguments: [false, true], [false, true])
-    func oneMoveFromASharedKeyPointsWithoutClicking(inKeyboard: Bool, paste: Bool) async throws {
-        let fixture = try Fixture(), model = try await fixture.connectedModel()
-        defer { model.disconnect() }
-        model.setInputPanel(inKeyboard ? .systemKeyboard : .trackpad)
-        if inKeyboard { model.setTrackpadInKeyboard(true) }
-        let size = ViewSize(width: 386, height: 300), row = SharedKeyLayout(width: size.width)
-        model.setDeckLayout(DeckLayout(sharedKeysIn: size), showsKeys: true)
-        model.pointerMoved(to: ViewPoint(x: 200, y: 150))
-        model.tapModifier(.command)
-        let session = fixture.backend.sessions[0], before = model.uiState.pointer
-        let count = session.receivedInput.count
-        let start = (paste ? row.paste : row.shift).center
-        let end = ViewPoint(x: start.x - 14, y: start.y)
-        for (phase, point, time) in [(TouchSample.Phase.began, start, 0.0), (.moved, end, 0.05), (.ended, end, 0.15)] {
-            model.handleTouches([TouchSample(id: 1, phase: phase, location: point, timestamp: time)], on: .deck, hitTested: true)
-        }
-        let sent = session.receivedInput.dropFirst(count)
-        #expect(model.uiState.pointer.x < before.x)
-        #expect(!sent.isEmpty && sent.allSatisfy { $0.pointer?.buttons.isEmpty == true })
-        #expect(model.uiState.modifiers.state(of: .command) == .oneShot)
-        #expect(model.clipboard.sendCount == 0)
-    }
 
     /// The deck as on an iPhone Duo folded like a laptop, with the Mac keyboard up.
     private func keyboardUp(_ fixture: Fixture) async throws -> (SessionModel, DeckLayout) {

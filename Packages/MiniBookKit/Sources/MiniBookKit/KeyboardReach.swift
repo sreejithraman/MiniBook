@@ -3,8 +3,8 @@
 
 public import RemoteDesktopInteraction
 
-/// How far up from the bottom of a phone's screen its keyboard goes with the bar and the row of keys above it, for
-/// the last few sizes of the window. The trackpad is made as tall, so that the toolbar stays where it is.
+/// How far up from the bottom of the screen the system keyboard goes, for the last few sizes of the window. The other
+/// panels go as far, so that the toolbar stays where it is as they change.
 public struct KeyboardReaches: Sendable, Hashable {
     private struct Entry: Sendable, Hashable {
         /// The window's width and height, and the home indicator's margin.
@@ -33,15 +33,24 @@ public struct KeyboardReaches: Sendable, Hashable {
         measured(in: window, bottomInset: bottomInset) ?? Self.estimate(in: window, bottomInset: bottomInset)
     }
 
-    /// A keyboard's own height and the keys above it, measured on iOS 27. The Duo's outer display has a
-    /// shorter keyboard than other wide phones. Use that measurement only for the window it came from.
+    /// Measured on iOS 27, for the first time that a panel opens in a window of this kind.
     public static func estimate(in window: ViewSize, bottomInset: Double) -> Double {
-        if window == ViewSize(width: 466, height: 678), bottomInset == 34 { return keysAbove + 265 }
-        return keysAbove + (bottomInset <= 0 ? 233 : window.width >= 414 ? 320 : 301)
+        let isUpright = window.height >= window.width
+        let known: [ViewSize: Double] = [
+            // An iPhone Duo open and shut, each way round.
+            ViewSize(width: 669, height: 951): 311, ViewSize(width: 951, height: 669): 227,
+            ViewSize(width: 466, height: 678): 262, ViewSize(width: 678, height: 466): 193,
+        ]
+        if let height = known[window] { return height }
+        let height: Double = if min(window.width, window.height) >= 700 {
+            isUpright ? (window.width < 800 ? 302 : 320) : 402
+        } else if isUpright {
+            bottomInset <= 0 ? 216 : window.width >= 414 ? 306 : 301
+        } else {
+            bottomInset <= 0 ? 162 : 209
+        }
+        return min(height, max(0, window.height) * 0.6)
     }
-
-    /// The bar and the row of keys.
-    static let keysAbove = 58 + SharedKeyLayout.topMargin + SharedKeyLayout.height
 
     /// Says whether that is news. A height no keyboard has is not kept.
     @discardableResult
@@ -56,7 +65,7 @@ public struct KeyboardReaches: Sendable, Hashable {
     }
 
     private static func isKeyboard(_ reach: Double, in height: Double) -> Bool {
-        reach.isFinite && height.isFinite && reach >= keysAbove + 160 && reach <= height * 0.8
+        reach.isFinite && height.isFinite && reach >= 150 && reach <= height * 0.8
     }
 
     /// As the preferences keep it: four numbers for each window.
@@ -69,26 +78,7 @@ public struct KeyboardReaches: Sendable, Hashable {
     }
 }
 
-extension SharedKeyLayout {
-    /// From the top of the keyboard's bar to where a panel starts whose toolbar floats at the same height.
-    static let toolbarRise = 56.0
-    /// The toolbar keeps the desktop this much further away than the top of the keyboard's bar would.
-    public static let toolbarClearance = 2.0
-
-    /// A phone held upright, which has the row of keys. In a wider window every key fits on the bar.
-    public static func isCompact(width: Double) -> Bool { width > 0 && width < 492 }
-}
-
 extension DeckLayout {
-    /// The trackpad's height on a phone held upright, above the home indicator: up to where the keyboard would go. With
-    /// a Mac's apps above it, that needs room for both, or it has its usual height. Workspaces need none: where their
-    /// map does not fit, their strip does.
-    public static func panelHeight(asKeyboardUpTo reach: Double, bottomInset: Double, availableHeight: Double, showsApps: Bool) -> Double {
-        let height = min(reach - SharedKeyLayout.toolbarRise - bottomInset, max(0, availableHeight) * 0.62)
-        if showsApps { return compactAppsHeight(inDeckOf: height - verticalMargin) == nil ? panelHeight(availableHeight: availableHeight, showsMap: true) : height }
-        return height >= 200 ? height : min(200, panelHeight(availableHeight: availableHeight))
-    }
-
     /// The button that opens the whole page, where only a short one fits.
     public static let fullPageButton = ViewSize(width: 112, height: MacMapLayout.target)
 
@@ -101,11 +91,10 @@ extension DeckLayout {
         ViewSize(width: fullPageButton.width + WorkspaceMapLayout.rowSpacing, height: fullPageButton.height + WorkspaceMapLayout.rowSpacing)
     }
 
-    /// What is left for a Mac's Spaces and apps above the page's keys and the least trackpad: for a row of each, big
-    /// enough to tap. `nil` where it is not.
+    /// What is left for a Mac's Spaces above the page's keys and the least trackpad: big enough to tap. `nil` where it is not.
     public static func compactAppsHeight(inDeckOf height: Double) -> Double? {
         let cards = height - WorkspaceMapLayout.actionsHeight - WorkspaceMapLayout.minimumTrackpad - 2 * WorkspaceMapLayout.rowSpacing
-        return cards >= MacMapLayout.target + WorkspaceMapLayout.rowSpacing + MacMapLayout.appsHeight(of: 0) ? cards : nil
+        return cards >= MacMapLayout.target ? cards : nil
     }
 }
 
@@ -119,7 +108,7 @@ extension SessionModel {
         uiState.applyPanel { setInputPanel(.hidden) }
     }
 
-    /// The keyboard has come to rest in a window of this size, a phone's held upright.
+    /// The keyboard has come to rest in a window of this size.
     public func noteKeyboardReach(_ reach: Double, in window: ViewSize, bottomInset: Double) {
         var reaches = uiState.keyboardReaches
         guard reaches.note(reach, in: window, bottomInset: bottomInset) else { return }
@@ -127,22 +116,15 @@ extension SessionModel {
         uiState.panelStore.keep(reaches)
     }
 
-    /// How high the panel of a phone held upright is, shown or not. Zero without such a panel.
-    public func setUprightPanel(height: Double) {
-        guard height > 0 else { return uiState.panelChanged = nil }
-        // With the panel, not once the views have followed: for a frame the desktop would make way for the toolbar and
-        // for the panel's old size, or for the panel and not yet for the toolbar.
-        uiState.panelChanged = { [weak self] panel in
-            guard let self, !uiState.isDeckDocked else { return }
-            if panel != .systemKeyboard || uiState.panelReserve > 0 { reservePanel(panel == .trackpad ? height : 0, isForKeyboard: panel == .systemKeyboard) }
-        }
+    /// How far up the system keyboard goes now. None with a hardware keyboard, or while it floats.
+    public func setKeyboardHeight(_ height: Double) {
+        if uiState.keyboardHeight != height { uiState.keyboardHeight = max(0, height) }
     }
 
-    /// The panel on a phone held upright stands where its keyboard will. What it keeps free of the desktop stays free
-    /// as it goes to make room for the keyboard, which takes a moment to say how far up it reaches: else the desktop
-    /// would drop and come back up. Zero without such a panel. `isForKeyboard`: it goes for the keyboard.
-    public func reservePanel(_ height: Double, isForKeyboard: Bool) {
-        uiState.panelReserve = max(0, height)
-        if height > 0 || !isForKeyboard { setKeyboardOverlap(height) }
+    /// The computer tells which workspaces or apps it has, for the row of them at the top of every panel. It keeps its
+    /// place while a Mac is being asked.
+    public var hasAppRow: Bool {
+        if showsWorkspaceStrip { return true }
+        return showsAppsPage && showsWindows && (macDesk.state != nil || !macDesk.hasReplied)
     }
 }

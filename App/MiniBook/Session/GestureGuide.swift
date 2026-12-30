@@ -90,18 +90,14 @@ struct GestureGuide: View {
             } else {
                 topic("magnifyingglass", "Zoom", "Pinch the desktop to zoom. The choice that fits the whole desktop is in More.", .fingers(2, .pinch))
             }
-            if session.acceptsInput, isOmarchy {
-                topic("number.square", "Workspaces in the Toolbar", "Tap the workspace in the toolbar to see them all. Or press it, slide along to another and lift.", .fingers(1, .drag))
-            } else if session.acceptsInput, isMac {
-                topic("macwindow", "Switch Apps", session.desktopPage == nil
-                    ? "Press the apps button in the toolbar and slide to hold ⌘Tab, then lift on the app you want. Tap it to go to the last app."
-                    : "Tap the apps button in the toolbar to see the Mac’s apps. Or press it, slide to hold ⌘Tab and lift on the app you want.", .fingers(1, .drag))
+            if session.acceptsInput, session.hasAppRow {
+                topic(isOmarchy ? "number.square" : "macwindow", isOmarchy ? "Switch Workspaces" : "Switch Apps", isOmarchy
+                    ? "The workspaces are at the top of every panel. Tap one to go there."
+                    : "The Mac’s apps are at the top of every panel. Tap one to bring it to the front, or hold it to hide or quit it.")
             }
             if !isDocked {
-                let inColumn = session.uiState.toolbarOccupiesColumn
-                topic(inColumn ? "arrow.up.and.down.and.arrow.left.and.right" : "arrow.right.and.line.vertical.and.arrow.left", "Move the Toolbar", inColumn
-                    ? "The toolbar stays open in this column. Drag it to another edge to collapse it there. With the panel hidden, you can also tap the four arrows to choose an edge."
-                    : "Drag the arrows to another edge. Tap the inward arrows to collapse the toolbar, or the outward arrows to reopen it.")
+                topic("arrow.up.and.down.and.arrow.left.and.right", "Move the Toolbar",
+                      "Drag the handle at the end of the toolbar to any edge of the screen. Tap the handle to make the toolbar small, and tap it again to bring it all back.")
             }
             if session.acceptsInput {
                 // Held at the largest text sizes, a key shows its name.
@@ -113,11 +109,8 @@ struct GestureGuide: View {
     }
 
     private var keyboardHelp: LocalizedStringResource {
-        if isDocked { return "Use the switch at the end of the toolbar to choose the Mac keyboard or a larger trackpad." }
-        if UIDevice.current.userInterfaceIdiom == .phone && SharedKeyLayout.isCompact(width: session.uiState.viewport.viewSize.width) {
-            return "Tap Keyboard or Trackpad, or press and slide between them. Use the direction key for arrows. Look for Shortcuts when shown, or choose All Keyboard Shortcuts in More. The down arrow hides the panel."
-        }
-        return "Tap the keyboard or the trackpad at the end of the toolbar, or press and slide across them. Swipe along the row above the keyboard for more keys. The arrow pointing down hides the panel."
+        if isDocked { return "Use the first buttons of the toolbar to choose the Mac keyboard or a larger trackpad." }
+        return "The first buttons of the toolbar open the keyboard and the trackpad, and close them again. Where they share one button, hold it to choose. Swipe along the toolbar for more keys."
     }
 
     private var typing: some View {
@@ -132,7 +125,7 @@ struct GestureGuide: View {
             }
             topic("square.and.pencil", "Compose Text", "Choose Compose Text in More. Type or dictate on this device, then tap Send to type the finished text on the computer.")
             if !session.computer.isDemo {
-                topic("list.clipboard", "Paste", "Tap the clipboard to paste from this device. To paste what you copied on the computer, use the computer’s own shortcut. Passwords have their own choice in More, apart from Paste.")
+                topic("list.clipboard", "Paste", "Tap the clipboard to paste from this device, or hold it for a password. To paste what you copied on the computer, use the computer’s own shortcut.")
             }
         }
     }

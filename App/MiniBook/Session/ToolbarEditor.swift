@@ -66,9 +66,9 @@ struct ToolbarEditor: View {
             } message: {
                 let recorded = session.recordedPinCount
                 if recorded > 0 {
-                    Text("This restores the original pins and keeps Keyboard when collapsed. ^[\(recorded) recorded shortcut](inflect: true) will be removed.")
+                    Text("This restores the original pins and keeps the last panel when collapsed. ^[\(recorded) recorded shortcut](inflect: true) will be removed.")
                 } else {
-                    Text("This restores the original pins and keeps Keyboard when collapsed.")
+                    Text("This restores the original pins and keeps the last panel when collapsed.")
                 }
             }
             .alert("Remove Shortcut?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { command in
@@ -95,7 +95,7 @@ struct ToolbarEditor: View {
     }
 
     private func pinned(in context: SessionCommandContext) -> some View {
-        let pinned = session.pinnedCommands
+        let pinned = chosen
         return Section {
             if pinned.isEmpty {
                 Text("Nothing is pinned. Choose Add to pin keys and actions.").foregroundStyle(Color.supportingText)
@@ -128,7 +128,7 @@ struct ToolbarEditor: View {
                 .accessibilityIdentifier("add-to-toolbar")
             }
         } footer: {
-            Text("The first ones that fit are on the toolbar. The rest are in Shortcuts, in this order.")
+            Text("These are among the toolbar’s keys, in this order, after the modifiers, Escape and Tab. Swipe along the toolbar to see them all.")
         }
     }
 
@@ -148,6 +148,9 @@ struct ToolbarEditor: View {
         }
     }
 
+    /// Without the keys every toolbar has. Those stay in the saved list.
+    private var chosen: [SessionCommand] { session.pinnedCommands.filter { !SessionCommandCatalog.isAlwaysOnToolbar($0) } }
+
     private func add(_ command: SessionCommand) {
         guard !session.isPinned(command) else { return }
         change { session.setPinnedCommands(session.pinnedCommands + [command]) }
@@ -155,13 +158,13 @@ struct ToolbarEditor: View {
     }
 
     private func move(_ offsets: IndexSet, to destination: Int) {
-        var commands = session.pinnedCommands
+        var commands = chosen
         commands.move(fromOffsets: offsets, toOffset: destination)
-        change { session.setPinnedCommands(commands) }
+        change { session.setPinnedCommands(session.pinnedCommands.filter(SessionCommandCatalog.isAlwaysOnToolbar) + commands) }
     }
 
     private func remove(_ offsets: IndexSet) {
-        let commands = session.pinnedCommands
+        let commands = chosen
         for command in offsets.map({ commands[$0] }) {
             if SessionCommandCatalog.requiresRecording(command) { removing = command } else { take(command) }
         }
@@ -201,6 +204,7 @@ private struct AddShortcutScreen: View {
         let words = query.trimmingCharacters(in: .whitespaces)
         let groups = SessionCommandCatalog.tray(in: context).compactMap { group in
             var group = group
+            group.commands.removeAll(where: SessionCommandCatalog.isAlwaysOnToolbar)
             if !words.isEmpty { group.commands.removeAll { !matches($0, words) } }
             return group.commands.isEmpty ? nil : group
         }

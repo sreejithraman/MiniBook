@@ -24,25 +24,22 @@ final class PasteMenuTests: XCTestCase {
         return app
     }
 
+    /// Held, Paste has both passwords, and so does More. Paste itself is in More only where the toolbar has none.
     @MainActor
-    func testMoreHasThePasswordsAndPasteOnlyWhereTheToolbarHasNone() {
+    func testPasswordsAreInPasteAndInMore() {
         for scenario in [nil, "omarchy", "vnc"] {
             let name = scenario ?? "a Mac"
             let app = connect(scenario: scenario)
             XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
-            let isOnToolbar = app.buttons["paste-menu"].exists
             let passwords = [(.login, "Login Password"), (.other, "Password…")] as [(XCUIApplication.PasteItem, String)]
-            if isOnToolbar {
-                app.openPaste(.clipboard)
-                for (item, title) in [(.clipboard, "Paste")] + passwords {
-                    XCTAssertTrue(app.pasteItem(item).label.hasPrefix(title), "\(app.pasteItem(item).label) on \(name)")
-                }
-                app.closeMore()
+            app.openPaste(.clipboard)
+            for (item, title) in [(.clipboard, "Paste")] + passwords {
+                XCTAssertTrue(app.pasteItem(item).label.hasPrefix(title), "\(app.pasteItem(item).label) on \(name)")
             }
+            app.closeMore()
             app.openMoreRows()
             app.moreRow(app.buttons["paste-password-menu"])
-            XCTAssertEqual(app.buttons["more-paste"].exists, !isOnToolbar, "Paste is in one place on \(name)")
-            if !isOnToolbar { XCTAssertEqual(app.buttons["more-paste"].label, "Paste from This Device") }
+            XCTAssertFalse(app.buttons["more-paste"].exists, "Paste is in one place on \(name)")
             app.openPasswordsInMore()
             for (item, title) in passwords {
                 XCTAssertTrue(app.pasteItem(item).label.hasPrefix(title), "\(app.pasteItem(item).label) on \(name)")
@@ -102,7 +99,7 @@ final class PasteMenuTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "no keyboard focus"))
         app.buttons["password-entry-cancel"].waitToExist().tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
-        app.element("keyboard-accessory").waitToExist()
+        XCTAssertTrue(app.wait(5) { app.isOpen(.keyboard) })
     }
 
     /// Paste reads the clipboard in the press. On iOS 26.1 such a read, triggered by XCUITest, can

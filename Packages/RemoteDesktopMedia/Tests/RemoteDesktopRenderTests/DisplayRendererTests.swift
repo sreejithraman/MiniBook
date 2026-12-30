@@ -52,6 +52,30 @@ struct DisplayCompositionTests {
         #expect(image[90, 60] == .green)
     }
 
+    /// What is beside the display has its colours, darker and with no edges in it.
+    @Test func theAmbientFillTakesTheDisplaysColours() throws {
+        let renderer = DisplayRenderer()
+        renderer.setAmbientFill(true)
+        renderer.setGeometry(geometry(content: CGRect(x: 0, y: 30, width: 100, height: 40)))
+        #expect(try render(renderer)[50, 5] == .black, "nothing to take them from yet")
+        renderer.submit(try makeFrame(width: 64, height: 32) { x, _ in x < 32 ? .red : .blue })
+        let image = try render(renderer), left = image[5, 5], right = image[95, 95]
+        #expect(left.red > 60 && left.red < 200 && left.red > 3 * left.blue)
+        #expect(right.blue > 60 && right.blue < 200 && right.blue > 3 * right.red)
+        #expect(image[50, 5].red > 20 && image[50, 5].blue > 20)
+        #expect(image[20, 50] == .red && image[80, 50] == .blue, "the display itself is as it was")
+
+        // Another picture soon after waits its turn, and then has it.
+        renderer.submit(try makeFrame(width: 64, height: 32) { _, _ in .green })
+        #expect(try render(renderer)[5, 5] == left)
+        Thread.sleep(forTimeInterval: RenderCore.ambientInterval)
+        let later = try render(renderer)[5, 5]
+        #expect(later.green > 60 && later.red < 20)
+
+        renderer.setAmbientFill(false)
+        #expect(try render(renderer)[5, 5] == .black)
+    }
+
     @Test func backgroundDefaultsToBlackAndNothingIsDrawnWithoutAFrame() throws {
         let renderer = DisplayRenderer()
         renderer.setGeometry(geometry())

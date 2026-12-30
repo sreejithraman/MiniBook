@@ -17,9 +17,9 @@ struct RemoteDisplayStage: View {
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.launchOptions) private var launchOptions
     @Environment(\.foldContext) private var fold
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var hasPlacedControls = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @State private var savesPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     /// A password has just been typed for the person, who has yet to press Return.
     @State private var passwordAwaitingReturn: Int?
 
@@ -34,7 +34,6 @@ struct RemoteDisplayStage: View {
         var size: CGSize
         var insets: ViewInsets
         var scale: CGFloat
-        var toolbarInColumn: Bool
     }
 
     /// Folded like a laptop the stage has the pane above the fold and nothing under it: below are
@@ -51,65 +50,15 @@ struct RemoteDisplayStage: View {
         return insets
     }
 
-    /// With a hardware keyboard iOS can report a zero-height keyboard while the row of Mac keys
-    /// still covers the bottom of the screen. Leave room for it even before the first frame report.
-    private func bottomObstruction(safe: ViewInsets) -> Double {
+    /// What the desktop keeps free of. Only the fitted picture makes room for controls: moving the toolbar must never resize
+    /// the remote computer's display or change the stage coordinates during a drag.
+    private func pictureInsets(size: CGSize, safe: ViewInsets, layout: SessionLayout) -> ViewInsets {
         let ui = session.uiState
-        guard ui.isKeyboardRequested else { return ui.bottomObstruction }
-        return max(ui.bottomObstruction, safe.bottom + KeyboardAccessoryView.height)
-    }
-
-    /// How much of a view this wide is the fold and the pane after it, where a trackpad would be.
-    private func paneClearance(width: CGFloat) -> CGFloat {
-        guard fold.pose == .book, let division = fold.division else { return 0 }
-        return max(0, layoutDirection == .leftToRight ? width - division.minX : division.maxX)
-    }
-
-    /// The column beyond the desktop, or the trackpad beside it, where the toolbar can be. `nil` if there is
-    /// none now.
-    private func column(in size: CGSize, insets: EdgeInsets) -> CGRect? {
-        guard !isDocked, session.hasFreeColumn, let inset = fold.columnWidth(of: size, insets: insets) else { return nil }
-        return fold.freeColumn(in: size, inset: inset, isTrailing: layoutDirection == .leftToRight, bottom: session.uiState.bottomObstruction)
-    }
-
-    /// How much of that column the desktop has: all but what the camera covers, while nothing else is there,
-    /// such as when the system keyboard's row has taken the toolbar's place.
-    private func openColumn(in size: CGSize, insets: EdgeInsets, strip: ControlStripLayout) -> CGFloat {
-        let ui = session.uiState
-        guard !isDocked, session.hasFreeColumn, let inset = fold.columnWidth(of: size, insets: insets), ui.inputInsets.left == 0, ui.inputInsets.right == 0,
-              !strip.isInColumn || ui.usesKeyboardToolbar || ui.isPasswordEntryPresented else { return 0 }
-        return inset - fold.coveredWidth(in: size, inset: inset, isTrailing: layoutDirection == .leftToRight, from: 0, to: size.height - ui.bottomObstruction)
-    }
-
-    private func controlStrip(in size: CGSize, safe: ViewInsets, column: CGRect?) -> ControlStripLayout {
-        let ui = session.uiState
-        // When the pad occupies one pane, the bounds already keep the strip on the other.
-        let spansBook = fold.pose == .book && ui.inputInsets.left == 0 && ui.inputInsets.right == 0
-        return ControlStripLayout(
-            bounds: ControlStripLayout.bounds(in: size, safe: safe, bottom: bottomObstruction(safe: safe), isWindowed: ui.isWindowed),
-            position: ui.controlStripPosition ?? ControlStripPosition(edge: .bottom), collapsed: ui.areControlsCollapsed,
-            contents: session.toolbarContents(textSize: dynamicTypeSize),
-            rowStart: spansBook ? fold.division.map { $0.maxX + 8 } : nil, rowMargin: 4,
-            column: column, usesColumn: ui.isToolbarInColumn
-        )
-    }
-
-    /// Only the fitted picture makes room for controls. Moving the strip must never resize the
-    /// remote computer's display or change the stage coordinates during a drag.
-    private func fittedInsets(size: CGSize, safe: ViewInsets, strip: ControlStripLayout, openColumn: CGFloat) -> (picture: ViewInsets, controls: ViewInsets) {
-        let ui = session.uiState
-        var fit = safe
-        // The side safe areas still protect the camera when the system bars disappear.
-        if ui.showsFullScreen, !ui.isWindowed { fit.bottom = 0 }
-        if layoutDirection == .leftToRight { fit.right -= openColumn } else { fit.left -= openColumn }
-        if ui.isPasswordEntryPresented {
-            fit.bottom = PasswordEntryBar.bottomPadding(ui, inset: safe.bottom) + 50
-            return (fit, fit)
-        }
-        guard !isDocked else { return (fit, fit) }
-        fit.bottom = max(fit.bottom, bottomObstruction(safe: safe))
-        if ui.usesKeyboardToolbar { return (fit, fit) }
-        return strip.fittedInsets(in: size, preserving: fit)
+        guard !isDocked else { return safe }
+        guard ui.isPasswordEntryPresented else { return layout.insets(in: size) }
+        var insets = safe
+        insets.bottom = PasswordEntryBar.bottomPadding(ui, inset: safe.bottom) + 50
+        return insets
     }
 
     /// What is said at the top of the picture, and what the person can do about a locked screen.
@@ -143,6 +92,15 @@ struct RemoteDisplayStage: View {
         .animation(arrivalAnimation, value: awaitsReturn)
     }
 
+    /// From the safe area to the desktop, in reading order.
+    private func clearance(of picture: ViewInsets, safe: ViewInsets, layout: SessionLayout) -> EdgeInsets {
+        let pill = isDocked || session.uiState.isPasswordEntryPresented || !layout.isCollapsed || layout.isInColumn ? 0 : SessionLayout.thickness
+        let left = max(0, picture.left - safe.left) + (layout.edge == .left ? pill : 0), right = max(0, picture.right - safe.right) + (layout.edge == .right ? pill : 0)
+        let isLeftToRight = layoutDirection == .leftToRight
+        return EdgeInsets(top: max(0, picture.top - safe.top) + (layout.edge == .top ? pill : 0), leading: isLeftToRight ? left : right,
+                          bottom: max(0, picture.bottom - safe.bottom) + (layout.edge == .bottom ? pill : 0), trailing: isLeftToRight ? right : left)
+    }
+
     var body: some View {
         VerticalBarEdgeReader { edge in
             stage(barEdge: edge)
@@ -156,20 +114,14 @@ struct RemoteDisplayStage: View {
                 width: proxy.size.width + insets.leading + insets.trailing,
                 height: proxy.size.height + insets.top + insets.bottom
             )
-            let input = session.uiState.inputInsets
-            let sideDeck = session.shownDeckSurface == nil ? 0 : max(0, max(input.left, input.right) - insets.trailing)
-            // Folded like a book, words and buttons keep to the desktop's pane, clear of the fold.
-            let sideClearance = max(sideDeck, paneClearance(width: proxy.size.width))
+            let isLeftToRight = layoutDirection == .leftToRight
             let safe = ViewInsets(insets, layoutDirection: layoutDirection)
-                .union(ViewInsets(left: input.left, right: input.right))
-            let column = column(in: size, insets: insets)
-            let strip = controlStrip(in: size, safe: safe, column: column)
-            let openColumn = openColumn(in: size, insets: insets, strip: strip)
-            let (pictureInsets, controls) = fittedInsets(size: size, safe: safe, strip: strip, openColumn: openColumn)
-            let metrics = Metrics(
-                size: size, insets: pictureInsets,
-                scale: displayScale, toolbarInColumn: strip.isInColumn
-            )
+            let arrangement = ScreenArrangement(of: session, size: size, safe: safe, fold: fold, isLeftToRight: isLeftToRight)
+            let layout = arrangement.layout
+            let picture = pictureInsets(size: size, safe: safe, layout: layout)
+            let metrics = Metrics(size: size, insets: picture, scale: displayScale)
+            // Words and buttons keep to the desktop's part of the screen, clear of the fold, the panel and the pill.
+            let clearance = clearance(of: picture, safe: safe, layout: layout)
             ZStack {
                 ScreenHDRReader { session.windowScreenChanged(showsHDR: $0 || launchOptions.isHDRScreenOverride, screen: $1) }
                 // Behind the picture: the system takes the window's content from here.
@@ -186,7 +138,6 @@ struct RemoteDisplayStage: View {
                         && !session.uiState.isPasswordEntryPresented && session.uiState.presentedTool == nil
                         && !session.uiState.isFilesPresented,
                     showsKeyboard: session.uiState.isKeyboardRequested,
-                    showsTrackpad: session.uiState.isTrackpadInKeyboard,
                     accessibilityLabel: String(localized: "Remote Display, \(session.selectedDisplay?.name ?? session.title)"),
                     accessibilityHint: session.computer.isDemo
                         ? String(localized: "Try clicking, scrolling with two fingers, pressing Command-C and typing a few words, in any order. Choose Done, or End Demo in More, to leave.")
@@ -207,7 +158,7 @@ struct RemoteDisplayStage: View {
                         .environment(\.layoutDirection, .leftToRight)
                 }
                 // In the picture's coordinates, so the remote pointer can reach it.
-                RemoteDragWell(session: session, surface: .device, controlInsets: controls)
+                RemoteDragWell(session: session, surface: .device, controlInsets: picture)
             }
             .ignoresSafeArea(ignoredRegions, edges: ignoredEdges)
             // Out of full screen the picture keeps running under the bars, as in full screen; a
@@ -231,22 +182,13 @@ struct RemoteDisplayStage: View {
                             trailingInset: insets.trailing,
                             barEdge: barEdge
                         )
-                    } else if !isDocked, hasPlacedControls || session.shownDeckSurface == nil || input != .zero {
-                        // When the session opens with a trackpad, wait for its first measurement.
-                        // Otherwise the toolbar starts behind it and slides through its hit area.
-                        ControlStrip(session: session, placement: strip)
-                            .background(alignment: .trailing) {
-                                if strip.isInColumn, !session.uiState.usesKeyboardToolbar {
-                                    // One panel with the trackpad, or like the letterbox. Touches between the
-                                    // buttons are not the desktop's.
-                                    (sideDeck > 0 ? Color(uiColor: .secondarySystemBackground) : .black)
-                                        .frame(width: insets.trailing - (sideDeck > 0 ? FoldContext.toolbarMargin(inset: insets.trailing) : 0))
-                                        .contentShape(.rect)
-                                        .onTapGesture {}
-                                        .accessibilityHidden(true)
-                                }
-                            }
-                            .onAppear { hasPlacedControls = true }
+                    } else if !isDocked {
+                        if session.uiState.isKeyboardRequested, layout.showsAppRow, let panel = layout.panel {
+                            KeyboardAppRow(session: session, insets: safe).position(x: panel.midX, y: panel.minY + KeyboardAppRow.height / 2)
+                                .environment(\.layoutDirection, .leftToRight)
+                                .transition(.opacity)
+                        }
+                        if !fold.isAwaitingOcclusions { ControlStrip(session: session, arrangement: arrangement) }
                     }
                 }
                 // A row with an intrinsic height otherwise stops at the safe-area edge, even
@@ -255,25 +197,18 @@ struct RemoteDisplayStage: View {
                 .ignoresSafeArea(ignoredRegions, edges: ignoredEdges)
             }
             .overlay {
-                StageStatus(session: session, trailingClearance: sideClearance - sideDeck)
-                    .padding(.trailing, sideDeck)
+                StageStatus(session: session, clearance: clearance)
             }
             .overlay {
                 let ui = session.uiState
-                let edge = isDocked || ui.isPasswordEntryPresented || ui.usesKeyboardToolbar || strip.isInColumn ? nil : strip.edge
-                // Room for a toolbar at a side. Past the fold it takes none from the desktop's pane.
-                let isLeftToRight = layoutDirection == .leftToRight
-                let leading: CGFloat = edge == (isLeftToRight ? .left : .right) ? 60 : 16
-                let trailing = sideClearance + (edge == (isLeftToRight ? .right : .left) && sideClearance == sideDeck ? 60 : 16)
-                let top = max(edge == .top ? strip.frame.maxY - safe.top + 8 : 8, ui.isWindowed ? 44 : 8)
-                let bottom = max(0, controls.bottom - insets.bottom) + 8
                 let startup = ui.isPasswordEntryPresented ? nil : session.sshStartup
                 // The drop well has the top of the picture while files are dragged there.
                 let banner = session.fileDrags.remoteDrag == nil ? session.banner : nil
+                let top = max(clearance.top, ui.isWindowed ? 36 : 0) + 8, bottom = clearance.bottom + 8
                 // They share the room between the title and the controls, and scroll in what each gets of it.
                 // Where that is low and wide, such as on a phone on its side, they stand side by side.
                 let isBeside = startup != nil && banner != nil
-                    && proxy.size.height - top - bottom < 300 && proxy.size.width - leading - trailing >= 560
+                    && proxy.size.height - top - bottom < 300 && proxy.size.width - clearance.leading - clearance.trailing >= 592
                 let layout = isBeside
                     ? AnyLayout(HStackLayout(alignment: .bottom, spacing: 8)) : AnyLayout(VStackLayout(spacing: 8))
                 layout {
@@ -285,8 +220,8 @@ struct RemoteDisplayStage: View {
                             .transition(arrival(from: .bottom))
                     }
                 }
-                .padding(.leading, leading)
-                .padding(.trailing, trailing)
+                .padding(.leading, clearance.leading + 16)
+                .padding(.trailing, clearance.trailing + 16)
                 .padding(.top, top)
                 .padding(.bottom, bottom)
                 .frame(maxWidth: .infinity)
@@ -310,9 +245,14 @@ struct RemoteDisplayStage: View {
                 if !Task.isCancelled { passwordAwaitingReturn = nil }
             }
             .playsConnectionFeedback(of: session)
-            .onChange(of: openColumn, initial: true) { _, new in session.setOpenColumn(new) }
+            .onChange(of: barEdge != nil, initial: true) { _, isInColumn in session.controls.isTitleInColumn = isInColumn }
+            // For the glass over it. A plain surround costs nothing.
+            .onChange(of: !reduceTransparency && !savesPower, initial: true) { _, isOn in session.renderer.setAmbientFill(isOn) }
+            .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: DispatchQueue.main)) { _ in
+                savesPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+            }
             .onChange(of: metrics, initial: true) { _, new in
-                session.stageLayoutChanged(size: new.size, safeArea: new.insets, deviceScale: new.scale, toolbarInColumn: new.toolbarInColumn)
+                session.stageLayoutChanged(size: new.size, safeArea: new.insets, deviceScale: new.scale)
             }
         }
         // The keyboard must not resize the stage; the viewport model slides the desktop instead.
@@ -448,7 +388,7 @@ struct StagePaneProbe: ViewModifier {
 private struct StageStatus: View {
     let session: SessionModel
     /// What is kept free of words and buttons. The picture is dimmed there all the same.
-    let trailingClearance: CGFloat
+    let clearance: EdgeInsets
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// The computer's name, where the title bar that has it is hidden.
@@ -474,7 +414,7 @@ private struct StageStatus: View {
                 .allowsHitTesting(false)
                 .accessibilityLabel("Resuming")
                 .accessibilityIdentifier("session-resuming")
-                .padding(.trailing, trailingClearance)
+                .padding(clearance)
         case .reconnecting where session.isRecovering, .connected where session.isRecovering:
             dimmed {
                 ProgressView().controlSize(.large)
@@ -497,7 +437,7 @@ private struct StageStatus: View {
                 .controlSize(.large)
                 .tint(.white)
                 .accessibilityLabel("Waiting for the first picture")
-                .padding(.trailing, trailingClearance)
+                .padding(clearance)
                 .allowsHitTesting(false)
         case .connected where session.isDisplayReconfiguring:
             // A resize is in flight. The last frame stays up, slightly dimmed, until the new size
@@ -509,7 +449,7 @@ private struct StageStatus: View {
                     .tint(.white)
                     .padding(14)
                     .background(.black.opacity(0.5), in: .circle)
-                    .padding(.trailing, trailingClearance)
+                    .padding(clearance)
             }
             .allowsHitTesting(false)
             .accessibilityElement()
@@ -526,8 +466,7 @@ private struct StageStatus: View {
             .accessibilityIdentifier("wake-screen")
             .padding()
             // Clear of the keyboard, and of the words in the middle when the picture is elsewhere.
-            .padding(.bottom, session.uiState.bottomObstruction)
-            .padding(.trailing, trailingClearance)
+            .padding(clearance)
             .frame(maxHeight: .infinity, alignment: session.externalDisplayMode == .externalOnly ? .top : .center)
         case .ended(let reason):
             dimmed {
@@ -578,7 +517,7 @@ private struct StageStatus: View {
                 .background(.regularMaterial, in: .rect(cornerRadius: 24))
                 .clipShape(.rect(cornerRadius: 24))
                 .padding(isLarge ? 8 : 16)
-                .padding(.trailing, trailingClearance)
+                .padding(clearance)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("session-recovery")
         }
@@ -636,7 +575,21 @@ struct SessionBannerView: View {
                 .foregroundStyle(banner.kind == .fallback || banner.needsAttention ? .yellow : .white)
                 .font(.title3)
                 .accessibilityHidden(true)
-            FloatingWords(id: banner.id, isScrolling: $isScrolling) { words }
+            VStack(alignment: .leading, spacing: 0) {
+                FloatingWords(id: banner.id, isScrolling: $isScrolling) { words }
+                if banner.offersSettings {
+                    Button("Open Settings") {
+                        onDismiss()
+                        UIApplication.shared.openAppSettings()
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .underline()
+                    .frame(minHeight: 44)
+                    .padding(.bottom, -12)
+                    .accessibilityIdentifier("banner-settings")
+                }
+            }
             Button(action: onDismiss) {
                 Image(systemName: "xmark")
                     .font(.footnote.weight(.semibold))

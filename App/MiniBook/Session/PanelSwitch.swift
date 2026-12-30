@@ -3,280 +3,184 @@
 
 import MiniBookKit
 import SwiftUI
+import TipKit
 
-/// The keyboard and the trackpad, always in this order. A tap shows one and, again, hides it. Held, or slid
-/// along, it opens to the desktop's own page too, and the finger takes the one it lifts from. Away from the
-/// switch it takes none.
-struct PanelSwitch: View {
+/// The toolbar's first section: the desktop's own page, the keyboard and the trackpad, always in this order. A tap shows
+/// one and, again, hides it. Where there is little room they share one button.
+struct ToolbarPanels: View {
     let session: SessionModel
-    var vertical = false
-    /// On the row above the iOS keyboard the trackpad takes the keyboard's place, and nothing else moves.
-    var isAboveKeyboard = false
-    @Binding var isPressed: Bool
-    /// Told which page before a choice moves the toolbar from under the finger, and whether by a tap, and
-    /// says whether it may.
-    let willChange: (DeckPage, Bool) -> Bool
-
-    @State private var isOpen = false
-    @State private var target: DeckPage?
-    @State private var size = CGSize.zero
-    @Environment(\.layoutDirection) private var layoutDirection
-
-    private static let space = NamedCoordinateSpace.named("panel-switch")
-
-    private static let pages: [DeckPage] = [.keyboard, .trackpad]
+    let isFolded: Bool
+    let vertical: Bool
+    @Binding var list: PanelList?
+    /// Where the list of them goes, beside a button on the stage.
+    let listFrame: (CGRect) -> CGRect
+    /// Told where the button is that was pressed.
+    let choose: (DeckPage, CGRect) -> Void
 
     var body: some View {
-        PanelSwitchFace(session: session, pages: Self.pages, vertical: vertical, choose: choose)
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
-            .coordinateSpace(Self.space)
-            .pressAndSlide(PressAndSlide(space: Self.space, isPressed: $isPressed, onChange: follow))
-            .sensoryFeedback(.impact(weight: .medium), trigger: isOpen) { _, new in new }
-            .sensoryFeedback(.selection, trigger: target) { old, new in old != nil && new != nil }
-            .overlay(alignment: vertical ? .bottom : .trailing) {
-                if isOpen {
-                    OpenPanelSwitch(session: session, target: target, vertical: vertical)
-                        .frame(width: vertical ? size.width : openLength, height: vertical ? openLength : size.height)
+        if session.offersInput {
+            if isFolded {
+                FoldedPanels(session: session, list: $list, listFrame: listFrame, choose: choose)
+            } else {
+                ToolbarStack(vertical: vertical) {
+                    ForEach(session.panelPages, id: \.self) { PanelButton(session: session, page: $0, choose: choose) }
                 }
             }
-            .onDisappear {
-                isPressed = false
-                isOpen = false
-                target = nil
-            }
-    }
-
-    /// As long as its buttons are here, with one more for the desktop's page.
-    private var openLength: CGFloat {
-        (vertical ? size.height : size.width) / CGFloat(Self.pages.count) * CGFloat(session.slidePages.count)
-    }
-
-    private func follow(_ phase: PressAndSlide.Phase, _ location: CGPoint) {
-        let isReversed = layoutDirection == .rightToLeft
-        func page(of pages: [DeckPage]) -> DeckPage? {
-            // The open switch ends where this one does.
-            let isLong = pages.count > Self.pages.count, extra = openLength - (vertical ? size.height : size.width)
-            let point = CGPoint(x: location.x + (isLong && !vertical && !isReversed ? extra : 0), y: location.y + (isLong && vertical ? extra : 0))
-            let extent = isLong ? CGSize(width: vertical ? size.width : openLength, height: vertical ? openLength : size.height) : size
-            return PanelSwitchFace.page(at: point, in: extent, of: pages, vertical: vertical, isReversed: isReversed)
-        }
-        switch phase {
-        case .tapped:
-            if let page = page(of: Self.pages), willChange(page, true) { choose(page) }
-        case .opened:
-            isOpen = true
-            target = page(of: session.slidePages)
-        case .moved:
-            target = page(of: session.slidePages)
-        case .lifted:
-            let page = page(of: session.slidePages)
-            isOpen = false
-            target = nil
-            if let page, page != session.visiblePage, willChange(page, false) {
-                if isAboveKeyboard { PanelHoldTip.slid(to: page, in: session) }
-                choose(page)
-            }
-        case .cancelled:
-            isOpen = false
-            target = nil
-        }
-    }
-
-    private func choose(_ page: DeckPage) {
-        if page == session.visiblePage {
-            session.setInputPanel(.hidden)
-        } else if isAboveKeyboard, page == .trackpad {
-            session.setTrackpadInKeyboard(true)
-        } else {
-            session.setDeckPage(page)
         }
     }
 }
 
-/// The switch under a finger, over the buttons before it.
-private struct OpenPanelSwitch: View {
-    let session: SessionModel
-    let target: DeckPage?
-    var vertical = false
-
-    var body: some View {
-        PanelSwitchFace(session: session, pages: session.slidePages, target: target, isSliding: true, vertical: vertical) { _ in }
-            .background(Color(white: 0.17), in: .rect(cornerRadius: KeyTone.cornerRadius + 4))
-            .overlay { RoundedRectangle(cornerRadius: KeyTone.cornerRadius + 4).strokeBorder(.white.opacity(0.18)) }
-            .environment(\.colorScheme, .dark)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-    }
-}
-
-/// What the switch looks like, also while it is open over the row of keys.
-struct PanelSwitchFace: View {
-    let session: SessionModel
-    let pages: [DeckPage]
-    /// The one under a sliding finger.
-    var target: DeckPage?
-    /// It is a copy over the switch, not the one that the toolbar's motion goes by.
-    var isSliding = false
-    var vertical = false
-    let choose: (DeckPage) -> Void
-    @Environment(\.sessionAccent) private var accent
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    static let segment: CGFloat = 44
-
-    var body: some View {
-        let layout = vertical ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
-        let shown = session.visiblePage
-        // One tile, which moves to the page that is shown or under the finger.
-        let marked = target ?? shown.flatMap { pages.contains($0) ? $0 : nil }
-        // Folded like a laptop one of them always shows.
-        let isDocked = session.uiState.isDeckDocked
-        layout {
-            ForEach(pages, id: \.self) { page in
-                let isShown = page == shown
-                page.glyph
-                    .toolbarSlot(vertical: vertical)
-                    .overlay(alignment: .bottom) { if isShown, target != nil, page != target { ToolbarDot() } }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityAddTraits(isShown ? [.isButton, .isSelected] : .isButton)
-                    .accessibilityLabel(page.title(isDocked: isDocked))
-                    .accessibilityHint(!isShown ? Text("Shows this panel") : isDocked ? Text(verbatim: "") : Text("Hides this panel"))
-                    .accessibilityAction { choose(page) }
-                    .accessibilityShowsLargeContentViewer { Label { Text(page.title(isDocked: isDocked)) } icon: { page.glyph } }
-                    .accessibilityIdentifier(isDocked ? page.dockedIdentifier : page.controlIdentifier)
-                    .toolbarPosition(isSliding ? .nothing : .page(page))
-            }
-        }
-        .overlay {
-            if let index = marked.flatMap(pages.firstIndex) {
-                // Over the symbols, with its own copy of them: each changes colour just where the tile's edge is.
-                GeometryReader { proxy in
-                    ZStack(alignment: .topLeading) {
-                        sliding(ToolbarTile(fill: target == nil ? accent.tile : .white), to: index, in: proxy.size)
-                        layout { ForEach(pages, id: \.self) { $0.glyph.toolbarSlot(vertical: vertical) } }
-                            .frame(width: proxy.size.width, height: proxy.size.height)
-                            .foregroundStyle(target == nil ? accent.glyph : .black)
-                            .mask(alignment: .topLeading) { sliding(ToolbarTile(fill: .black), to: index, in: proxy.size) }
-                    }
-                }
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-                .transition(.opacity)
-            }
-        }
-        .contentShape(.rect)
-    }
-
-    /// The buttons are narrower where the toolbar has little room.
-    private func sliding(_ tile: ToolbarTile, to index: Int, in size: CGSize) -> some View {
-        let count = CGFloat(pages.count)
-        let button = CGSize(width: vertical ? size.width : size.width / count, height: vertical ? size.height / count : size.height)
-        let distance = CGFloat(index) * (vertical ? button.height : button.width)
-        // Only the way there takes time: halfway between their colours, the tile and its symbol would be one.
-        return tile.frame(width: button.width, height: button.height)
-            .animation(reduceMotion ? nil : .snappy(duration: 0.22)) {
-                $0.offset(x: vertical ? 0 : distance, y: vertical ? distance : 0)
-            }
-    }
-
-    /// The page under a finger. Well away from the switch is none, to change one's mind.
-    static func page(at point: CGPoint, in size: CGSize, of pages: [DeckPage], vertical: Bool, isReversed: Bool) -> DeckPage? {
-        let slack = segment
-        guard !pages.isEmpty, size.width > 0, size.height > 0,
-              CGRect(origin: .zero, size: size).insetBy(dx: -slack, dy: -slack).contains(point) else { return nil }
-        let fraction = vertical ? point.y / size.height : point.x / size.width
-        let index = min(max(Int((fraction * CGFloat(pages.count)).rounded(.down)), 0), pages.count - 1)
-        return pages[!vertical && isReversed ? pages.count - 1 - index : index]
-    }
-}
-
-/// The switch folded into one button, for the row above the iOS keyboard: a tap swaps the keyboard for a
-/// trackpad in its place, or back, and nothing else moves. Held or slid, the whole switch opens where the
-/// toolbar has it the rest of the time, and the finger takes the one it lifts from.
+/// One panel's own button.
 struct PanelButton: View {
     let session: SessionModel
-    @State private var isPressed = false
-    @State private var isOpen = false
-    @State private var target: DeckPage?
-    @Environment(\.layoutDirection) private var layoutDirection
-
-    private static let space = NamedCoordinateSpace.named("panel-button")
+    let page: DeckPage
+    let choose: (DeckPage, CGRect) -> Void
+    @State private var frame = CGRect.zero
 
     var body: some View {
-        let page: DeckPage = session.uiState.isTrackpadInKeyboard ? .keyboard : .trackpad
-        page.glyph
-            .contentTransition(.opacity)
-            .opacity(isPressed && !isOpen ? 0.6 : 1)
-            .contentShape(.rect)
-            .coordinateSpace(Self.space)
-            .pressAndSlide(PressAndSlide(space: Self.space, isPressed: $isPressed, onChange: follow))
-            // A firm tap as it opens, then a light one for each panel the finger comes to.
-            .sensoryFeedback(.impact(weight: .medium), trigger: isOpen) { _, new in new }
-            .sensoryFeedback(.selection, trigger: target) { old, new in old != nil && new != nil }
+        let isShown = page == session.deckPage
+        // Folded like a laptop one of them always shows.
+        let isDocked = session.uiState.isDeckDocked
+        Button { choose(page, frame) } label: { PanelGlyph(page: page, isShown: isShown) }
+            .buttonStyle(StripButtonStyle())
+            .disabled(!session.acceptsInput)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: ControlStrip.stage) } action: { frame = $0 }
+            .accessibilityLabel(page.title(isDocked: isDocked))
+            .accessibilityAddTraits(isShown ? .isSelected : [])
+            .accessibilityHint(!isShown ? Text("Shows this panel") : isDocked ? Text(verbatim: "") : Text("Hides this panel"))
+            .accessibilityShowsLargeContentViewer { Label { Text(page.title(isDocked: isDocked)) } icon: { page.glyph } }
+            .accessibilityIdentifier(isDocked ? page.dockedIdentifier : page.controlIdentifier)
+    }
+}
+
+/// All of them in one button, with a corner that says there are more. A tap opens the one used last, or closes the open
+/// one. Held, it lists them, and the finger takes the one it lifts from.
+private struct FoldedPanels: View {
+    let session: SessionModel
+    @Binding var list: PanelList?
+    let listFrame: (CGRect) -> CGRect
+    let choose: (DeckPage, CGRect) -> Void
+    @State private var frame = CGRect.zero
+    @State private var isPressed = false
+
+    var body: some View {
+        let page = session.panelsButtonPage, isShown = session.deckPage != nil
+        PanelGlyph(page: page, isShown: isShown, isFolded: true)
+            .opacity(!session.acceptsInput ? 0.35 : isPressed && list == nil ? 0.6 : 1)
+            .pressAndSlide(PressAndSlide(space: ControlStrip.stage, isPressed: $isPressed, onChange: follow))
+            .allowsHitTesting(session.acceptsInput)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: ControlStrip.stage) } action: { frame = $0 }
+            .sensoryFeedback(.impact(weight: .medium), trigger: list != nil) { _, new in new }
+            .sensoryFeedback(.selection, trigger: list?.target) { old, new in old != nil && new != nil }
+            .onDisappear {
+                isPressed = false
+                list = nil
+            }
             .accessibilityElement(children: .ignore)
-            .accessibilityAddTraits(.isButton)
+            .accessibilityAddTraits(isShown ? [.isButton, .isSelected] : .isButton)
             .accessibilityLabel(page.title)
-            .accessibilityHint("Swaps the keyboard and the trackpad")
-            .accessibilityAction { swap() }
+            .accessibilityHint(isShown ? "Hides this panel" : "Shows this panel")
+            .accessibilityAction { choose(page, frame) }
             .accessibilityActions {
-                if let other = session.desktopPage { Button(other.title) { session.setDeckPage(other) } }
+                ForEach(session.panelPages.filter { $0 != page }, id: \.self) { page in Button(page.title) { choose(page, frame) } }
             }
             .accessibilityShowsLargeContentViewer { Label { Text(page.title) } icon: { page.glyph } }
-            .accessibilityIdentifier(page.controlIdentifier)
-            .overlay(alignment: .trailing) {
-                if isOpen {
-                    PanelSwitchFace(session: session, pages: session.slidePages, target: target, isSliding: true) { _ in }
-                        .background(Color(white: 0.17), in: .rect(cornerRadius: KeyTone.cornerRadius + 4))
-                        .overlay { RoundedRectangle(cornerRadius: KeyTone.cornerRadius + 4).strokeBorder(.white.opacity(0.18)) }
-                        .environment(\.colorScheme, .dark)
-                        .fixedSize()
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                        .transition(.scale(scale: 0.4, anchor: .trailing).combined(with: .opacity))
-                }
-            }
-            .animation(.snappy(duration: 0.15), value: isOpen)
+            .accessibilityIdentifier("panels")
+            .disabled(!session.acceptsInput)
     }
-
-    /// The keyboard and the trackpad are each in the other's place. The map and the apps have a panel.
-    private func choose(_ page: DeckPage) {
-        if page == .trackpad { session.setTrackpadInKeyboard(true) } else { session.setDeckPage(page) }
-    }
-
-    private func swap() { session.setTrackpadInKeyboard(!session.uiState.isTrackpadInKeyboard) }
 
     private func follow(_ phase: PressAndSlide.Phase, _ location: CGPoint) {
-        let pages = session.slidePages
-        let width = PanelSwitchFace.segment * CGFloat(pages.count)
-        let isReversed = layoutDirection == .rightToLeft
-        // The open switch ends where the button does.
-        let point = CGPoint(x: location.x + (isReversed ? 0 : width - PanelSwitchFace.segment), y: location.y)
-        let page = PanelSwitchFace.page(
-            at: point, in: CGSize(width: width, height: PanelSwitchFace.segment), of: pages, vertical: false, isReversed: isReversed
-        )
         switch phase {
         case .tapped:
-            swap()
+            choose(session.panelsButtonPage, frame)
+            PanelHoldTip.hasTapped = true
         case .opened:
-            isOpen = true
-            target = page
+            list = PanelList(pages: session.panelPages, frame: listFrame(frame), target: session.panelsButtonPage)
         case .moved:
-            target = page
-        case .lifted, .cancelled:
-            isOpen = false
-            target = nil
-            if phase == .lifted, let page {
-                PanelHoldTip.slid(to: page, in: session)
-                choose(page)
-            }
+            // On its way to the list the finger is still on the page it began with.
+            if let page = list?.page(at: location) { list?.target = page } else if !frame.insetBy(dx: -24, dy: -24).contains(location) { list?.target = nil }
+        case .lifted:
+            let page = list?.target
+            list = nil
+            PanelHoldTip().invalidate(reason: .actionPerformed)
+            if let page, page != session.deckPage { choose(page, frame) }
+        case .cancelled:
+            list = nil
         }
     }
 }
 
-private extension PanelHoldTip {
-    /// The way to the desktop's own page from the keyboard's row is known once a finger has taken it.
-    @MainActor static func slid(to page: DeckPage, in session: SessionModel) {
-        if page == session.desktopPage { PanelHoldTip(page: page).invalidate(reason: .actionPerformed) }
+/// The panels by name, under a finger that is held on their one button.
+struct PanelList: Equatable {
+    var pages: [DeckPage]
+    var frame: CGRect
+    var target: DeckPage?
+
+    static let row: CGFloat = 46
+    private static let padding: CGFloat = 6
+
+    static func size(for count: Int) -> CGSize { CGSize(width: 190, height: CGFloat(count) * row + 2 * padding) }
+
+    func page(at point: CGPoint) -> DeckPage? {
+        guard frame.insetBy(dx: -30, dy: -20).contains(point) else { return nil }
+        return pages[min(max(Int((point.y - frame.minY - Self.padding) / Self.row), 0), pages.count - 1)]
+    }
+}
+
+struct PanelChoices: View {
+    let session: SessionModel
+    let list: PanelList
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(list.pages, id: \.self) { page in
+                let isTarget = page == list.target
+                HStack(spacing: 4) {
+                    page.glyph
+                    Text(page.title).font(.body.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7)
+                    Spacer(minLength: 0)
+                }
+                .padding(.trailing, 12)
+                .foregroundStyle(isTarget ? .black : .white)
+                .frame(height: PanelList.row)
+                .background(.white.opacity(isTarget ? 0.95 : 0), in: .capsule)
+            }
+        }
+        .padding(6)
+        .frame(width: list.frame.width, height: list.frame.height)
+        .modifier(FloatingPanel(cornerRadius: 28))
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .position(x: list.frame.midX, y: list.frame.midY)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// A panel's symbol, on a round fill while it is open.
+private struct PanelGlyph: View {
+    let page: DeckPage
+    let isShown: Bool
+    var isFolded = false
+
+    var body: some View {
+        page.glyph
+            .overlay(alignment: .bottomTrailing) {
+                if isFolded { HoldMark() }
+            }
+            .foregroundStyle(isShown ? ToolbarFill.symbol(isStrong: true) : .primary)
+            .background { if isShown { ToolbarFill() } }
+    }
+}
+
+/// Points out the list once the panels' one button has been used.
+struct PanelHoldTip: Tip {
+    @Parameter static var hasTapped: Bool = false
+
+    var title: Text { Text("Hold to switch panels") }
+    var message: Text? { Text("Touch and hold this button, slide to a panel, then let go.") }
+
+    var rules: [Rule] {
+        #Rule(Self.$hasTapped) { $0 }
     }
 }
 
@@ -318,4 +222,15 @@ private extension PanelHoldTip {
         case .workspaces, .apps: controlIdentifier
         }
     }
+}
+
+/// In a button's corner: held, it has more to choose from.
+struct HoldMark: View {
+    static let path = Path { path in
+        path.move(to: CGPoint(x: 6, y: 0))
+        path.addLine(to: CGPoint(x: 6, y: 6))
+        path.addLine(to: CGPoint(x: 0, y: 6))
+    }
+
+    var body: some View { Self.path.frame(width: 6, height: 6).padding(8) }
 }

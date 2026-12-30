@@ -80,7 +80,7 @@ public struct CommandAvailability: Sendable, Hashable {
 }
 
 /// One thing a person can do in a session, wherever it is offered: on the floating toolbar, in
-/// More, in the menu bar, on the row above the laptop keyboard, on the keys row above the iOS keyboard,
+/// More, in the menu bar, on the row above the laptop keyboard,
 /// or on the Omarchy workspace strip and map. ``SessionCommandCatalog`` decides which of them each
 /// surface shows and in what order; ``SessionModel/run(_:)`` carries one out.
 public enum SessionCommand: Sendable, Hashable {
@@ -117,8 +117,6 @@ public enum SessionCommand: Sendable, Hashable {
     case keyboardShortcuts
     case gestureGuide
     case disconnect
-    /// A page of the keys row.
-    case accessoryPage(AccessoryPage)
     case key(KeyCode)
     /// A modifier, which latches for the next key.
     case modifier(ModifierLatch.Modifier)
@@ -160,7 +158,6 @@ public enum SessionCommand: Sendable, Hashable {
         case .keyboardShortcuts: "keyboardShortcuts"
         case .gestureGuide: "gestureGuide"
         case .disconnect: "disconnect"
-        case .accessoryPage(let page): "page.\(page.rawValue)"
         case .key(let key): "key.\(key.rawValue)"
         case .modifier(let modifier): "modifier.\(modifier.rawValue)"
         case .omarchy(let shortcut): shortcut.shortcut.id
@@ -203,9 +200,6 @@ public enum SessionCommand: Sendable, Hashable {
         case .keyboardShortcuts: String(localized: "Keyboard Shortcuts", bundle: #bundle)
         case .gestureGuide: String(localized: "Controls and Gestures", bundle: #bundle)
         case .disconnect: String(localized: "Disconnect", bundle: #bundle)
-        case .accessoryPage(.keys): String(localized: "Modifier Keys", bundle: #bundle)
-        case .accessoryPage(.functionKeys): String(localized: "Function Keys", bundle: #bundle)
-        case .accessoryPage(.moreKeys): String(localized: "More Keys", bundle: #bundle)
         case .key(let key): Self.label(for: key)?.name ?? "\(key.rawValue)"
         case .modifier(.control): String(localized: "Control", bundle: #bundle)
         case .modifier(.option): String(localized: "Option", bundle: #bundle)
@@ -259,7 +253,7 @@ public enum SessionCommand: Sendable, Hashable {
         case .keyboardShortcuts: "command"
         case .gestureGuide: "questionmark.circle"
         case .disconnect: "xmark.circle"
-        case .accessoryPage, .modifier, .recorded: nil
+        case .modifier, .recorded: nil
         case .key(let key): Self.keys[key]?.image
         case .omarchy(.fullScreen): "arrow.up.left.and.arrow.down.right"
         case .omarchy(.close): "xmark"
@@ -323,7 +317,7 @@ public enum SessionCommand: Sendable, Hashable {
         case .editToolbar: "edit-toolbar"
         // The menu bar has none, and the paste and zoom controls, the pinned keys, the keys row, the
         // workspace strip and the map name their own parts.
-        case .inputPanel, .paste, .zoom, .remoteAction, .keyboardShortcuts, .disconnect, .accessoryPage, .key, .modifier, .omarchy, .shortcut,
+        case .inputPanel, .paste, .zoom, .remoteAction, .keyboardShortcuts, .disconnect, .key, .modifier, .omarchy, .shortcut,
              .recorded: nil
         }
     }
@@ -405,7 +399,7 @@ public enum SessionCommand: Sendable, Hashable {
         case .remoteAction, .inputPanel: CommandAvailability(enabledBy: .input)
         case .omarchy: CommandAvailability(desktops: [.omarchy], enabledBy: .input)
         // View always has the zoom commands to hold, whether or not there are displays to choose from.
-        case .view, .fullScreen, .files, .collapseControls, .desktopOnly, .disconnect, .accessoryPage,
+        case .view, .fullScreen, .files, .collapseControls, .desktopOnly, .disconnect,
              .connection:
             CommandAvailability()
         }
@@ -528,9 +522,8 @@ public struct SessionCommandContext: Sendable, Hashable {
     public var isWindowed: Bool
     /// Folded like a laptop, with the input deck on the lower half.
     public var isDeckDocked: Bool
-    /// The toolbar can fold into its handle from More: a panel is up, and the toolbar floats.
+    /// The toolbar can shrink to its handle.
     public var canCollapseControls: Bool
-    public var accessoryPage: AccessoryPage
     /// A transfer's progress is on the toolbar, and opens Files.
     public var isTransferring: Bool
     /// The page of its own that the desktop has: its workspaces or its apps.
@@ -545,7 +538,7 @@ public struct SessionCommandContext: Sendable, Hashable {
     public init(desktop: DesktopKind = .mac, capabilities: CommandCapabilities = [], whenConnected: CommandCapabilities = [],
                 remoteActions: [RemoteAction] = [],
                 isWindowed: Bool = false, isDeckDocked: Bool = false, canCollapseControls: Bool = false,
-                accessoryPage: AccessoryPage = .keys, isTransferring: Bool = false, desktopPage: DeckPage? = nil,
+                isTransferring: Bool = false, desktopPage: DeckPage? = nil,
                 pinned: [SessionCommand]? = nil, commandsBelow: Set<SessionCommand> = [], titleCommands: Set<SessionCommand> = []) {
         self.desktop = desktop
         self.capabilities = capabilities
@@ -554,7 +547,6 @@ public struct SessionCommandContext: Sendable, Hashable {
         self.isWindowed = isWindowed
         self.isDeckDocked = isDeckDocked
         self.canCollapseControls = canCollapseControls
-        self.accessoryPage = accessoryPage
         self.isTransferring = isTransferring
         self.desktopPage = desktopPage
         self.pinned = pinned
@@ -637,72 +629,43 @@ public enum SessionCommandCatalog {
         return (context.pinned ?? defaultPins(for: context.desktop)).filter { isAvailable($0, in: context) && !context.isBelow($0) }
     }
 
-    /// What the row under a phone's keys row has: Shift and Paste over either panel, and the others only over the keyboard.
-    public static func sharedKeys(withTrackpad: Bool) -> Set<SessionCommand> {
-        let keys: Set<SessionCommand> = [.key(.escape), .key(.tab), .key(.leftArrow), .key(.rightArrow), .key(.upArrow), .key(.downArrow)]
-        return (withTrackpad ? [] : keys).union([.modifier(.shift), .paste])
-    }
+    /// On the toolbar of every computer, before and after the person's own.
+    public static let modifiers: [SessionCommand] = [.modifier(.control), .modifier(.option), .modifier(.shift), .modifier(.command)]
+    static let firstKeys: [SessionCommand] = [.key(.escape), .key(.tab)]
+    static let arrows: [SessionCommand] = [.key(.leftArrow), .key(.downArrow), .key(.upArrow), .key(.rightArrow)]
 
-    /// Those behind the Shortcuts button.
-    public static func foldedCommands(_ plan: ToolbarPlan, in context: SessionCommandContext) -> [SessionCommand] {
-        Array(pinnedCommands(in: context).dropFirst(plan.pinnedCount))
-    }
+    /// The toolbar has it whatever is pinned.
+    public static func isAlwaysOnToolbar(_ command: SessionCommand) -> Bool { (modifiers + firstKeys + arrows).contains(command) }
 
-    /// The pinned commands with a way to them on the bar itself: a button of their own, or Shortcuts.
-    private static func pinsInReach(_ plan: ToolbarPlan, in context: SessionCommandContext) -> [SessionCommand] {
-        let pinned = pinnedCommands(in: context)
-        return plan.showsKeys ? pinned : Array(pinned.prefix(plan.pinnedCount))
-    }
-
-    /// What a phone has in reach on the row above its keyboard or trackpad, and on the shared keys below that row.
-    public static func commandsOnSharedRow(_ plan: ToolbarPlan, withTrackpad: Bool, in context: SessionCommandContext) -> Set<SessionCommand> {
-        let shared = sharedKeys(withTrackpad: withTrackpad)
-        var context = context
-        context.commandsBelow.formUnion(shared)
-        return shared.union(pinsInReach(plan, in: context))
-    }
-
-    /// The pinned commands that the row above the keyboard has no key for while it shows `page`: those behind its
-    /// Shortcuts. A row that scrolls has the keys that are out of sight too, so a narrow one has the same.
-    public static func pinsBesideKeysRow(_ page: AccessoryPage, in context: SessionCommandContext) -> [SessionCommand] {
-        var context = context
-        context.commandsBelow.formUnion(keysRow(page, compact: true, in: context).flatMap(\.self))
-        return pinnedCommands(in: context)
-    }
-
-    /// What is in reach on the row above the keyboard while it shows `page`. `hasShortcuts`: a wide one has the pins too.
-    public static func commandsOnKeysRow(_ page: AccessoryPage, compact: Bool, hasShortcuts: Bool, in context: SessionCommandContext) -> Set<SessionCommand> {
-        Set(keysRow(page, compact: compact, in: context).flatMap(\.self) + (hasShortcuts ? pinnedCommands(in: context) : []))
+    /// The toolbar's keys, which scroll: the modifiers, Escape and Tab, the pinned commands, the arrows, the shortcuts worth a
+    /// button beside a trackpad, and the way to every other key. The page right below a laptop's row can have some of them.
+    public static func toolbarKeys(in context: SessionCommandContext) -> [SessionCommand] {
+        guard context.capabilities.contains(.controls) else { return [] }
+        let pins = pinnedCommands(in: context).filter { !isAlwaysOnToolbar($0) }
+        func isNew(_ command: SessionCommand) -> Bool {
+            !context.isBelow(command) && !pins.contains { $0 == command || $0.combination != nil && $0.combination == command.combination }
+        }
+        // ⌘T and ⌘` are something else on Omarchy, and its workspaces have the rest.
+        let ids = context.desktop == .omarchy ? ["editing.copy", "editing.paste"]
+            : ["editing.copy", "editing.paste", "editing.undo", "system.appSwitcher", "windows.newTab", "windows.cycle"]
+        let shortcuts = ids.compactMap(ShortcutCatalog.shortcut(withID:)).map(SessionCommand.shortcut) + [.composeText]
+        return modifiers + firstKeys.filter { !context.isBelow($0) } + pins + arrows.filter { !context.isBelow($0) }
+            + shortcuts.filter(isNew) + [.pinnedKeys]
     }
 
     // MARK: More
 
-    /// The pinned commands on More's own page of them: those that the bar it is on has no button for. `onKeysRow`: as
-    /// for ``moreMenu(_:in:hasKeyPages:onKeysRow:)``.
-    public static func pinsInMore(_ plan: ToolbarPlan?, in context: SessionCommandContext, onKeysRow: Set<SessionCommand> = []) -> [SessionCommand] {
-        if let plan { return foldedCommands(plan, in: context) }
-        return pinnedCommands(in: context).filter { pin in !onKeysRow.contains { $0.doesTheSame(as: pin) } }
-    }
-
     /// What More always ends with, apart from its groups: in a footer that does not scroll.
     public static let moreExit = SessionCommand.disconnect
 
-    /// More's commands. `plan` is what the toolbar or laptop row it is on shows, or `nil` on the keys
-    /// row, which has none of the toolbar's own controls.
+    /// More's commands. `plan` is what the toolbar or laptop row shows.
     ///
-    /// A command that is on the toolbar, in the title bar or pinned within reach is left out, and is back as
-    /// soon as that way to it goes. A pin behind Shortcuts is within reach. `hasKeyPages`: the keys row has other
-    /// pages of keys to turn to. `onKeysRow`: what that row has in reach, if More is on it.
-    public static func moreMenu(_ plan: ToolbarPlan?, in context: SessionCommandContext, hasKeyPages: Bool = true,
-                                onKeysRow: Set<SessionCommand> = []) -> [SessionCommandGroup] {
+    /// A command that is on the toolbar or in the title bar is left out, and is back as soon as that way to it goes.
+    public static func moreMenu(_ plan: ToolbarPlan, in context: SessionCommandContext) -> [SessionCommandGroup] {
         var reachable = context.titleCommands.union(context.commandsBelow.filter { $0 == .paste })
-        if let plan {
-            reachable.formUnion(pinsInReach(plan, in: context))
-            if plan.showsTouchMode { reachable.insert(.toggleInputMode) }
-            if plan.showsPaste { reachable.insert(.paste) }
-        } else {
-            reachable.formUnion(onKeysRow)
-        }
+        if plan.keys != .absent { reachable.formUnion(toolbarKeys(in: context)) }
+        if plan.showsTouchMode { reachable.insert(.toggleInputMode) }
+        if plan.showsPaste { reachable.insert(.paste) }
         // A pinned folder opens Files but only the title and More report transfer status.
         if !context.titleCommands.contains(.files) { reachable.remove(.files) }
         func offered(_ commands: [SessionCommand]) -> [SessionCommand] {
@@ -716,13 +679,8 @@ public enum SessionCommandCatalog {
         // The presets are for every toolbar: its own Zoom goes between the whole desktop and the last zoom.
         let zoom: [SessionCommand] = [.zoom]
         let displays: [SessionCommand] = context.capabilities.contains(.displayChoice) ? [.view] : []
-        let hidesZoom = plan?.showsZoom != true
-        var tools: [SessionCommand] = [.toggleInputMode]
-        if plan == nil, hasKeyPages {
-            tools += [.keys, .functionKeys, .moreKeys].filter { $0 != context.accessoryPage }.map(SessionCommand.accessoryPage)
-        }
-        if plan?.showsKeys != true, !pinsInMore(plan, in: context, onKeysRow: onKeysRow).isEmpty { tools.append(.pinnedKeys) }
-        tools += [.editToolbar, .showWindows, .showApps, .keyboardShortcuts, .gestureGuide]
+        let hidesZoom = !plan.showsZoom
+        let tools: [SessionCommand] = [.toggleInputMode, .editToolbar, .showWindows, .showApps, .keyboardShortcuts, .gestureGuide]
         let computer = switch context.desktop {
         case .mac: String(localized: "On the Mac", bundle: #bundle)
         case .omarchy: String(localized: "On Omarchy", bundle: #bundle)
@@ -734,7 +692,7 @@ public enum SessionCommandCatalog {
             SessionCommandGroup(id: .text, kind: .inline, commands: offered([.paste, .composeText, .dictate])),
             section(computer, .computer, moreComputerCommands(in: context)),
             section(String(localized: "View", bundle: #bundle), .shown,
-                    (hidesZoom ? [] : zoom) + [.quality, .highDynamicRange, .desktopOnly, .collapseControls, .pictureInPicture]),
+                    (hidesZoom ? [] : zoom) + [.quality, .highDynamicRange, .desktopOnly, .pictureInPicture]),
             section(String(localized: "Controls", bundle: #bundle), .tools, tools),
         ].filter { !$0.commands.isEmpty || $0.id == .text && offersPasswords(in: context) }
     }
@@ -780,40 +738,7 @@ public enum SessionCommandCatalog {
         return computerCommands(in: context).filter { $0 != .curtain || isEnabled($0, in: context) }
     }
 
-    // MARK: Keys row
-
-    /// The keys on one page of the row above the iOS keyboard, in groups that a wide row separates.
-    /// A paged row keeps the primary modifiers, Shift and device Paste ahead of secondary keys.
-    public static func keysRow(_ page: AccessoryPage, compact: Bool, in context: SessionCommandContext) -> [[SessionCommand]] {
-        let groups: [[SessionCommand]]
-        switch page {
-        case .keys:
-            let editing: [SessionCommand] = [.key(.escape), .key(.tab)]
-            let others = ModifierLatch.Modifier.allCases.filter { $0 != .command }.map(SessionCommand.modifier)
-            let arrows: [SessionCommand] = [.key(.leftArrow), .key(.downArrow), .key(.upArrow), .key(.rightArrow)]
-            let paste: [SessionCommand] = isAvailable(.paste, in: context) ? [.paste] : []
-            // Backspace too: the trackpad can be in the keyboard's place.
-            let deletes: [SessionCommand] = [.key(.deleteBackward), .key(.deleteForward)]
-            if compact {
-                let primary: [SessionCommand] = [.modifier(.control), .modifier(.option), .modifier(.command), .modifier(.shift)]
-                groups = [editing + primary + paste + arrows + [.modifier(.function)] + deletes]
-            } else {
-                groups = [editing + others + [.modifier(.command)] + arrows + paste,
-                          deletes + [.accessoryPage(.functionKeys)]]
-            }
-        case .functionKeys:
-            groups = [[.accessoryPage(.keys)], SessionCommand.functionKeys.map(SessionCommand.key)]
-        case .moreKeys:
-            let keys: [[KeyCode]] = [
-                [.home, .end, .pageUp, .pageDown, .insert],
-                Array(functionKeys.dropFirst(SessionCommand.functionKeys.count)),
-                [.printScreen, .scrollLock, .pause, .application, .capsLock],
-                keypadKeys,
-            ]
-            groups = [[.accessoryPage(.keys)]] + keys.map { $0.map(SessionCommand.key) }
-        }
-        return compact ? [groups.flatMap(\.self)] : groups
-    }
+    // MARK: Keys
 
     static let functionKeys: [KeyCode] = SessionCommand.functionKeys + [.f13, .f14, .f15, .f16, .f17, .f18, .f19, .f20]
     static let systemKeys: [KeyCode] = [.insert, .printScreen, .scrollLock, .pause, .application]
@@ -830,7 +755,8 @@ public enum SessionCommandCatalog {
         (String(localized: "Function Keys", bundle: #bundle), SessionCommand.functionKeys.map(SessionCommand.key)),
         (String(localized: "More Keys", bundle: #bundle), ([
             .leftArrow, .upArrow, .downArrow, .rightArrow, .home, .end, .pageUp, .pageDown, .deleteForward,
-        ] + systemKeys + [.capsLock] + functionKeys.dropFirst(SessionCommand.functionKeys.count)).map(SessionCommand.key)),
+            .deleteBackward,
+        ] + systemKeys + [.capsLock] + functionKeys.dropFirst(SessionCommand.functionKeys.count)).map(SessionCommand.key) + [.modifier(.function)]),
         (String(localized: "Keypad", bundle: #bundle), keypadKeys.map(SessionCommand.key)),
     ]
 
@@ -939,8 +865,8 @@ extension SessionModel {
         return SessionCommandContext(
             desktop: desktopKind, capabilities: capabilities, whenConnected: whenConnected, remoteActions: features.remoteActions,
             isWindowed: uiState.isWindowed, isDeckDocked: uiState.isDeckDocked,
-            canCollapseControls: uiState.canCollapseControls && !uiState.areControlsCollapsed && deckPage != nil,
-            accessoryPage: uiState.accessoryPage, isTransferring: transfers.hasActivity, desktopPage: desktopPage,
+            canCollapseControls: uiState.canShowDesktopOnly && !uiState.areControlsCollapsed,
+            isTransferring: transfers.hasActivity, desktopPage: desktopPage,
             pinned: uiState.pinned[desktopKind]?.commands,
             commandsBelow: uiState.isDeckDocked ? uiState.dockedCommands : [],
             titleCommands: controls.titleCommands
@@ -1002,7 +928,6 @@ extension SessionModel {
         case .gestureGuide: setPresentedTool(.gestureGuide)
         case .editToolbar: setPresentedTool(.toolbarEditor)
         case .disconnect: disconnect()
-        case .accessoryPage(let page): setAccessoryPage(page)
         case .key(let key): pressKey(key)
         case .modifier(let modifier): tapModifier(modifier)
         case .omarchy(let shortcut): if !perform(shortcut) { return .disabled }

@@ -42,9 +42,8 @@ final class SidePanelTests: XCTestCase {
         pad.waitForFrame("as before") { abs($0.width - usual.width) < 1 }
         drag(400)
         // A panel of 68 points, less its margins, and up to the toolbar where that has the column of an open iPhone
-        // Duo. The keys below, which would not fit, are gone.
+        // Duo.
         pad.waitForFrame("held to the narrowest") { $0.width > 51 && $0.width < 80 && abs($0.maxX - usual.maxX) < 1 }
-        XCTAssertFalse(app.buttons["quick-editing.copy"].exists)
     }
 
     /// Held like a book, the fold sets the trackpad's width.
@@ -95,71 +94,26 @@ final class SidePanelTests: XCTestCase {
 
     /// On an open iPhone Duo, or an iPad that stands for one.
     @MainActor
-    func testTheColumnExpandsWithoutChangingTheFloatingHandle() throws {
-        XCUIDevice.shared.orientation = .landscapeLeft
-        let fold = XCUIApplication.isOnDuo ? [] : ["-MiniBookFoldOverride", "open"]
-        let app = XCUIApplication.minibook(autoConnect: true, extra: fold + [
-            "-session.fullScreen", "YES", "-session.controlsCollapsed", "YES", "-toolbar.kept.mac", "panel.trackpad",
-        ])
-        app.remoteDisplay.waitToExist(30)
-        let screen = app.windowFrame
-        try XCTSkipUnless(min(screen.width, screen.height) >= 600, "needs a screen as large as an open iPhone Duo's")
-        let strip = app.element("control-strip"), move = app.buttons["move-toolbar"]
-        strip.waitForFrame("expanded in the column") { $0.minX >= screen.maxX - 84 && $0.height >= 320 }
-        XCTAssertEqual(move.waitToExist().label, "Move Toolbar")
-        XCTAssertFalse(app.buttons["collapse-controls"].exists || app.buttons["expand-controls"].exists)
-        let centre = CGVector(dx: 0.5, dy: 0.5)
-        // A slow drag from the grip must not be taken by the menu for a tap.
-        move.coordinate(withNormalizedOffset: centre).press(forDuration: 0.12, thenDragTo:
-            app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.5)),
-            withVelocity: .slow, thenHoldForDuration: 0.15)
-        let expand = app.buttons["expand-controls"].waitToExist()
-        strip.waitForFrame("folded on the left") { $0.maxX < screen.midX && $0.height == 88 }
-        app.buttons["show-trackpad"].waitToExist()
-        XCTAssertFalse(app.buttons["show-system-keyboard"].exists)
-        expand.coordinate(withNormalizedOffset: centre).press(forDuration: 0.1, thenDragTo:
-            app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)))
-        move.waitToExist().tap()
-        app.buttons["Move Down"].firstMatch.waitToExist().tap()
-        strip.waitForFrame("still folded at the bottom") { $0.width == 88 && $0.midY > screen.midY }
-        expand.tap()
-        app.buttons["collapse-controls"].waitToExist()
-    }
-
-    @MainActor
     func testTheToolbarHasTheColumnOfAnOpenDuoUntilItIsDraggedOut() throws {
-        let isDuo = XCUIApplication.isOnDuo
-        let app = try launch(isDuo ? [] : ["-MiniBookFoldOverride", "open"])
+        let app = try launch(XCUIApplication.isOnDuo ? [] : ["-MiniBookFoldOverride", "open"])
         let screen = app.windowFrame
         try XCTSkipUnless(min(screen.width, screen.height) >= 600, "needs a screen as large as an open iPhone Duo's")
         let strip = app.element("control-strip"), pad = app.element("deck-trackpad")
-        strip.waitForFrame("in the column") { $0.minX >= screen.maxX - 84 }
-        pad.waitForFrame("up to the column") { $0.maxX <= strip.frame.minX }
-        // An iPad less the column is not wide enough for that, and has the trackpad below the desktop.
-        let isBeside = pad.frame.minX > screen.midX
-        if isDuo { XCTAssertTrue(isBeside) }
-
-        // Out: the trackpad beside the desktop goes on to the edge, and the buttons stay clear of the camera.
-        func drag(to x: CGFloat, _ y: CGFloat = 0.5) {
-            app.buttons["hide-panel"].waitToExist().coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-                .press(forDuration: 0.15, thenDragTo: app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)))
-        }
-        drag(to: 0.02)
-        strip.waitForFrame("on the left") { $0.maxX < screen.midX && $0.width < $0.height }
-        if isBeside { pad.waitForFrame("up to the edge") { $0.maxX > screen.maxX - 20 } }
-
-        drag(to: 0.98)
-        strip.waitForFrame("back in the column") { $0.minX >= screen.maxX - 84 }
-        if isBeside {
-            // From the end of the row at the bottom, straight across the trackpad.
-            drag(to: 0.3, 0.97)
-            strip.waitForFrame("at the bottom") { $0.width > $0.height }
-            let row = strip.frame.midY
-            drag(to: 0.98, (row - app.remoteDisplay.frame.minY) / app.remoteDisplay.frame.height)
-            strip.waitForFrame("in the column from the bottom") { $0.minX >= screen.maxX - 84 }
-        }
-        pad.waitForFrame("up to the column again") { $0.maxX <= strip.frame.minX }
+        func isInColumn(_ frame: CGRect) -> Bool { frame.minX >= screen.maxX - 84 && frame.height > frame.width }
+        strip.waitForFrame("in the column", where: isInColumn)
+        XCTAssertFalse(pad.frame.intersects(strip.frame))
+        app.moveToolbar(to: .left)
+        XCTAssertFalse(pad.frame.intersects(strip.frame))
+        app.moveToolbar(to: .right)
+        strip.waitForFrame("back in the column", where: isInColumn)
+        // It can be small there too, and stays.
+        app.buttons["collapse-controls"].tap()
+        app.buttons["expand-controls"].waitToExist()
+        strip.waitForFrame("small in the column") { $0.minX >= screen.maxX - 84 && $0.height < 120 }
+        app.buttons["expand-controls"].tap()
+        app.buttons["collapse-controls"].waitToExist()
         app.showInputPanel("System Keyboard")
-        app.element("keyboard-accessory").waitForFrame("up to the edge") { $0.maxX > screen.maxX - 20 }
+        strip.waitForFrame("still in the column", where: isInColumn)
     }
+
 }

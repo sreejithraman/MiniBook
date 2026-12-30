@@ -15,6 +15,7 @@ final class RenderCore {
     private struct Pipelines {
         var frame: any MTLRenderPipelineState
         var cursor: any MTLRenderPipelineState
+        var ambient: any MTLRenderPipelineState
         var nearest: any MTLSamplerState
         var linear: any MTLSamplerState
     }
@@ -69,6 +70,17 @@ final class RenderCore {
     private var uploadTexture: (any MTLTexture)?
     private var cursorTextures: [UInt64: any MTLTexture] = [:]
     private(set) var texturePath: DisplayRenderer.TexturePath?
+
+    /// The frame in fewer and fewer pixels; the last is the ambient fill. It costs next to nothing beside a frame, and is
+    /// only made again once a second.
+    private var ambientSteps: [any MTLTexture] = []
+    private var ambientSerial: UInt64?
+    private var ambientTime = -Double.infinity
+    private static let ambientSizes = [(256, 160), (64, 40), (16, 10)]
+    static let ambientInterval = 1.0
+    private static let ambientBrightness: Float = 0.5
+    /// The frame has changed since the fill was made. It wants another draw after ``ambientInterval``.
+    private(set) var isAmbientStale = false
 
     init?(device: any MTLDevice) {
         guard let commandQueue = device.makeCommandQueue() else { return nil }
@@ -167,6 +179,7 @@ final class RenderCore {
         pipelines: Pipelines
     ) {
         let targetIsPQ = target.pixelFormat == Self.hdrPixelFormat
+        let ambient = ambientFill(for: inputs, commandBuffer: commandBuffer)
         let background = targetIsPQ ? Self.pqEncoded(srgb: inputs.background) : inputs.background
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = target
@@ -185,6 +198,13 @@ final class RenderCore {
         guard geometry.isDrawable, geometry.hasContent, let frame = prepareFrameTexture(for: inputs) else { return }
         if let backing = frame.backing {
             commandBuffer.addCompletedHandler { _ in withExtendedLifetime(backing) {} }
+        }
+
+        if let ambient {
+            var uniforms = QuadUniforms(rect: SIMD4(-1, 1, 1, -1))
+            uniforms.options.x = Self.ambientBrightness
+            uniforms.setEncodings(imageIsPQ: false, targetIsPQ: targetIsPQ)
+            draw(ambient, with: pipelines.ambient, sampler: pipelines.linear, uniforms: uniforms, encoder: encoder)
         }
 
         let devicePixelsPerRemotePixel =
@@ -215,6 +235,58 @@ final class RenderCore {
         encoder.setFragmentTexture(texture, index: 0)
         encoder.setFragmentSamplerState(pipelines.linear, index: 0)
         encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+    }
+
+    private func draw(_ texture: any MTLTexture, with pipeline: any MTLRenderPipelineState, sampler: any MTLSamplerState, uniforms: QuadUniforms,
+                      encoder: any MTLRenderCommandEncoder) {
+        var uniforms = uniforms
+        encoder.setRenderPipelineState(pipeline)
+        encoder.setVertexBytes(&uniforms, length: MemoryLayout<QuadUniforms>.stride, index: 0)
+        encoder.setFragmentBytes(&uniforms, length: MemoryLayout<QuadUniforms>.stride, index: 0)
+        encoder.setFragmentTexture(texture, index: 0)
+        encoder.setFragmentSamplerState(sampler, index: 0)
+        encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+    }
+
+    /// `nil` where none is wanted, or the picture covers everything.
+    private func ambientFill(for inputs: RenderInputs, commandBuffer: any MTLCommandBuffer) -> (any MTLTexture)? {
+        isAmbientStale = false
+        let geometry = inputs.geometry
+        guard inputs.hasAmbientFill, geometry.isDrawable, geometry.hasContent, !geometry.contentFrame.contains(CGRect(origin: .zero, size: geometry.viewSize)),
+              let frame = prepareFrameTexture(for: inputs) else { return nil }
+        if ambientSerial == inputs.frameSerial { return ambientSteps.last }
+        let now = CACurrentMediaTime()
+        guard ambientSerial == nil || now - ambientTime >= Self.ambientInterval else {
+            isAmbientStale = true
+            return ambientSteps.last
+        }
+        guard let pipelines = loadPipelines(for: Self.pixelFormat) else { return nil }
+        if ambientSteps.isEmpty {
+            ambientSteps = Self.ambientSizes.compactMap { size in
+                let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Self.pixelFormat, width: size.0, height: size.1, mipmapped: false)
+                descriptor.usage = [.renderTarget, .shaderRead]
+                descriptor.storageMode = .private
+                return device.makeTexture(descriptor: descriptor)
+            }
+        }
+        guard ambientSteps.count == Self.ambientSizes.count else { return nil }
+        var source = frame.texture, isPQ = frame.isPQ
+        for step in ambientSteps {
+            let pass = MTLRenderPassDescriptor()
+            pass.colorAttachments[0].texture = step
+            pass.colorAttachments[0].loadAction = .dontCare
+            pass.colorAttachments[0].storeAction = .store
+            guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { return nil }
+            var uniforms = QuadUniforms(rect: SIMD4(-1, 1, 1, -1))
+            uniforms.options.x = 1
+            uniforms.setEncodings(imageIsPQ: isPQ, targetIsPQ: false)
+            draw(source, with: pipelines.frame, sampler: pipelines.linear, uniforms: uniforms, encoder: encoder)
+            encoder.endEncoding()
+            (source, isPQ) = (step, false)
+        }
+        ambientSerial = inputs.frameSerial
+        ambientTime = now
+        return source
     }
 
     /// An sRGB colour as PQ code values, with SDR white at ``referenceWhiteNits``.
@@ -402,7 +474,8 @@ final class RenderCore {
             let library = try device.makeLibrary(source: Shaders.source, options: nil)
             guard let vertex = library.makeFunction(name: Shaders.vertexFunction),
                   let frameFragment = library.makeFunction(name: Shaders.frameFragmentFunction),
-                  let cursorFragment = library.makeFunction(name: Shaders.cursorFragmentFunction)
+                  let cursorFragment = library.makeFunction(name: Shaders.cursorFragmentFunction),
+                  let ambientFragment = library.makeFunction(name: Shaders.ambientFragmentFunction)
             else {
                 pipelinesFailed = true
                 return nil
@@ -413,6 +486,12 @@ final class RenderCore {
             frameDescriptor.vertexFunction = vertex
             frameDescriptor.fragmentFunction = frameFragment
             frameDescriptor.colorAttachments[0].pixelFormat = format
+
+            let ambientDescriptor = MTLRenderPipelineDescriptor()
+            ambientDescriptor.label = "MiniBook ambient fill"
+            ambientDescriptor.vertexFunction = vertex
+            ambientDescriptor.fragmentFunction = ambientFragment
+            ambientDescriptor.colorAttachments[0].pixelFormat = format
 
             let cursorDescriptor = MTLRenderPipelineDescriptor()
             cursorDescriptor.label = "MiniBook cursor"
@@ -448,6 +527,7 @@ final class RenderCore {
             let made = Pipelines(
                 frame: try device.makeRenderPipelineState(descriptor: frameDescriptor),
                 cursor: try device.makeRenderPipelineState(descriptor: cursorDescriptor),
+                ambient: try device.makeRenderPipelineState(descriptor: ambientDescriptor),
                 nearest: nearest,
                 linear: linear
             )

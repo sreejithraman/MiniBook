@@ -1,0 +1,380 @@
+// Copyright © 2026 Sree Raman
+// SPDX-License-Identifier: Apache-2.0
+
+public import Foundation
+public import RemoteDesktopInteraction
+
+/// Where a session's toolbar, its open panel and the desktop go on one screen, in points from its upper left corner.
+///
+/// Everything is worked out here at once, from one set of facts. The toolbar stands on the panel, so it can neither
+/// float above it nor end up behind it, and the three panels share an edge, so changing between them moves nothing.
+public struct SessionLayout: Sendable, Hashable {
+    /// The strip an iPhone Duo keeps beside its camera, clock and signal.
+    public struct Column: Sendable, Hashable {
+        public var edge: DisplayEdge
+        public var width: CGFloat
+        /// What the camera, the clock and the signal leave of it.
+        public var free: Range<CGFloat>
+        /// In full screen the desktop has the column while nothing else is there, except for this much of it.
+        public var covered: CGFloat?
+        /// Of a camera in it, from the side of the screen.
+        public var centre: CGFloat?
+
+        public init(edge: DisplayEdge, width: CGFloat, free: Range<CGFloat>, covered: CGFloat? = nil, centre: CGFloat? = nil) {
+            self.edge = edge
+            self.width = width
+            self.free = free
+            self.covered = covered
+            self.centre = centre
+        }
+
+        /// The middle of a toolbar in it, from the side of the screen: under the camera, and clear of the desktop.
+        var middle: CGFloat {
+            let margin = min(width, SessionLayout.thickness + 8) / 2
+            return min(max(centre ?? width / 2, margin), width - margin)
+        }
+    }
+
+    public enum Panel: Sendable, Hashable, CaseIterable { case page, keyboard, trackpad }
+
+    public struct Screen: Sendable, Hashable {
+        public var size: CGSize
+        /// With the title bar while it shows.
+        public var safe: ViewInsets
+        /// Nothing of the system's is at the bottom, so the desktop goes on to the edge.
+        public var isFullScreen: Bool
+        /// The system's window controls are in an upper corner.
+        public var isWindowed: Bool
+        /// Of a Duo held like a book, across the screen.
+        public var fold: Range<CGFloat>?
+        public var column: Column?
+        /// How far up from the bottom of the screen its keyboard goes, on screen or not. The other panels go as far.
+        public var keyboard: CGFloat
+        /// What the keyboard covers now, once the system has said so. None of it with a hardware keyboard.
+        public var risen: CGFloat?
+        /// The desktop's width over its height.
+        public var aspect: CGFloat
+        public var isLeftToRight: Bool
+
+        public init(size: CGSize, safe: ViewInsets = .zero, isFullScreen: Bool = false, isWindowed: Bool = false, fold: Range<CGFloat>? = nil,
+                    column: Column? = nil, keyboard: CGFloat = 0, risen: CGFloat? = nil, aspect: CGFloat = 1.6, isLeftToRight: Bool = true) {
+            self.size = size
+            self.safe = safe
+            self.isFullScreen = isFullScreen
+            self.isWindowed = isWindowed
+            self.fold = fold
+            self.column = column
+            self.keyboard = max(0, keyboard)
+            self.risen = risen.map { max(0, $0) }
+            self.aspect = aspect.isFinite && aspect > 0 ? aspect : 1.6
+            self.isLeftToRight = isLeftToRight
+        }
+
+        /// Panels are beside the desktop, not below it.
+        public var isWide: Bool { fold != nil || size.width > size.height && size.width >= 600 && size.height >= 220 }
+
+        /// The home indicator is thinner than what the system keeps free for it.
+        var barMargin: CGFloat { safe.bottom > 20 ? safe.bottom - 12 : max(safe.bottom, 8) }
+    }
+
+    public let edge: DisplayEdge
+    public let plan: ToolbarPlan
+    /// The whole toolbar, also while it is folded into its pill.
+    public let slot: CGRect
+    /// The pill or the whole toolbar.
+    public let bar: CGRect
+    public let isCollapsed: Bool
+    public let isInColumn: Bool
+    /// The keys in a row of their own above the keyboard, where the toolbar beside the desktop has no room for them.
+    public let keys: CGRect?
+    /// Of the open panel. The keyboard's has the row of apps above the keys, if any.
+    public let panel: CGRect?
+    /// The row of apps is at the top of the panel.
+    public let showsAppRow: Bool
+    /// What is left for the desktop.
+    public let desktop: CGRect
+    /// What the toolbar can be dragged over.
+    public let bounds: CGRect
+    /// How wide the panel beside the desktop can be dragged. `nil` for one that is below it, or half of a book.
+    public let panelWidths: ClosedRange<CGFloat>?
+
+    /// The toolbar across its length, and with the room between it and what is beside it.
+    public static let thickness: CGFloat = 52
+    static let gap: CGFloat = 8
+    static let depth = thickness + gap
+    /// The row of apps with the room around it.
+    public static let appRow: CGFloat = 50
+    /// A toolbar at a side gives its keys away once fewer than this many fit.
+    private static let fewestKeys: CGFloat = 3
+    public static let minimumDesktop: CGFloat = 200
+
+    /// `position`: where the person put the toolbar. `nil`: where it costs the desktop least.
+    /// `hasAppRow`: the computer tells which apps or workspaces it has.
+    public init(_ screen: Screen, panel: Panel?, position: ControlStripPosition? = nil, collapsed: Bool = false, contents: ToolbarContents,
+                hasAppRow: Bool = false, panelWidth: CGFloat? = nil) {
+        let place = position ?? Self.automaticPosition(on: screen, contents: contents)
+        let hasRow = hasAppRow && panel != nil && Self.hasRoomForApps(on: screen, place: place, contents: contents)
+        self.init(screen, panel: panel, place: place, collapsed: collapsed, contents: contents, hasAppRow: hasAppRow,
+                  raisesPanels: hasRow, panelWidth: panelWidth)
+    }
+
+    /// At the edge that costs the desktop least, and at the bottom when that is close. Not by this computer's own
+    /// shape, or the toolbar would change sides with the display.
+    public static func automaticPosition(on screen: Screen, contents: ToolbarContents) -> ControlStripPosition {
+        // Nothing else can use the column.
+        if let column = screen.column { return ControlStripPosition(edge: column.edge) }
+        var usual = screen
+        usual.aspect = 1.6
+        usual.risen = nil
+        let side = ControlStripPosition(edge: screen.isLeftToRight ? .right : .left, fraction: 0)
+        let bottom = ControlStripPosition(edge: .bottom)
+        func width(_ place: ControlStripPosition) -> CGFloat {
+            SessionLayout(usual, panel: nil, place: place, collapsed: false, contents: contents, hasAppRow: false, raisesPanels: false, panelWidth: nil)
+                .fittedWidth(aspect: usual.aspect)
+        }
+        let (beside, below) = (width(side), width(bottom))
+        return beside > below * 1.05 ? side : bottom
+    }
+
+    /// The keyboard's row of apps is only there where the desktop keeps its size.
+    private static func hasRoomForApps(on screen: Screen, place: ControlStripPosition, contents: ToolbarContents) -> Bool {
+        var usual = screen
+        usual.risen = nil
+        func width(raised: Bool) -> CGFloat {
+            SessionLayout(usual, panel: .keyboard, place: place, collapsed: false, contents: contents, hasAppRow: true, raisesPanels: raised, panelWidth: nil)
+                .fittedWidth(aspect: screen.aspect)
+        }
+        return width(raised: true) >= width(raised: false) - 1
+    }
+
+    private func fittedWidth(aspect: CGFloat) -> CGFloat { min(desktop.width, desktop.height * aspect) }
+
+    private init(_ screen: Screen, panel kind: Panel?, place: ControlStripPosition, collapsed: Bool, contents: ToolbarContents, hasAppRow: Bool,
+                 raisesPanels: Bool, panelWidth: CGFloat?) {
+        let (width, height, safe) = (screen.size.width, screen.size.height, screen.safe)
+        let isWide = screen.isWide
+        // What is free of the system and of what has been placed so far, and what the desktop has of it.
+        var free = (left: safe.left, right: width - safe.right, top: safe.top + (screen.isWindowed ? 44 : 0), bottom: height - screen.barMargin)
+        var picture = (left: safe.left, right: width - safe.right, top: safe.top, bottom: height - (screen.isFullScreen ? 0 : safe.bottom))
+
+        // The keyboard is as wide as the screen, whatever is beside the desktop.
+        let keyboard = min(kind == .keyboard ? screen.risen ?? screen.keyboard : screen.keyboard, height)
+        let reach = keyboard + (raisesPanels && keyboard > 0 ? Self.appRow : 0)
+        let panelTop = height - reach
+        var panelFrame: CGRect?
+        var isAcross = false
+        if kind == .keyboard, reach > 0 {
+            panelFrame = CGRect(x: 0, y: panelTop, width: width, height: reach)
+            isAcross = true
+        }
+
+        // Without room for even the shortest one at a side, such as beside the keyboard of a small phone, it is at the bottom.
+        var edge = place.edge
+        var column = screen.column.flatMap { $0.edge == edge ? $0 : nil }
+        let bottom = isAcross ? panelTop - Self.gap : free.bottom
+        func sideSpan(to bottom: CGFloat) -> Range<CGFloat> {
+            let start = column.map { max($0.free.lowerBound + Self.gap, screen.isFullScreen ? 12 : 0) }
+                ?? max(free.top, Self.gap) + (isWide ? 0 : Self.gap)
+            return start..<max(start, min(bottom, column.map { $0.free.upperBound } ?? bottom))
+        }
+        if edge.isVertical, sideSpan(to: bottom).length < ToolbarPlan.leastLength(for: contents, withoutKeys: isAcross) {
+            edge = .bottom
+            column = nil
+        }
+        let isInColumn = column != nil
+        if let empty = screen.column, let covered = empty.covered, !isInColumn {
+            // Nothing else is there: the desktop, or the panel beside it, goes on to what the camera covers.
+            if empty.edge == .right {
+                free.right = width - covered
+                picture.right = free.right
+            } else {
+                free.left = covered
+                picture.left = covered
+            }
+        }
+        bounds = CGRect(x: 0, y: max(free.top, Self.gap), width: width, height: max(Self.thickness, bottom - max(free.top, Self.gap)))
+        if isAcross {
+            free.bottom = bottom
+            picture.bottom = min(picture.bottom, bottom)
+        }
+
+        // A toolbar at a side comes first: the panel and the keys are beside it.
+        var plan = ToolbarPlan()
+        var slot = CGRect.zero
+        var keysFrame: CGRect?
+        if edge.isVertical {
+            let span = sideSpan(to: free.bottom)
+            plan = .fitting(span.length, contents: contents)
+            let isSplit = isAcross && contents.keyCount > 0 && plan.visibleKeys < min(Self.fewestKeys, CGFloat(contents.keyCount))
+            if isSplit { plan = .withoutKeys(span.length, contents: contents) }
+            let length = min(span.length, plan.length(of: contents))
+            // The keyboard only takes from its lower end, and in the column the camera only from its upper one: what is at
+            // the other end stays where it is.
+            let whole = sideSpan(to: height - screen.barMargin)
+            let slack = max(0, whole.length - length)
+            let start = min(whole.lowerBound + slack * (isInColumn ? 1 : place.fraction), span.upperBound - length)
+            let x = if let column {
+                (column.edge == .right ? width - column.middle : column.middle) - Self.thickness / 2
+            } else {
+                edge == .right ? free.right - Self.depth : free.left + Self.gap
+            }
+            slot = CGRect(x: x, y: max(span.lowerBound, start), width: Self.thickness, height: length)
+            if !isInColumn {
+                if edge == .right { free.right = slot.minX - Self.gap } else { free.left = slot.maxX + Self.gap }
+                if !collapsed {
+                    if edge == .right { picture.right = free.right } else { picture.left = free.left }
+                }
+            }
+            if isSplit, !collapsed {
+                let room = Self.offHinge(free.left..<max(free.left, free.right), of: screen)
+                let length = min(max(0, room.length - 20), CGFloat(contents.keyCount) * ToolbarPlan.button + ToolbarPlan.padding)
+                keysFrame = CGRect(x: room.lowerBound + (room.length - length) / 2, y: free.bottom - Self.thickness, width: length, height: Self.thickness)
+                free.bottom -= Self.depth
+                picture.bottom = min(picture.bottom, free.bottom)
+            }
+        }
+
+        let isBeside = kind != nil && !isAcross && kind != .keyboard && isWide
+        let isBelow = kind != nil && kind != .keyboard && !isWide
+        if isBelow, !edge.isVertical {
+            panelFrame = CGRect(x: 0, y: panelTop, width: width, height: reach)
+            free.bottom = panelTop - Self.gap
+            picture.bottom = min(picture.bottom, free.bottom)
+        }
+
+        if !edge.isVertical {
+            let room = Self.offHinge(free.left..<max(free.left, free.right), of: screen)
+            let most = max(ToolbarPlan.button, room.length - 24)
+            plan = .fitting(most, contents: contents)
+            let length = min(most, plan.length(of: contents))
+            let y = edge == .bottom ? free.bottom - Self.thickness : max(free.top, Self.gap)
+            slot = CGRect(x: room.lowerBound + 12 + (most - length) * place.fraction, y: y, width: length, height: Self.thickness)
+            if edge == .bottom { free.bottom = slot.minY - Self.gap } else { free.top = slot.maxY + Self.gap }
+            if !collapsed {
+                if edge == .bottom { picture.bottom = min(picture.bottom, free.bottom) } else { picture.top = free.top }
+            }
+        }
+
+        var widths: ClosedRange<CGFloat>?
+        if isBeside {
+            // On the side the toolbar is at, or else where a trailing thumb is.
+            let isLeft = screen.fold == nil && edge.isVertical ? edge == .left : !screen.isLeftToRight
+            let top = max(free.top, Self.gap)
+            if let fold = screen.fold {
+                let start: CGFloat = isLeft ? free.left + (isInColumn ? 0 : Self.gap) : fold.upperBound + Self.gap
+                let end: CGFloat = isLeft ? fold.lowerBound - Self.gap : free.right - (isInColumn ? 0 : Self.gap)
+                panelFrame = CGRect(x: start, y: top, width: max(0, end - start), height: max(0, free.bottom - top))
+                if isLeft { picture.left = fold.upperBound + Self.gap } else { picture.right = fold.lowerBound - Self.gap }
+            } else {
+                let range = Self.panelWidths(in: free.right - free.left, showsPage: kind == .page)
+                let usual = min(max(width * 0.31, Self.pageWidth), 360)
+                let length = min(max(panelWidth.flatMap { $0.isFinite ? $0 : nil } ?? usual, range.lowerBound), range.upperBound)
+                widths = range
+                let x = isLeft ? free.left : free.right - length
+                panelFrame = CGRect(x: x, y: top, width: length, height: free.bottom - top)
+                if isLeft { picture.left = max(picture.left, x + length + Self.gap) } else { picture.right = min(picture.right, x - Self.gap) }
+            }
+        } else if isBelow, edge.isVertical {
+            let top = max(free.top, panelTop)
+            panelFrame = CGRect(x: free.left + Self.gap, y: top, width: max(0, free.right - free.left - 2 * Self.gap), height: free.bottom - top)
+            picture.bottom = min(picture.bottom, top - Self.gap)
+        }
+
+        self.edge = edge
+        self.plan = plan
+        self.slot = slot
+        self.isInColumn = isInColumn
+        isCollapsed = collapsed
+        keys = keysFrame
+        panel = panelFrame
+        panelWidths = widths
+        showsAppRow = hasAppRow && panelFrame != nil && (kind != .keyboard || raisesPanels)
+        desktop = CGRect(x: picture.left, y: picture.top, width: max(0, picture.right - picture.left), height: max(0, picture.bottom - picture.top))
+        bar = collapsed ? Self.pill(in: slot, edge: edge, contents: contents, isLeftToRight: screen.isLeftToRight) : slot
+    }
+
+    /// Across a book everything stays on the desktop's page.
+    private static func offHinge(_ range: Range<CGFloat>, of screen: Screen) -> Range<CGFloat> {
+        guard let fold = screen.fold else { return range }
+        return screen.isLeftToRight ? range.lowerBound..<max(range.lowerBound, fold.lowerBound - gap)
+            : min(range.upperBound, fold.upperBound + gap)..<range.upperBound
+    }
+
+    /// At the end that has the handle, which stays under the finger.
+    static func pill(in slot: CGRect, edge: DisplayEdge, contents: ToolbarContents, isLeftToRight: Bool = true) -> CGRect {
+        let length = contents.pillLength
+        if edge.isVertical { return CGRect(x: slot.minX, y: slot.maxY - length, width: thickness, height: length) }
+        return CGRect(x: isLeftToRight ? slot.maxX - length : slot.minX, y: slot.minY, width: length, height: thickness)
+    }
+
+    /// The keys of a computer's apps or workspaces are no wider than a finger in less.
+    static let pageWidth: CGFloat = 300
+
+    private static func panelWidths(in room: CGFloat, showsPage: Bool) -> ClosedRange<CGFloat> {
+        let least = showsPage ? pageWidth : 68
+        return least...max(least, room - minimumDesktop - gap)
+    }
+
+    // MARK: Dragging
+
+    /// The edge nearest to a finger, and how near it is: 0 in the middle of the screen, 1 at the edge.
+    public static func target(of point: CGPoint, on screen: Screen, in bounds: CGRect) -> (edge: DisplayEdge, nearness: CGFloat) {
+        let inset = screen.column.map { $0.edge == .right ? (left: CGFloat(0), right: $0.width / 2) : (left: $0.width / 2, right: 0) } ?? (0, 0)
+        let distances: [DisplayEdge: CGFloat] = [
+            .left: point.x - bounds.minX - inset.left, .right: bounds.maxX - inset.right - point.x,
+            .top: point.y - bounds.minY, .bottom: bounds.maxY - point.y,
+        ]
+        // The bottom before the others where it is a tie, as in a corner.
+        let nearest = [DisplayEdge.bottom, .right, .left, .top].min { distances[$0, default: 0] < distances[$1, default: 0] } ?? .bottom
+        return (nearest, min(max((130 - distances[nearest, default: 0]) / 95, 0), 1))
+    }
+
+    /// Where a toolbar dragged to `edge` and let go of at `point` is along it. On the edge it came from it has moved as far
+    /// as the finger has. `arrange` lays the screen out with the toolbar somewhere.
+    public func position(at edge: DisplayEdge, point: CGPoint, travel: CGSize, arrange: (ControlStripPosition) -> SessionLayout) -> ControlStripPosition {
+        func start(_ slot: CGRect) -> CGFloat { edge.isVertical ? slot.minY : slot.minX }
+        let first = arrange(ControlStripPosition(edge: edge, fraction: 0)).slot
+        let room = start(arrange(ControlStripPosition(edge: edge, fraction: 1)).slot) - start(first)
+        guard room > 1 else { return ControlStripPosition(edge: edge) }
+        let length = edge.isVertical ? first.height : first.width
+        let wanted = edge == self.edge ? start(slot) + (edge.isVertical ? travel.height : travel.width)
+            : (edge.isVertical ? point.y : point.x) - length / 2
+        return ControlStripPosition(edge: edge, fraction: (wanted - start(first)) / room)
+    }
+
+    /// The toolbar under a finger: a pill away from the edges, and on its way to `slot` near one.
+    public static func dragged(at point: CGPoint, nearness: CGFloat, slot: CGRect, contents: ToolbarContents) -> CGRect {
+        let pill = CGRect(x: point.x - contents.pillLength / 2, y: point.y - thickness / 2, width: contents.pillLength, height: thickness)
+        func between(_ start: CGFloat, _ end: CGFloat) -> CGFloat { start + (end - start) * nearness }
+        return CGRect(x: between(pill.minX, slot.minX), y: between(pill.minY, slot.minY),
+                      width: between(pill.width, slot.width), height: between(pill.height, slot.height))
+    }
+
+    // MARK: Beside the toolbar
+
+    /// Where the middle of something of `size` goes to stand beside `anchor`, on the desktop's side of the toolbar.
+    public func centre(beside anchor: CGRect, size: CGSize) -> CGPoint {
+        let (half, room) = (CGSize(width: size.width / 2, height: size.height / 2), desktop.insetBy(dx: 8, dy: 8))
+        let point = switch edge {
+        case .left: CGPoint(x: anchor.maxX + 10 + half.width, y: anchor.midY)
+        case .right: CGPoint(x: anchor.minX - 10 - half.width, y: anchor.midY)
+        case .top: CGPoint(x: anchor.midX, y: anchor.maxY + 10 + half.height)
+        case .bottom: CGPoint(x: anchor.midX, y: anchor.minY - 10 - half.height)
+        }
+        return CGPoint(x: max(min(point.x, room.maxX - half.width), room.minX + half.width),
+                       y: max(min(point.y, room.maxY - half.height), room.minY + half.height))
+    }
+
+    /// What the desktop keeps free of at each side of a screen of `size`.
+    public func insets(in size: CGSize) -> ViewInsets {
+        ViewInsets(top: desktop.minY, left: desktop.minX, bottom: size.height - desktop.maxY, right: size.width - desktop.maxX)
+    }
+}
+
+private extension Range<CGFloat> {
+    var length: CGFloat { upperBound - lowerBound }
+}
+
+extension DisplayEdge {
+    public var isVertical: Bool { self == .left || self == .right }
+}

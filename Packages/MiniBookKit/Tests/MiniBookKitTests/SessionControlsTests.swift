@@ -20,7 +20,7 @@ import Testing
         try await settle()
         let count = session.receivedInput.count
         model.openMore()
-        #expect(model.controls.isMoreOpen && model.controls.hasFocus && !model.controls.isMoreFromKeysRow)
+        #expect(model.controls.isMoreOpen && model.controls.hasFocus)
         model.controls.closeMore()
         #expect(!model.controls.isMoreOpen && !model.controls.hasFocus)
         try await settle()
@@ -35,8 +35,8 @@ import Testing
         defer { model.disconnect() }
         let session = try #require(fixture.backend.sessions.first)
         model.keyDown(.leftCommand, source: .hardware)
-        model.openMore(fromKeysRow: true)
-        #expect(model.controls.isMoreFromKeysRow && !model.hasHeldKeys)
+        model.openMore()
+        #expect(!model.hasHeldKeys)
         try await waitUntil { session.receivedInput.compactMap(\.key).last?.phase == .up }
         #expect(session.receivedInput.compactMap(\.key).map(\.key) == [.leftCommand, .leftCommand])
     }
@@ -200,9 +200,4 @@ import Testing
         #expect(one.controls === one.controls && one.controls.isMoreOpen && !other.controls.isMoreOpen)
     }
 
-    @Test func theDesktopsPageLeadsThePanelsAFingerSlidesAlong() async throws {
-        let model = try await Fixture().connectedModel()
-        defer { model.disconnect() }
-        #expect(Set(model.slidePages) == Set(model.deckPages) && Array(model.slidePages.suffix(2)) == [.keyboard, .trackpad])
-    }
 }

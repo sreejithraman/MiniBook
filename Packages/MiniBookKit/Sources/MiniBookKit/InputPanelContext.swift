@@ -69,7 +69,7 @@ struct InputPanelStore: Sendable, Hashable {
         box?.defaults.set(panel.rawValue, forKey: key(context))
     }
 
-    private static let reachesKey = "session.keyboardReaches"
+    private static let reachesKey = "session.keyboardHeights"
     var reaches: KeyboardReaches { KeyboardReaches(saved: box?.defaults.array(forKey: Self.reachesKey) as? [[Double]] ?? []) }
     func keep(_ reaches: KeyboardReaches) { box?.defaults.set(reaches.saved, forKey: Self.reachesKey) }
 

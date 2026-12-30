@@ -6,12 +6,31 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.3.0
 
-- On an upright iPhone, Shift and Paste stay in place when you switch between keyboard and trackpad.
-  If you tap that Paste button and start typing, your keys wait for the paste. Finishing the paste
-  no longer clears a word you’re composing or repeats Tab after you lift your finger.
-  Opening Files or reconnecting cancels a paste that’s still loading. If the text can’t load,
-  typing resumes. The demo hides Paste from This Device.
-- If you slide on the Mac apps button during a paste, MiniBook asks you to try again after it finishes.
+- The toolbar is new. It's one bar of glass that stays the same whether the keyboard, the trackpad, your apps or
+  nothing is open. The panels come first, then your keys, then Touch Mode, Zoom, Paste and More. Swipe along the
+  keys to see them all: Control, Option, Shift and Command, Escape, Tab, the ones you pinned, arrows and shortcuts
+  such as ⌘C. The separate rows above the iOS keyboard and below the trackpad are gone.
+- Tap a panel's button to open it and tap it again to close it. The toolbar and the desktop stay where they are as
+  you switch. Where the toolbar is short, one button stands for all the panels: tap it to open or close the last one,
+  or hold it, slide to another and let go.
+- Your Mac's running apps, or your Omarchy workspaces, are now in a row at the top of the trackpad and the apps page,
+  and above the iOS keyboard where there's room. Tap one to switch. This replaces sliding on the apps button.
+- There's one Paste button. Tap it to paste from this device. Hold it for Login Password and Password…. If iOS asks
+  each time, a tip shows the setting that stops it. If pasting is off in Settings, MiniBook says so.
+- More, Paste's choices and the extra keys open over the desktop, and the iOS keyboard stays up.
+- The handle at the end of the toolbar shrinks it to a small pill when you tap it, and brings it back when you tap it again.
+  Drag it to move the toolbar. An outline shows where it will land. To try it: drag it to each edge of the screen.
+- The toolbar starts where it leaves the most room for the desktop: at the bottom on an upright iPhone, iPad or open
+  iPhone Duo, at the side on a sideways iPhone, and beside the camera on a shut or sideways iPhone Duo. It keeps clear of
+  the camera and the clock, and gives way when the Dynamic Island grows. A place you choose is remembered, for a shut
+  iPhone Duo separately. On a shut Duo, Files and Displays are in More.
+- The space around the desktop now shows a soft, blurred version of it. It stays black with Reduce Transparency or Low Power
+  Mode on.
+- In More → Edit Toolbar, choose which keys to pin and what stays beside the handle when the toolbar is small. It has a
+  preview and a searchable list of keys to add.
+- Fixed: on an open iPhone Duo held upright, the toolbar could float high above the trackpad with an empty gap below it.
+- If you paste and start typing, your keys wait for the paste. Finishing the paste no longer clears a word you’re
+  composing or repeats Tab after you lift your finger. The demo has no Paste button.
 - When MiniBook detects a lock, unlock or switch to or from a password field, it discards input
   still waiting to be sent and asks you to check the field.
 - When you switch displays, MiniBook waits for a picture from the display you chose before sending
@@ -30,19 +49,10 @@ made from the section for its version, so write entries as plain text for tester
   folder it goes to, and you can choose another one. If that folder has changed since, nothing is sent and
   MiniBook says so. If a transfer fails, a mark stays until you've looked. When Files is missing from
   the title bar, Files & Transfers in More shows progress even if Files is pinned.
-- More now opens as a sheet, or beside its button on iPad, with Disconnect always in reach. It keeps your
+- More now opens beside its button, with Disconnect always in reach. It keeps your
   place when you go back from Shortcuts or another screen. If the toolbar shows the magnifier, choose
   More → Zoom Presets. Otherwise choose More → Zoom. With Show Apps on, Whole Window and
   Window Width zoom to the window in front on your Mac. Desktop Only is now called Fit & Hide Controls.
-- The toolbar keeps Control, Option and Command, or Ctrl, Alt and Super for Omarchy. Tap one for the next
-  key. Shortcuts holds the pinned keys that don't fit, F1 to F12 and more keys. Tapping the desktop,
-  trackpad, Spaces or apps to close it no longer acts on the computer. On an iPhone held upright, Paste
-  has moved to More, and to the row above the keyboard while that's open.
-- Edit Toolbar now has a preview, a searchable list of keys to add, and a page for what stays when the
-  toolbar collapses.
-- With the iOS keyboard up on an iPhone, Escape, Tab, arrows, Shift and Paste sit between the toolbar
-  and the keyboard. Slide on the arrow key to press an arrow, or tap it for all four. The toolbar
-  preview follows the keyboard layout too.
 - MiniBook is better at remembering whether you had the keyboard or the trackpad open. If a mouse is
   connected when a session opens, the trackpad starts hidden.
 - On a small iPhone, Full View opens the whole Apps or Workspaces page.
@@ -59,23 +69,9 @@ made from the section for its version, so write entries as plain text for tester
   it, or slide to it and let go. The highlight follows your finger.
   The arrow beside a window moves it to any of the ten workspaces, also an empty one from 6 to 10. With a
   mouse, right-click a workspace instead. An app whose icon can't be found shows its first letter.
-- Tap the inward arrows to collapse the floating toolbar or the outward arrows to reopen it.
-  In More → Edit Toolbar, choose what stays beside the arrows when you collapse the toolbar.
-  Keep Keyboard, pick another button such as Trackpad or a shortcut you recorded, or choose Nothing.
-  The button slides into place and back unless Reduce Motion is on. With Scale to Fit, the desktop
-  can now use the space behind the collapsed toolbar.
 - On a folded iPhone, connection messages stay clear of the fold. At large text sizes, long notices scroll
   and no longer cover the SSH setup steps.
-- On an open iPhone Duo in full screen, the toolbar stays open in the column beside the camera.
-  Drag it out or tap the four arrows to choose another edge, where you can collapse it. Drag it back
-  to return it. With the iOS keyboard up, the desktop and the row of keys above it reach the edge too.
 - Hold Delete on the iOS keyboard to keep deleting until you lift your finger. Try it on a long line.
-- With the iOS keyboard up, the trackpad button above it now puts a trackpad in the keyboard's place, and
-  tapping it again brings the keyboard back. The desktop and the row of keys stay where they are. Before,
-  the button closed the keyboard. To choose any panel, hold the button, slide to one and let go. That's
-  also the way to the Workspaces or Apps page from there.
-- The row of keys above the iOS keyboard now has a backspace key, for when the trackpad is in the
-  keyboard's place. Swipe along the row to find it.
 - What is on in the toolbar and on the keyboard is now marked in the app icon's colors: blue for a Mac,
   green for an Omarchy desktop and neutral for any other computer. Once MiniBook can see the computer's windows or apps over SSH, it uses
   the computer's own color instead: the accent of the Omarchy theme, or the Mac's accent color. The mark
@@ -130,7 +126,7 @@ made from the section for its version, so write entries as plain text for tester
 - On an Omarchy desktop, All Keyboard Shortcuts in More, and in the menu bar of an iPad with a keyboard, now
   lists Omarchy's own shortcuts, such as Keybindings, Clipboard Manager and Scratchpad, instead of a
   Mac's. There, in Edit Toolbar and in VoiceOver, keys have Omarchy's names: Ctrl, Alt, Super and Print.
-- On an Omarchy desktop, the modifier keys above the iOS keyboard and on the iPhone Duo's keyboard now
+- On an Omarchy desktop, the modifier keys on the toolbar and on the iPhone Duo's keyboard now
   say ctrl, alt and super instead of showing a Mac's symbols.
 - On an Omarchy desktop, swiping with three fingers on the trackpad now does what it does on Omarchy
   4.6's own: right for the next workspace, left for the previous one, up for the console and down for the
@@ -152,8 +148,7 @@ made from the section for its version, so write entries as plain text for tester
 - Fixed: turning your device restarted the picture of an Omarchy desktop whose monitor can't change size,
   and could end the connection. Now the picture is only fitted to the new shape.
 - On an Omarchy desktop, the toolbar's Launcher button is now called Apps, as in Omarchy, with a grid
-  instead of a magnifying glass. The button that changes workspace shows the workspace's number, or #
-  until MiniBook knows it. Tap it for the Workspaces page. On any computer, Zoom
+  instead of a magnifying glass. On any computer, Zoom
   now has a plus in its magnifying glass, so it no longer looks like Spotlight.
 - Fixed: you couldn't connect to an Omarchy desktop that had locked and turned its display off. MiniBook
   now turns the display on and connects, if you connect through SSH or have used Show Windows with that
@@ -165,15 +160,14 @@ made from the section for its version, so write entries as plain text for tester
   Omarchy's own bar.
 - Holding ⌘, ⌥, ⌃, ⇧, fn or Super now applies to every key you tap until you lift, not only the first.
   This works on the Mac keyboard of an iPhone Duo folded like a laptop, where it applies to clicks on the
-  trackpad too, and in the bar above the iOS keyboard. A quick tap still applies to the next key only,
-  and Paste in the bar now counts as that key. To try it: hold ⌘ and tap C, then V.
+  trackpad too, and on the toolbar. A quick tap still applies to the next key only,
+  and Paste now counts as that key. To try it: hold ⌘ and tap C, then V.
 - Fixed: on a Mac, ⌥ with a letter or number typed the plain character. Now you get what the Mac's own
   keyboard types, such as @ from ⌥L on a German Mac, and ⌥E then E gives é. To try it: turn on ⌥ and tap
   C for ç. Works with most keyboard layouts in Latin letters, but not yet with punctuation.
-- Fixed: ⇧ in the bar above the iOS keyboard did nothing to letters, numbers and punctuation. Now it
+- Fixed: ⇧ above the iOS keyboard did nothing to letters, numbers and punctuation. Now it
   makes them capitals and symbols, as on a Mac keyboard.
-- The keys behind the toolbar's Shortcuts button, such as Delete and the arrows, now repeat while you
-  hold them.
+- The toolbar's keys, such as the arrows, now repeat while you hold them.
 - Fixed: a modifier could be lost when you typed quickly. A quick ⌘ with → in the bar above the iOS
   keyboard could send the arrow without ⌘, and on the Mac keyboard a modifier you tapped while another
   key was still down was forgotten.

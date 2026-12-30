@@ -1954,11 +1954,6 @@ private final class HeldFiles: FileTransfer {
         #expect(WorkspaceMapLayout.cardsHeight(inDeckOf: 301) == nil)
         #expect(WorkspaceMapLayout.cardsHeight(inDeckOf: 302) == 150)
         #expect(WorkspaceMapLayout.cardsHeight(inDeckOf: 900) == 214)
-        // A closed iPhone Duo's panel grows to have it. A much shorter window's does not.
-        #expect(DeckLayout.panelHeight(availableHeight: 580) == 290)
-        #expect(DeckLayout.panelHeight(availableHeight: 580, showsMap: true) == 316)
-        #expect(DeckLayout.panelHeight(availableHeight: 500, showsMap: true) == 250)
-        #expect(DeckLayout.panelHeight(availableHeight: 900, showsMap: true) == 420)
     }
 
     @Test func windowsThatDoNotFitAreBehindTheLastPlace() {

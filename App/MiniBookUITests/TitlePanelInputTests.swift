@@ -24,19 +24,16 @@ final class TitlePanelInputTests: XCTestCase {
     }
 
     @MainActor
-    func testShortcutsOnTheKeyboardRowKeepsTheKeysAndLeavesTheKeyboardUp() throws {
-        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "The iPad's wide row has all the keys")
+    func testTheGridOfKeysKeepsTheKeysAndLeavesTheKeyboardUp() throws {
         let app = try connect(showsKeyboard: true)
-        let row = app.element("keyboard-accessory").waitToExist()
         let keyboard = app.keyboards.firstMatch
         try XCTSkipUnless(keyboard.exists && keyboard.frame.intersects(app.windowFrame), "Needs the software keyboard on screen")
         let sent = tally(app)
-        row.buttons["pinned-keys"].waitToExist().tap()
+        (app.element("toolbar-key-strip").exists ? app.toolbarKey("pinned-keys") : app.buttons["pinned-keys"]).tap()
         let grid = app.buttons["edit-from-shortcuts"].waitToExist()
         pressKeys(in: app)
         XCTAssertTrue(grid.exists)
-        app.remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.25)).tap()
-        XCTAssertTrue(grid.waitForNonExistence(timeout: 5))
+        app.closeKeys()
         XCTAssertEqual(tally(app), sent)
         XCTAssertTrue(keyboard.frame.intersects(app.windowFrame))
         expectKeysReachTheDesktop(app, showsKeyboard: true)
@@ -145,7 +142,7 @@ final class TitlePanelInputTests: XCTestCase {
         try app.requireHardwareKeys()
         if showsKeyboard {
             app.showInputPanel("System Keyboard")
-            app.buttons["accessory-dismiss"].waitToExist()
+            XCTAssertTrue(app.wait(5) { app.isOpen(.keyboard) })
         }
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
         // The simulators can lose the first one.
@@ -164,12 +161,9 @@ final class TitlePanelInputTests: XCTestCase {
             app.buttons[button].waitToExist().tap()
             let panel = app.element(content).waitToExist()
             if showsKeyboard {
-                XCTAssertTrue(app.buttons["accessory-dismiss"].exists, "the keyboard stays")
+                XCTAssertTrue(app.isOpen(.keyboard), "the keyboard stays")
                 let key = app.keyboards.keys["a"].firstMatch
                 if key.exists, key.isHittable { key.tap() }
-                // The bar over the keyboard is part of it.
-                let escape = app.buttons["Escape"].firstMatch
-                if escape.exists, escape.isHittable { escape.tap() }
             }
             pressKeys(in: app)
             XCTAssertTrue(panel.exists, "\(button) stays open")
@@ -207,7 +201,7 @@ final class TitlePanelInputTests: XCTestCase {
     @MainActor
     private func expectKeysReachTheDesktop(_ app: XCUIApplication, showsKeyboard: Bool, line: UInt = #line) {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"), "\(app.remoteDisplay.value ?? "")", line: line)
-        if showsKeyboard { XCTAssertTrue(app.buttons["accessory-dismiss"].waitForExistence(timeout: 5), "the keyboard is back", line: line) }
+        if showsKeyboard { XCTAssertTrue(app.wait(5) { app.isOpen(.keyboard) }, "the keyboard is back", line: line) }
         let before = typed(app)
         app.typeKey("z", modifierFlags: [])
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “\(before)z”"), "\(app.remoteDisplay.value ?? "")", line: line)

@@ -57,7 +57,7 @@ extension SessionModel {
     /// What to offer for the modifiers that are on, while a panel is there to press them on and until the person points.
     public var modifierSuggestions: [ModifierSuggestion] {
         let ui = uiState
-        guard acceptsInput, !ui.areSuggestionsDismissed, !ui.isArrowPadShown, !ui.modifiers.isEmpty, !ui.isPasswordEntryPresented,
+        guard acceptsInput, !ui.areSuggestionsDismissed, !ui.modifiers.isEmpty, !ui.isPasswordEntryPresented,
               ui.isDeckDocked || ui.isKeyboardRequested || ui.deckSurface != nil else { return [] }
         return ModifierSuggestion.suggestions(for: ui.modifiers.activeModifiers, on: desktopKind)
     }

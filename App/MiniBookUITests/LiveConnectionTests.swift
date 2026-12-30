@@ -150,7 +150,7 @@ final class LiveConnectionTests: XCTestCase {
         }
         _ = connect(app, host, expecting: "Standard")
         app.showControls()
-        app.element("desktop-zone").waitToExist().tap()
+        app.press(.desktop)
         app.buttons["apps-show"].waitToExist().tap()
         let trust = app.buttons["Trust"].firstMatch
         if trust.waitForExistence(timeout: 30) { trust.tap() }

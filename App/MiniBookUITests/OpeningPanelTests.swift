@@ -18,9 +18,9 @@ final class OpeningPanelTests: XCTestCase {
     @MainActor
     func testAMouseThatWasThereHidesTheTrackpadThoughReportedLate() {
         let app = launch("trackpad", ["-MiniBookAccessories", "pointer", "-MiniBookAccessoryDelay", "500"])
-        app.buttons["show-trackpad"].waitToExist()
+        app.buttons["more-menu"].waitToExist()
         XCTAssertTrue(app.element("deck-trackpad").waitForNonExistence(timeout: 10))
-        app.buttons["show-trackpad"].tap()
+        app.press(.trackpad)
         app.element("deck-trackpad").waitToExist()
     }
 
@@ -28,13 +28,15 @@ final class OpeningPanelTests: XCTestCase {
     @MainActor
     func testAMouseThatComesLaterLeavesTheTrackpad() {
         let app = launch("trackpad", ["-MiniBookAccessories", "keyboard,pointer", "-MiniBookAccessoryDelay", "15000"])
-        let pad = app.element("deck-trackpad").waitToExist(), frame = pad.frame, end = Date().addingTimeInterval(18)
+        let pad = app.element("deck-trackpad").waitToExist(), screen = app.windowFrame
+        pad.waitForFrame("at rest") { screen.contains($0) }
+        let frame = pad.frame, end = Date().addingTimeInterval(18)
         repeat {
             XCTAssertTrue(pad.exists)
             XCTAssertEqual(pad.frame, frame)
             RunLoop.current.run(until: Date().addingTimeInterval(1))
         } while Date() < end
-        XCTAssertTrue(app.buttons["show-trackpad"].isSelected)
+        XCTAssertTrue(app.isOpen(.trackpad))
     }
 
     /// The keyboard that iOS takes away is still what the next session opens with. One that the person hides with the
@@ -44,20 +46,20 @@ final class OpeningPanelTests: XCTestCase {
         // Chosen here: a panel named at launch would hide what is remembered.
         let app = XCUIApplication.minibook(autoConnect: true, extra: ["-MiniBookKeyboardIsTaken"])
         app.remoteDisplay.waitToExist(30)
-        let dismiss = app.buttons["accessory-dismiss"], studio = app.buttons["computer-Studio Mac"], show = app.buttons["show-system-keyboard"]
-        show.waitToExist().tap()
-        XCTAssertTrue(show.wait(for: \.isSelected, toEqual: false, timeout: 15))
-        show.waitToExist(15)
-        XCTAssertFalse(dismiss.exists, "it was not taken")
+        let studio = app.buttons["computer-Studio Mac"]
+        app.press(.keyboard)
+        // It can be gone again before the first look.
+        _ = app.wait(5) { app.isOpen(.keyboard) }
+        XCTAssertTrue(app.wait(15) { !app.isOpen(.keyboard) }, "it was not taken")
         app.disconnectSession()
         studio.waitToExist().tap()
         app.remoteDisplay.waitToExist(30)
-        dismiss.waitToExist(20).tap()
-        XCTAssertTrue(dismiss.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.wait(20) { app.isOpen(.keyboard) })
+        app.showInputPanel("Hidden")
         app.disconnectSession()
         studio.waitToExist().tap()
         app.remoteDisplay.waitToExist(30)
-        app.buttons["show-system-keyboard"].waitToExist(20)
-        XCTAssertFalse(dismiss.waitForExistence(timeout: 4))
+        app.buttons["more-menu"].waitToExist(20)
+        XCTAssertFalse(app.wait(4) { app.isOpen(.keyboard) })
     }
 }

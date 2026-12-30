@@ -34,7 +34,7 @@ struct PasswordEntryBar: View {
     }
 
     static func bottomPadding(_ ui: SessionUIState, inset: CGFloat) -> CGFloat {
-        max(ui.bottomObstruction + 8, ui.showsFullScreen ? 10 : inset + 4)
+        max((ui.keyboardHeight ?? 0) + 8, ui.showsFullScreen ? 10 : inset + 4)
     }
 
     var body: some View {

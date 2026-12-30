@@ -65,6 +65,8 @@ struct RenderInputs: Sendable {
     var localPointer: PixelPoint?
     var isCursorHidden = false
     var background = SIMD3<Double>(0, 0, 0)
+    /// A blurred, darker copy of the frame has the background's place.
+    var hasAmbientFill = false
 }
 
 /// Pure placement maths for the client-drawn pointer.

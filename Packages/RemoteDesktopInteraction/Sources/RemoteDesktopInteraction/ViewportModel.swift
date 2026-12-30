@@ -36,11 +36,10 @@ public struct ViewportModel: Sendable, Hashable, Codable {
         var contentSize: PixelSize
         var deviceScale: Double
         var safeAreaInsets = ViewInsets.zero
-        var obstructionInsets = ViewInsets.zero
 
         var bounds: ViewRect { ViewRect(size: viewSize.isEmpty ? .zero : viewSize) }
         var safeRect: ViewRect { bounds.inset(by: safeAreaInsets) }
-        var availableRect: ViewRect { bounds.inset(by: safeAreaInsets.union(obstructionInsets)) }
+        var availableRect: ViewRect { safeRect }
 
         var contentWidth: Double { Double(max(contentSize.width, 0)) }
         var contentHeight: Double { Double(max(contentSize.height, 0)) }
@@ -85,13 +84,6 @@ public struct ViewportModel: Sendable, Hashable, Codable {
     public var safeAreaInsets: ViewInsets {
         get { inputs.safeAreaInsets }
         set { update(recentres: false) { $0.safeAreaInsets = newValue } }
-    }
-
-    /// Things that cover the view temporarily, such as the software keyboard. Never changes the
-    /// scale; only where the content may sit.
-    public var obstructionInsets: ViewInsets {
-        get { inputs.obstructionInsets }
-        set { update(recentres: false) { $0.obstructionInsets = newValue } }
     }
 
     // MARK: State

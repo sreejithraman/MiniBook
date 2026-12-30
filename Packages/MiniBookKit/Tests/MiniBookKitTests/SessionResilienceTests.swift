@@ -634,9 +634,8 @@ import Testing
         let asked = mac.requestedDisplays.count
         let before = model.uiState.viewport.contentFrame
         for collapsed in [false, true, false] {
-            let strip = ControlStripLayout(bounds: ControlStripLayout.bounds(in: pane, safe: .zero), position: .init(edge: .bottom),
-                                           collapsed: collapsed, contents: ToolbarContents())
-            model.stageLayoutChanged(size: pane, safeArea: strip.fittedInsets(in: pane, preserving: .zero).picture, deviceScale: 3)
+            let layout = SessionLayout(.init(size: pane), panel: nil, position: .init(edge: .bottom), collapsed: collapsed, contents: ToolbarContents())
+            model.stageLayoutChanged(size: pane, safeArea: layout.insets(in: pane), deviceScale: 3)
             await model.waitUntilPaneIsSizedFor(answered: true)
             #expect((model.uiState.viewport.contentFrame == before) == collapsed)
             #expect(mac.requestedDisplays.count == asked)

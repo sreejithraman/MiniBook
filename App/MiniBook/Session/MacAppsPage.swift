@@ -95,46 +95,33 @@ struct MacAppsPage: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            panel(state)
-                .frame(height: MacMapLayout.appsHeight(of: cardsHeight))
-                .deckPanel()
+            // In less the row at the top of the panel is all there is of them.
+            if hasNames {
+                panel(state)
+                    .frame(height: MacMapLayout.appsHeight(of: cardsHeight))
+                    .deckPanel()
+            }
         }
     }
 
-    /// The running apps under the map: a few rows with their names, or one row of icons to scroll
-    /// along. Where the map has only what is on screen, those with windows elsewhere come first.
-    @ViewBuilder private func panel(_ state: MacState) -> some View {
+    private var hasNames: Bool { MacMapLayout.appsHeight(of: cardsHeight) > 100 }
+
+    /// The running apps under the map with their names. Where the map has only what is on screen, those with windows elsewhere come first.
+    private func panel(_ state: MacState) -> some View {
         let away = Set(session.macDesk.map?.elsewhere ?? [])
         let elsewhere = state.apps.filter { away.contains($0.id) }, others = state.apps.filter { !away.contains($0.id) }
-        if MacMapLayout.appsHeight(of: cardsHeight) > 100 {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 4) {
-                    if !elsewhere.isEmpty {
-                        title("On Other Spaces or Minimized").padding(.leading, 6)
-                        tiles(elsewhere, front: state.frontApp)
-                        if !others.isEmpty { Divider() }
-                    }
-                    tiles(others, front: state.frontApp)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 4) {
+                if !elsewhere.isEmpty {
+                    title("On Other Spaces or Minimized").padding(.leading, 6)
+                    tiles(elsewhere, front: state.frontApp)
+                    if !others.isEmpty { Divider() }
                 }
-                .padding(6)
+                tiles(others, front: state.frontApp)
             }
-            .scrollBounceBehavior(.basedOnSize)
-        } else {
-            ScrollView(.horizontal) {
-                HStack(spacing: 4) {
-                    if !elsewhere.isEmpty {
-                        title("Other Spaces\nor Minimized").padding(.horizontal, 4)
-                        ForEach(elsewhere) { tile($0, isFront: $0.id == state.frontApp, showsName: false) }
-                        if !others.isEmpty { Capsule().fill(.separator).frame(width: 2, height: 32).padding(.horizontal, 4) }
-                    }
-                    ForEach(others) { tile($0, isFront: $0.id == state.frontApp, showsName: false) }
-                }
-                .padding(.horizontal, 6)
-                .frame(maxHeight: .infinity)
-            }
-            .scrollIndicators(.hidden)
-            .scrollBounceBehavior(.basedOnSize)
+            .padding(6)
         }
+        .scrollBounceBehavior(.basedOnSize)
     }
 
     private func title(_ text: LocalizedStringKey) -> some View {
@@ -163,23 +150,21 @@ struct MacAppsPage: View {
         }
     }
 
-    private func tile(_ app: MacState.App, isFront: Bool, showsName: Bool = true) -> some View {
+    private func tile(_ app: MacState.App, isFront: Bool) -> some View {
         Button { act { session.switchToApp(app.id) } } label: {
             VStack(spacing: 3) {
                 MacAppIcon(name: app.name, image: images.image(for: app.id, data: session.macDesk.icons[app.id]))
-                    .frame(width: showsName ? 40 : 34, height: showsName ? 40 : 34)
+                    .frame(width: 40, height: 40)
                     .opacity(app.isHidden ? 0.45 : 1)
-                if showsName {
-                    Text(verbatim: app.name)
-                        .font(.caption2.weight(isFront ? .semibold : .regular))
-                        .foregroundStyle(isFront ? session.accent.glyph : .primary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
+                Text(verbatim: app.name)
+                    .font(.caption2.weight(isFront ? .semibold : .regular))
+                    .foregroundStyle(isFront ? session.accent.glyph : .primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
-            .padding(.vertical, showsName ? 6 : 3)
+            .padding(.vertical, 6)
             .padding(.horizontal, 2)
-            .frame(minWidth: MacMapLayout.target, maxWidth: showsName ? .infinity : nil, minHeight: MacMapLayout.target)
+            .frame(minWidth: MacMapLayout.target, maxWidth: .infinity, minHeight: MacMapLayout.target)
             .background {
                 // For the one with the menu bar. It moves from one to the next.
                 if isFront {

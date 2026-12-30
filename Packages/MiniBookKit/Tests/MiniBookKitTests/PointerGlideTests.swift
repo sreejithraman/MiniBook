@@ -112,10 +112,10 @@ import Testing
         let model = try await trackpadModel(try Fixture())
         defer { model.disconnect() }
         model.setInputPanel(.systemKeyboard)
-        model.setTrackpadInKeyboard(true)
+        model.setInputPanel(.trackpad)
         flick(model, on: .deck)
         #expect(!model.deckTrackpad.isIdle)
-        model.setTrackpadInKeyboard(false)
+        model.setInputPanel(.systemKeyboard)
         #expect(hasStopped(model))
     }
 

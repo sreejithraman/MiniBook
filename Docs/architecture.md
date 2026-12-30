@@ -38,6 +38,9 @@ The app, demo and `minibookctl` share the same session contract.
   supports it. The frame's format and colour space determine how to render it.
 - Remote pixels can be any colour. Keep the input deck opaque and reserve glass for floating
   controls. Keep iPad commands in sync with toolbar and session actions.
+- [SessionLayout](../Packages/MiniBookKit/Sources/MiniBookKit/SessionLayout.swift) places the toolbar, the
+  open panel and the desktop in one pass. Views follow it and never size each other. Read what the
+  system reports as covered, and don't hard-code a camera area.
 - A synchronous focus or keyboard reload from `updateUIView` can re-enter layout and freeze
   a session. Record state and defer layout-triggering work.
 

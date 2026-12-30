@@ -13,20 +13,17 @@ final class MacAppsTests: XCTestCase {
     @MainActor
     func testAppsAreSwitchedToAndQuitOverSSH() {
         let app = XCUIApplication.minibook(scenario: "mac-apps", autoConnect: true)
-        app.element("desktop-zone").waitToExist(30).tap()
+        app.press(.desktop)
         app.buttons["apps-show"].waitToExist().tap()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
-        let mail = app.buttons["app-com.apple.mail"].waitToExist()
-        XCTAssertEqual(app.buttons["app-com.apple.Safari"].value as? String, "In front")
-        XCTAssertEqual(app.buttons["app-com.apple.Notes"].value as? String, "Hidden")
+        let mail = app.macApp("com.apple.mail").waitToExist()
+        XCTAssertEqual(app.macApp("com.apple.Safari").value as? String, "In front")
+        XCTAssertEqual(app.macApp("com.apple.Notes").value as? String, "Hidden")
         XCTAssertTrue(app.element("mac-battery").exists)
-        let zone = app.element("desktop-zone").waitToExist()
-        XCTAssertEqual(zone.value as? String, "Safari")
         mail.tap()
         XCTAssertTrue(mail.waitForValue(containing: "In front", timeout: 10), "got “\(mail.value as? String ?? "")”")
-        XCTAssertTrue(zone.waitForValue(containing: "Mail", timeout: 5), "got “\(zone.value as? String ?? "")”")
 
-        let music = app.buttons["app-com.apple.Music"].waitToExist()
+        let music = app.macApp("com.apple.Music").waitToExist()
         music.press(forDuration: 1.2)
         app.buttons["Quit"].waitToExist().tap()
         XCTAssertTrue(music.waitForNonExistence(timeout: 10))
@@ -37,7 +34,7 @@ final class MacAppsTests: XCTestCase {
     @MainActor
     func testTheMacIsPutToSleepOnlyOnceConfirmed() {
         let app = XCUIApplication.minibook(scenario: "mac-apps", autoConnect: true)
-        app.element("desktop-zone").waitToExist(30).tap()
+        app.press(.desktop)
         app.buttons["apps-show"].waitToExist().tap()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         app.buttons["mac-sleep"].waitToExist().tap()
@@ -45,7 +42,7 @@ final class MacAppsTests: XCTestCase {
         let confirm = app.buttons["mac-sleep-confirm"].firstMatch.waitToExist()
         XCTAssertTrue(app.staticTexts["Put “Studio Mac” to Sleep?"].exists)
         // Asked, it is still awake.
-        XCTAssertTrue(app.buttons["app-com.apple.Safari"].exists)
+        XCTAssertTrue(app.macApp("com.apple.Safari").exists)
         confirm.tap()
         XCTAssertTrue(confirm.waitForNonExistence(timeout: 5))
         // The session ends with it, and stays that way until the user connects.
@@ -58,7 +55,7 @@ final class MacAppsTests: XCTestCase {
     @MainActor
     func testTheBatteryAndSleepAreInReachOnAShortDeck() {
         let app = XCUIApplication.minibook(scenario: "mac-apps", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"])
-        app.element("desktop-zone").waitToExist(30).tap()
+        app.press(.desktop)
         app.buttons["mac-apps-hide"].waitToExist()
         app.buttons["more-menu"].waitToExist().tap()
         app.element("show-windows").waitToExist().tap()
@@ -79,7 +76,7 @@ final class MacAppsTests: XCTestCase {
     @MainActor
     func testWithoutSSHThePageExplainsRemoteLoginAndPressesKeys() {
         let app = XCUIApplication.minibook(autoConnect: true)
-        app.element("desktop-zone").waitToExist(30).tap()
+        app.press(.desktop)
         app.element("mac-apps-without-ssh").waitToExist()
         XCTAssertFalse(app.buttons["apps-show"].exists)
         app.buttons["mac-apps-appSwitcher"].waitToExist().tap()

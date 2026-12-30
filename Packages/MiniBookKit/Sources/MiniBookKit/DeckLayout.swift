@@ -46,64 +46,16 @@ public struct DeckLayout: Sendable, Hashable {
     /// The width of a key's cell, as a multiple of its height, that a column leaves the keys with.
     static let columnKeyRatio = 1.1
 
-    /// Keep space for the display and its controls even in a short landscape window.
-    /// The map of workspaces may take a little more, so that a closed iPhone Duo has it too.
-    public static func panelHeight(availableHeight: Double, showsMap: Bool = false) -> Double {
-        let available = max(0, availableHeight)
-        let height = min(420, available * 0.50)
-        let map = WorkspaceMapLayout.minimumDeckHeight + Self.verticalMargin
-        return showsMap && map <= available * 0.60 ? max(height, map) : height
-    }
-
-    /// Above and below the deck's surface, together.
-    static let verticalMargin = 14.0
-
-    /// Keep 310 points for each pane so that the toolbar and the pad's six most common keys fit.
-    /// Held like a book, use the entire pane beyond the fold, even in a nearly square window.
-    /// `preferred` is the width the person dragged it to, held to ``sidePanelRange(in:showsMap:)``.
-    public static func sidePanelWidth(in size: ViewSize, bookFold: Range<Double>? = nil, preferred: Double? = nil,
-                                      showsMap: Bool = false) -> Double? {
-        let minimum = Self.minimumDesktopWidth
-        guard size.height >= 220, size.width >= minimum * 2 else { return nil }
-        if let bookFold {
-            let width = size.width - bookFold.upperBound
-            return bookFold.lowerBound >= minimum && width >= minimum ? width : nil
-        }
-        guard size.width >= size.height * 1.3 else { return nil }
-        if let preferred, preferred.isFinite {
-            let range = sidePanelRange(in: size, showsMap: showsMap)
-            return min(max(preferred, range.lowerBound), range.upperBound)
-        }
-        return min(420, max(Self.fullSidePanelWidth, (size.width * 0.36).rounded()))
-    }
-
-    /// What the desktop keeps beside the trackpad.
-    public static let minimumDesktopWidth = 310.0
-
-    /// The width at which everything above and below the trackpad has room: the keys of the workspaces and of a
-    /// Mac's apps, and the pad's most common ones.
-    static let fullSidePanelWidth = 310.0
-
-    /// How narrow and how wide the trackpad beside the desktop can be dragged. The narrowest is a strip for a
-    /// thumb, without the keys below it. The workspaces and a Mac's apps never get less than their usual width,
-    /// where a key is already no wider than a finger; the trackpad is narrow again without them.
-    public static func sidePanelRange(in size: ViewSize, showsMap: Bool = false) -> ClosedRange<Double> {
-        let least = showsMap ? fullSidePanelWidth : 68.0
-        return least...max(least, size.width - minimumDesktopWidth)
-    }
-
-    /// The part of a column at the screen's edge, `height` tall, that the camera and the clock leave free
-    /// for a toolbar: the longest one between `occluded`. `nil` if not even the shortest toolbar that has
-    /// every zone fits (``ToolbarPlan/leastLength(for:)``).
+    /// The part of a column at the screen's edge, `height` tall, that the camera and the clock leave free for a toolbar:
+    /// the longest one between `occluded`. `nil` if there is not room for the shortest toolbar.
     public static func freeSpan(height: Double, occluded: [Range<Double>]) -> Range<Double>? {
-        let margin = 12.0, least = 320.0
-        var spans: [Range<Double>] = [], y = margin
+        let least = 220.0
+        var spans: [Range<Double>] = [], y = 0.0
         for region in occluded.sorted(by: { $0.lowerBound < $1.lowerBound }) {
-            let end = min(region.lowerBound - 4, height - margin)
-            if end > y { spans.append(y..<end) }
-            y = max(y, region.upperBound + 4)
+            if region.lowerBound > y { spans.append(y..<region.lowerBound) }
+            y = max(y, region.upperBound)
         }
-        if height - margin > y { spans.append(y..<height - margin) }
+        if height > y { spans.append(y..<height) }
         return spans.max { $0.upperBound - $0.lowerBound < $1.upperBound - $1.lowerBound }
             .flatMap { $0.upperBound - $0.lowerBound >= least ? $0 : nil }
     }

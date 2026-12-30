@@ -11,34 +11,6 @@ import Testing
 
 @MainActor
 @Suite struct SessionInputTests {
-    @Test func movingTheDeckBesideTheDesktopReplacesItsBottomInset() async throws {
-        let fixture = try Fixture()
-        let model = try await fixture.connectedModel()
-        model.setInputPanel(.trackpad)
-        model.setDeckOverlap(146)
-        model.stageLayoutChanged(size: CGSize(width: 840, height: 380), safeArea: .zero, deviceScale: 3)
-        model.setDeckOverlap(ViewInsets(right: 310))
-        #expect(model.uiState.bottomObstruction == 0)
-        #expect(model.uiState.viewport.availableRect.width == 530)
-        #expect(model.uiState.viewport.availableRect.height == 380)
-        model.setKeyboardOverlap(90)
-        #expect(model.uiState.inputInsets == ViewInsets(bottom: 90, right: 310))
-        model.setInputPanel(.systemKeyboard)
-        model.setDeckOverlap(ViewInsets(right: 310))  // The outgoing panel finishes its transition.
-        #expect(model.uiState.inputInsets == ViewInsets(bottom: 90))
-        model.setKeyboardOverlap(0)
-        #expect(model.uiState.inputInsets == .zero)
-        model.setInputPanel(.trackpad)
-        model.setDeckDocked(true)
-        #expect(!model.uiState.hasOverlayDeck)
-        model.setDeckOverlap(ViewInsets(right: 310))
-        #expect(model.uiState.inputInsets == .zero)
-        model.setDeckDocked(false)
-        #expect(model.uiState.hasOverlayDeck)
-        model.setDeckOverlap(ViewInsets(right: 310))
-        #expect(model.uiState.viewport.availableRect.width == 530)
-        model.disconnect()
-    }
 
     @Test func aLocalDraftReleasesModifiersAndSendsOnlyOnConfirmation() async throws {
         let fixture = try Fixture()

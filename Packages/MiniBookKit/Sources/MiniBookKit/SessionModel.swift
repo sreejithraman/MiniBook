@@ -450,8 +450,6 @@ public final class SessionModel: Identifiable {
     }
 
     private var chosenDisplayKey: String { "session.display.\(computer.id.uuidString)" }
-    @ObservationIgnored private var keyboardOverlap = 0.0
-    @ObservationIgnored private var deckOverlap = ViewInsets.zero
     /// Once per accepted laptop key, never for trackpad gestures or synthetic repeats.
     @ObservationIgnored public var onDeckKey: ((KeyCode) -> Void)?
     /// Plays haptics for gesture milestones; set by the platform layer.
@@ -1423,11 +1421,11 @@ public final class SessionModel: Identifiable {
         }
     }
 
-    /// The page in sight: a trackpad can stand in the keyboard's place without another panel being opened.
-    public var visiblePage: DeckPage? { uiState.isTrackpadInKeyboard ? .trackpad : deckPage }
-
     /// The trackpad or the page above it: whichever was used last with this computer.
     public var trackpadPage: DeckPage { uiState.isWorkspaceMapChosen ? pageAboveTrackpad ?? .trackpad : .trackpad }
+
+    /// What one button for all the panels shows and opens: the open one, or else the one used last.
+    public var panelsButtonPage: DeckPage { deckPage ?? (lastShownPanel == .trackpad ? trackpadPage : .keyboard) }
 
     public var deckPages: [DeckPage] { [.keyboard, .trackpad] + (pageAboveTrackpad.map { [$0] } ?? []) }
 
@@ -1438,7 +1436,6 @@ public final class SessionModel: Identifiable {
     private var showsPageAboveTrackpad: Bool { deckPage?.isAboveTrackpad == true }
 
     public func setDeckPage(_ page: DeckPage) {
-        if page == .keyboard { setTrackpadInKeyboard(false) }
         guard deckPages.contains(page), page != deckPage else { return }
         // The trackpad moves down to make room for the map, and back.
         cancelGestures()
@@ -1502,7 +1499,8 @@ public final class SessionModel: Identifiable {
     /// Whether seeing the windows, or a Mac's apps, is the user's to turn on and off, with a strip or a
     /// page to show them. Through a tunnel to the computer itself they are always there.
     public var offersWindows: Bool {
-        let shown = showsWorkspaceStrip && (uiState.isDeckDocked || deckPage == .workspaces) || showsAppsPage && deckPage == .apps
+        // Every panel has the row of them at its top.
+        let shown = (showsWorkspaceStrip || showsAppsPage) && deckPage != nil
         return shown && phase == .connected && (files.canSignIn || files.isSigningIn || files.isSignedIn)
     }
 
@@ -2332,7 +2330,6 @@ public final class SessionModel: Identifiable {
         // Picture in Picture may start from what its layer holds now.
         pictureInPictureFeed.refresh()
         isActive = false
-        cancelDevicePastes()
         if sizerTask != nil {
             // A resize asked for just now waits too; the pane is looked at again on return.
             sizerTask?.cancel()
@@ -2341,9 +2338,7 @@ public final class SessionModel: Identifiable {
         }
         // Its next step would press Control again.
         macDesk.endTrip()
-        // A slide holds nothing but ⌘, which can need a moment more; see ``switcherDelay``.
-        cancelAppSwitch()
-        if cancelledSwitchOffset == nil { releaseAllInput(notifyingRemote: true) }
+        releaseAllInput(notifyingRemote: true)
         captureThumbnail()
     }
 
@@ -2367,8 +2362,6 @@ public final class SessionModel: Identifiable {
 
     public func sceneDidEnterBackground() {
         isInBackground = true
-        cancelDevicePastes()
-        if cancelledSwitchOffset != nil { releaseAllInput(notifyingRemote: true) }
         // The microphone is not left listening for a screen nobody sees, nor a password typed there.
         cancelDictation()
         // The person may be fetching the password from another app.
@@ -2850,23 +2843,11 @@ public final class SessionModel: Identifiable {
         // the choice back.
         guard InputPanel.choices(docked: uiState.isDeckDocked).contains(panel) else { return }
         cancelGestures()
-        // It comes up as a keyboard.
-        uiState.wantsTrackpadInKeyboard = false
+        if panel != .systemKeyboard { commitMarkedText() }
         uiState.inputPanel = panel
         if panel != .hidden, !uiState.isDeckDocked { lastShownPanel = panel }
-        if uiState.deckSurface == nil { setDeckOverlap(0) }
         if uiState.isDeckDocked { saveDeckPage() } else { savePreferences() }
         reopenWindows()
-    }
-
-    /// Swaps the system keyboard for a trackpad in its place, or back. The row of keys and the desktop stay as
-    /// they are, and so does a modifier that is on.
-    public func setTrackpadInKeyboard(_ shown: Bool) {
-        guard uiState.isKeyboardRequested, uiState.wantsTrackpadInKeyboard != shown else { return }
-        if shown { commitMarkedText() }
-        // With the keyboard back no finger can stop the pointer there.
-        if !shown, deckTrackpad.stopGlide() { scheduleTimer() }
-        uiState.wantsTrackpadInKeyboard = shown
     }
 
     /// The keyboard control was pressed: it shows the last panel shown (or the one chosen in
@@ -2893,9 +2874,6 @@ public final class SessionModel: Identifiable {
         cancelGestures()
         uiState.isDeckDocked = docked
         if docked {
-            // The old stage can go away before receiving the software keyboard's hide notification.
-            setKeyboardOverlap(0)
-            setDeckOverlap(0)
             inputPanelBeforeDocking = uiState.inputPanel
             // Read at each fold: the choice may have been made in another window since this one opened.
             let chosen = (savedDefaults.map(SessionPreferences.init(defaults:)) ?? inputPreferences).dockedInputPanel
@@ -2905,7 +2883,6 @@ public final class SessionModel: Identifiable {
             if let before = inputPanelBeforeDocking {
                 inputPanelBeforeDocking = nil
                 uiState.inputPanel = before
-                if uiState.deckSurface == nil { setDeckOverlap(0) }
             }
         }
     }
@@ -2935,15 +2912,12 @@ public final class SessionModel: Identifiable {
         uiState.isWindowed = windowed
     }
 
-    /// Report when the accessory attaches to or leaves a window, independently of keyboard height.
-    public func setKeyboardAccessoryVisible(_ visible: Bool) {
-        uiState.keyboardAccessoryVisible = visible
-        if !visible { apply(deckTouches.cancelBar(at: dependencies.clock.uptime)) }
-    }
+    /// The toolbar's keys have gone, and with them the fingers on them.
+    public func cancelToolbarKeys() { apply(deckTouches.cancelBar(at: dependencies.clock.uptime)) }
 
     /// Folds the control strip into its handle, or opens it again. Kept for the next session.
     public func setControlsCollapsed(_ collapsed: Bool) {
-        guard uiState.canCollapseControls else { return }
+        guard uiState.canShowDesktopOnly else { return }
         uiState.areControlsCollapsed = collapsed
         savePreferences()
     }
@@ -2951,15 +2925,17 @@ public final class SessionModel: Identifiable {
     /// Only a deliberate move changes the saved position, including when other sessions are open.
     /// `columnEdge`: the edge with a free column, if there is one now. A move there is
     /// into the column and leaves the place the toolbar has without it; any other is out of it.
-    public func moveControls(to position: ControlStripPosition, columnEdge: DisplayEdge? = nil) {
+    /// `isShut`: on the outer screen of an iPhone Duo, which has a place of its own.
+    public func moveControls(to position: ControlStripPosition, columnEdge: DisplayEdge? = nil, isShut: Bool = false) {
         guard !uiState.isDeckDocked else { return }
-        let isIntoColumn = position.edge == columnEdge
-        if columnEdge != nil { uiState.isToolbarInColumn = isIntoColumn }
-        if !isIntoColumn { uiState.controlStripPosition = position }
+        func move(_ place: inout ToolbarPlace) {
+            if columnEdge != nil { place.isInColumn = position.edge == columnEdge }
+            if position.edge != columnEdge { place.position = position }
+        }
+        if isShut { move(&uiState.shutToolbarPlace) } else { move(&uiState.toolbarPlace) }
         guard let savedDefaults else { return }
         var preferences = SessionPreferences(defaults: savedDefaults)
-        if columnEdge != nil { preferences.isToolbarInColumn = isIntoColumn }
-        if !isIntoColumn { preferences.controlStripPosition = position }
+        if isShut { move(&preferences.shutToolbarPlace) } else { move(&preferences.toolbarPlace) }
         preferences.save(to: savedDefaults)
     }
 
@@ -2989,7 +2965,6 @@ public final class SessionModel: Identifiable {
     public func setFilesPresented(_ presented: Bool) {
         guard !presented || uiState.presentedTool == nil && windowSetup == nil else { return }
         if presented {
-            cancelDevicePastes()
             cancelDictation()
         }
         uiState.isFilesPresented = presented
@@ -3008,7 +2983,6 @@ public final class SessionModel: Identifiable {
         guard tool != uiState.presentedTool else { return }
         if let tool {
             guard canPresent(tool) else { return }
-            cancelDevicePastes()
             cancelDictation()
             releaseAllInput()
         }
@@ -3027,13 +3001,11 @@ public final class SessionModel: Identifiable {
     public func setPasswordEntryPresented(_ presented: Bool) {
         guard presented != uiState.isPasswordEntryPresented, (acceptsInput && uiState.presentedTool == nil) || !presented else { return }
         if presented {
-            cancelDevicePastes()
             cancelDictation()
             cancelLoginPassword()
             releaseAllInput()
         }
         uiState.isPasswordEntryPresented = presented
-        if uiState.deckSurface == nil { setDeckOverlap(0) }
     }
 
     /// What the password field holds is sent: typed at the remote machine, and the field goes.
@@ -3041,11 +3013,6 @@ public final class SessionModel: Identifiable {
         guard uiState.isPasswordEntryPresented else { return }
         typePassword(password)
         uiState.isPasswordEntryPresented = false
-    }
-
-    public func setAccessoryPage(_ page: AccessoryPage) {
-        uiState.accessoryPage = page
-        savePreferences()
     }
 
     /// Pins these, in this order, to the toolbar of every computer with this kind of desktop.
@@ -3061,13 +3028,13 @@ public final class SessionModel: Identifiable {
     }
 
     public func setKeptButton(_ button: ToolbarButton) {
-        let id = button == .page(.keyboard) ? nil : button.id
+        let id = button == .panels ? nil : button.id
         uiState.keptButtonIDs[desktopKind] = id
         savedDefaults?.set(id, forKey: ToolbarButton.preferenceKey(desktopKind))
     }
 
     public func resetToolbar() {
-        setKeptButton(.page(.keyboard))
+        setKeptButton(.panels)
         resetPinnedCommands()
     }
 
@@ -3075,67 +3042,31 @@ public final class SessionModel: Identifiable {
         if let id = uiState.keptButtonIDs[desktopKind],
            pinnedCommands.contains(where: { ToolbarButton.pinned($0).id == id }),
            pinned?.commands.contains(where: { ToolbarButton.pinned($0).id == id }) != true {
-            setKeptButton(.page(.keyboard))
+            setKeptButton(.panels)
         }
         uiState.pinned[desktopKind] = pinned
         if let savedDefaults { PinnedCommands.save(pinned, for: desktopKind, in: savedDefaults) }
     }
 
-    /// The stage view's geometry, in its own coordinate space.
-    public func stageLayoutChanged(size: CGSize, safeArea: ViewInsets, deviceScale: Double, toolbarInColumn: Bool = false) {
-        uiState.toolbarOccupiesColumn = toolbarInColumn
+    /// The stage view's geometry, in its own coordinate space. `safeArea`: what the desktop keeps free of, the toolbar and
+    /// the open panel too.
+    public func stageLayoutChanged(size: CGSize, safeArea: ViewInsets, deviceScale: Double) {
         var viewport = uiState.viewport
         viewport.viewSize = ViewSize(width: size.width, height: size.height)
+        let isCovered = safeArea != viewport.safeAreaInsets
         viewport.safeAreaInsets = safeArea
         viewport.deviceScale = deviceScale
-        if viewport != uiState.viewport {
-            uiState.viewport = viewport
-            pushGeometry()
-            paneChanged()
-        }
+        guard viewport != uiState.viewport else { return }
+        // A panel that opens over a zoomed desktop leaves the pointer in sight.
+        if isCovered, acceptsInput, uiState.inputMode == .trackpad || deckPage != nil { viewport.reveal(uiState.pointer) }
+        uiState.viewport = viewport
+        pushGeometry()
+        paneChanged()
     }
 
     /// See ``SessionUIState/isSidePanelResizable``.
     public func setSidePanelResizable(_ resizable: Bool) {
         if uiState.isSidePanelResizable != resizable { uiState.isSidePanelResizable = resizable }
-    }
-
-    /// See ``SessionUIState/isToolbarDraggedPastTrackpad``.
-    public func setToolbarDraggedPastTrackpad(_ dragged: Bool) {
-        if uiState.isToolbarDraggedPastTrackpad != dragged { uiState.isToolbarDraggedPastTrackpad = dragged }
-    }
-
-    /// See ``SessionUIState/openColumn``.
-    public func setOpenColumn(_ width: Double) {
-        if uiState.openColumn != width { uiState.openColumn = width }
-    }
-
-    /// How far the software keyboard reaches up into the stage view.
-    public func setKeyboardOverlap(_ height: Double) {
-        keyboardOverlap = max(0, height)
-        updateObstruction()
-    }
-
-    /// The bottom panel, or zero to take the deck out of the way entirely.
-    public func setDeckOverlap(_ height: Double) {
-        setDeckOverlap(ViewInsets(bottom: max(0, height)))
-    }
-
-    /// Overlay only. A change of orientation swaps the bottom and side insets together.
-    public func setDeckOverlap(_ insets: ViewInsets) {
-        deckOverlap = uiState.hasOverlayDeck ? insets : .zero
-        updateObstruction()
-    }
-
-    private func updateObstruction() {
-        let insets = deckOverlap.union(ViewInsets(bottom: keyboardOverlap))
-        if insets != uiState.inputInsets { uiState.inputInsets = insets }
-        guard insets != uiState.viewport.obstructionInsets else { return }
-        uiState.viewport.obstructionInsets = insets
-        if acceptsInput, uiState.inputMode == .trackpad || insets != .zero {
-            uiState.viewport.reveal(uiState.pointer)
-        }
-        pushGeometry()
     }
 
     private func pushGeometry() {
@@ -4151,7 +4082,6 @@ public final class SessionModel: Identifiable {
     private func discardPastes() {
         pasteSender?.cancel()
         pasteSender = nil
-        for paste in pastesOnTheirWay { paste.cancelLoad?() }
         pastesOnTheirWay.removeAll()
     }
 
@@ -4285,97 +4215,10 @@ public final class SessionModel: Identifiable {
 
     // MARK: Switching apps
 
-    /// How many apps along from the one in front the Mac's own switcher is, while a finger on the
-    /// toolbar's Desktop zone holds ⌘: 1 is the app used before. Nothing here knows which apps they are.
-    public private(set) var appSwitchOffset: Int?
     /// Which ⌘ keys are down on the remote computer, whatever pressed them.
     @ObservationIgnored private var commandsDown: KeyModifiers = []
     /// ⌘Tab was pressed there, and a ⌘ is still down.
     @ObservationIgnored private var isSwitchingApps = false
-
-    /// How long after ⌘Tab a Mac has surely drawn its switcher. Until it has, 0.15 to 0.2 seconds on an idle
-    /// Mac (macOS 27.3), it takes no Escape, and switches as ⌘ comes up.
-    nonisolated static let switcherDelay: Duration = .milliseconds(500)
-    /// Runs until then.
-    @ObservationIgnored private var switcherOpening: Task<Void, Never>?
-    /// Where a slide was that was cancelled before then. ⌘ is still down.
-    @ObservationIgnored private var cancelledSwitchOffset: Int?
-
-    /// Holds ⌘ and presses Tab, as a quick ⌘Tab does: lifting now goes to the app used before.
-    public func beginAppSwitch() {
-        guard acceptsInput, appSwitchOffset == nil else { return }
-        // The opening delay and the finger must both start with the actual Command-Tab.
-        guard !isPasteOnItsWay else { return showWaitingForText() }
-        if let cancelledSwitchOffset {
-            self.cancelledSwitchOffset = nil
-            appSwitchOffset = cancelledSwitchOffset
-            return moveAppSwitch(to: 1)
-        }
-        // Shift held or latched would go the other way, and Option or Control make another shortcut of
-        // it. A scroll still coasting would end it.
-        cancelGestures()
-        if !uiState.modifiers.isEmpty { send(updateLatch { $0.releaseAll() }) }
-        sendKeyPresses(keyboard.releaseAll())
-        send([.key(KeyEvent(key: .leftCommand, phase: .down))])
-        appSwitchOffset = 0
-        moveAppSwitch(to: 1)
-        switcherOpening = Task { [weak self, clock = dependencies.clock] in
-            try? await clock.sleep(for: Self.switcherDelay)
-            guard !Task.isCancelled, let self else { return }
-            switcherOpening = nil
-            guard cancelledSwitchOffset != nil else { return }
-            if isActive { closeSwitcher() } else { releaseAllInput() }
-        }
-    }
-
-    /// Goes to the app `offset` along from the one in front, with a Tab, or Shift-Tab back, for each
-    /// on the way.
-    public func moveAppSwitch(to offset: Int) {
-        guard let current = appSwitchOffset, current != offset else { return }
-        // Anything else sent ends the slide, but not its own keys.
-        appSwitchOffset = nil
-        defer { appSwitchOffset = offset }
-        let isBack = offset < current
-        if isBack { send([.key(KeyEvent(key: .leftShift, modifiers: .leftCommand, phase: .down))]) }
-        for _ in 0..<abs(offset - current) {
-            send(translator.stroke(.tab, modifiers: isBack ? [.leftCommand, .leftShift] : .leftCommand))
-        }
-        if isBack { send([.key(KeyEvent(key: .leftShift, modifiers: .leftCommand, phase: .up))]) }
-    }
-
-    /// Lets go of ⌘, which brings the chosen app to the front.
-    public func finishAppSwitch() {
-        guard appSwitchOffset != nil else { return }
-        forgetAppSwitch()
-        send([.key(KeyEvent(key: .leftCommand, phase: .up))])
-    }
-
-    /// Ends the slide without switching, once the Mac's switcher is there to close. Anything else sent
-    /// meanwhile lets go of ⌘ first.
-    public func cancelAppSwitch() {
-        guard let offset = appSwitchOffset else { return }
-        guard switcherOpening != nil else { return closeSwitcher() }
-        appSwitchOffset = nil
-        cancelledSwitchOffset = offset
-    }
-
-    private func forgetAppSwitch() {
-        switcherOpening?.cancel()
-        switcherOpening = nil
-        cancelledSwitchOffset = nil
-        appSwitchOffset = nil
-    }
-
-    /// Closes the Mac's switcher with Escape while ⌘ is still down, so that letting go of ⌘ switches
-    /// nothing. Without stepping back to the app in front first: just after a Shift-Tab, a Mac now and then
-    /// misses the Escape.
-    private func closeSwitcher() {
-        guard appSwitchOffset != nil || cancelledSwitchOffset != nil else { return }
-        // Before Escape, which would end the slide as anything else sent does.
-        forgetAppSwitch()
-        send(translator.stroke(.escape, modifiers: .leftCommand))
-        send([.key(KeyEvent(key: .leftCommand, phase: .up))])
-    }
 
     /// One quick ⌘Tab.
     public func switchToPreviousApp() {
@@ -4385,10 +4228,9 @@ public final class SessionModel: Identifiable {
     /// The page about the desktop itself, which a tap on the Desktop zone shows and hides.
     public var desktopPage: DeckPage? { deckPages.first(where: \.isAboveTrackpad) }
 
-    /// End a chord, or a slide along the apps, before another input can inherit its modifiers or reuse
+    /// End a chord before another input can inherit its modifiers or reuse
     /// one of its keys.
     private func finishShortcut(notifyingRemote: Bool = true) {
-        if notifyingRemote { closeSwitcher() } else { forgetAppSwitch() }
         guard let shortcut = activeShortcut else { return }
         activeShortcut = nil
         shortcut.timer?.cancel()
@@ -4510,7 +4352,6 @@ public final class SessionModel: Identifiable {
     /// Something of this app takes the keyboard next, and with it the key-ups. What an input method was
     /// composing goes first, as when the keyboard leaves. Unused modifiers chosen on screen stay for the next key.
     func letGoOfHardwareKeys() {
-        cancelDevicePastes()
         commitMarkedText()
         if isPasteOnItsWay {
             return afterPaste(registeringAction: false) { $0.sendKeyReleases($0.keyboard.releaseAll(from: .hardware)) }
@@ -4542,6 +4383,14 @@ public final class SessionModel: Identifiable {
         guard offersDevicePaste, let copied = read(), !copied.text.isEmpty else { return .disabled }
         paste(copied.text, changeCount: copied.changeCount)
         return .done
+    }
+
+    /// iOS's setting for the app keeps the clipboard from it.
+    public func reportPasteIsOff() {
+        show(SessionBanner(
+            kind: .information, title: String(localized: "Pasting Is Off", bundle: #bundle),
+            message: String(localized: "In Settings, set Paste from Other Apps to Ask or Allow.", bundle: #bundle), needsAttention: true, offersSettings: true
+        ))
     }
 
     /// Before text that is not typed key by key: a modifier still down on the remote machine would make
@@ -5042,64 +4891,8 @@ public final class SessionModel: Identifiable {
         bringClipboardOver(text, changeCount: changeCount)
     }
 
-    /// Reserve the input position before asking the system for text. Providers can reply out of order.
-    public func pasteFromDevice(changeCount: Int?, load: @escaping @MainActor () async -> String?) {
-        guard canLoadDevicePaste else { return }
-        let id = UUID()
-        let loader = Task { [weak self] in
-            guard !Task.isCancelled else { return }
-            let text = await load()
-            guard !Task.isCancelled else { return }
-            self?.finishLoading(id, text: text)
-        }
-        let deadline = Task { [weak self, clock = dependencies.clock] in
-            try? await clock.sleep(for: Self.pasteLoadLimit)
-            guard !Task.isCancelled else { return }
-            self?.finishLoading(id, text: nil)
-        }
-        enqueuePaste(PasteOnItsWay(id: id, cancelLoad: {
-            loader.cancel()
-            deadline.cancel()
-        }, changeCount: changeCount, fromDevice: true))
-    }
-
-    /// Limit the wait for a local text provider, independent of any clipboard transfer.
-    nonisolated static let pasteLoadLimit: Duration = .seconds(3)
-
-    private func finishLoading(_ id: UUID, text: String?) {
-        guard let index = pastesOnTheirWay.firstIndex(where: { $0.id == id }) else { return }
-        pastesOnTheirWay[index].cancelLoad?()
-        pastesOnTheirWay[index].cancelLoad = nil
-        if canLoadDevicePaste {
-            if let text, !text.isEmpty {
-                pastesOnTheirWay[index].text = text
-            } else {
-                show(SessionBanner(
-                    kind: .information, title: String(localized: "Couldn’t Paste", bundle: #bundle),
-                    message: String(localized: "The text wasn’t available. Try copying it again.", bundle: #bundle), needsAttention: true
-                ))
-            }
-        }
-        sendReadyPastes()
-    }
-
-    private var canLoadDevicePaste: Bool {
-        offersDevicePaste && isActive && !isInBackground && !controls.hasFocus
-            && uiState.presentedTool == nil && !uiState.isFilesPresented && !uiState.isPasswordEntryPresented
-    }
-
-    /// A provider may ignore cancellation. Release its place now, without losing the keys behind it.
-    private func cancelDevicePastes() {
-        for index in pastesOnTheirWay.indices where pastesOnTheirWay[index].fromDevice {
-            pastesOnTheirWay[index].cancelLoad?()
-            pastesOnTheirWay[index].cancelLoad = nil
-            pastesOnTheirWay[index].text = nil
-        }
-        sendReadyPastes()
-    }
-
     private func bringClipboardOver(_ text: String, changeCount: Int?) {
-        enqueuePaste(PasteOnItsWay(id: UUID(), text: text, changeCount: changeCount, fromDevice: false))
+        enqueuePaste(PasteOnItsWay(id: UUID(), text: text, changeCount: changeCount))
     }
 
     private func enqueuePaste(_ paste: PasteOnItsWay) {
@@ -5111,8 +4904,7 @@ public final class SessionModel: Identifiable {
         paste.sharesClipboard = clipboard.isAvailable
         paste.moment = macDesk.moment
         if !paste.sharesClipboard { beginComposingText() }
-        // A decoded paste already owns its modifiers. A provider doesn't until it succeeds.
-        if !paste.fromDevice, !isPasteOnItsWay {
+        if !isPasteOnItsWay {
             paste.keys = pasteKeys()
         }
         pastesOnTheirWay.append(paste)
@@ -5127,7 +4919,7 @@ public final class SessionModel: Identifiable {
     }
 
     private func sendReadyPastes() {
-        guard pasteSender == nil, let first = pastesOnTheirWay.first, first.cancelLoad == nil else { return }
+        guard pasteSender == nil, let first = pastesOnTheirWay.first else { return }
         // Don't retain the following input (which can include a password) across a suspended send.
         let id = first.id
         pasteSender = Task { [weak self, clipboard, count = first.changeCount] in
@@ -5141,8 +4933,7 @@ public final class SessionModel: Identifiable {
     }
 
     private func clipboardText(for id: UUID) -> String? {
-        guard let paste = pastesOnTheirWay.first, paste.id == id, acceptsInput, paste.sharesClipboard,
-              !paste.fromDevice || canLoadDevicePaste else { return nil }
+        guard let paste = pastesOnTheirWay.first, paste.id == id, acceptsInput, paste.sharesClipboard else { return nil }
         return paste.text
     }
 
@@ -5158,7 +4949,7 @@ public final class SessionModel: Identifiable {
             guard let moment = paste.moment else { return action(self) }
             macDesk.sending(from: moment) { action(self) }
         }
-        if let text = paste.text, !paste.fromDevice || canLoadDevicePaste {
+        if let text = paste.text {
             if !paste.sharesClipboard {
                 sendNow { $0.letGoOfModifiers(); $0.type(text) }
             } else if arrived {
@@ -5318,12 +5109,10 @@ public final class SessionModel: Identifiable {
 
     private struct PasteOnItsWay {
         let id: UUID
-        var cancelLoad: (() -> Void)?
-        var text: String?
+        let text: String?
         let changeCount: Int?
         var sharesClipboard = false
         var keys: (press: [InputEvent], modifiersUp: [InputEvent])?
-        let fromDevice: Bool
         var moment: MacDesk.Moment?
         var inputAfter: [(SessionModel) -> Void] = []
     }
@@ -5487,7 +5276,6 @@ public final class SessionModel: Identifiable {
         if let dockedInputPanel { preferences.dockedInputPanel = dockedInputPanel }
         preferences.isFullScreen = uiState.isFullScreen
         preferences.areControlsCollapsed = uiState.areControlsCollapsed
-        preferences.accessoryPage = uiState.accessoryPage
         if uiState.zoomMode != .free { preferences.zoomMode = uiState.zoomMode }
         preferences.isAudioMuted = isAudioMuted
         preferences.isHDREnabled = isHDREnabled

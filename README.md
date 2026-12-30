@@ -25,8 +25,7 @@ a row of workspaces.
 </p>
 
 **Turn your iPhone sideways** or open Duo flat. Choose **More → Fit & Hide Controls** to hide the
-keyboard and collapse the floating toolbar. Tap the outward arrows to bring it back. In the column
-beside the camera on an open Duo, the toolbar stays open.
+keyboard and shrink the toolbar. Tap its handle to bring it back.
 
 <p align="center">
   <a href="Docs/images/readme/phone-mac-wide.webp"><img src="Docs/images/readme/phone-mac-wide.webp" width="49%" alt="Safari and Terminal on a Mac seen from an iPhone in landscape"></a>

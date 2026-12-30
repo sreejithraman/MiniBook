@@ -140,58 +140,6 @@ import Testing
         #expect(deck.modifiers(of: .x) == [[]])
     }
 
-    enum OtherCommand: CaseIterable { case held, heldRight, latched, locked, heldOnBothKeyboards, heldDuringTheSlide }
-
-    /// The slide's ⌘ is its own, so it comes up whatever else has one, and only once Escape has closed the
-    /// Mac's switcher.
-    @Test(arguments: OtherCommand.allCases)
-    func cancellingAnAppSwitchWithAnotherCommandSwitchesNothingAndLeavesNoKeyDown(_ other: OtherCommand) async throws {
-        let deck = try await Deck()
-        let model = deck.model
-        defer { model.disconnect() }
-        let id = other == .heldRight ? "rightCommand" : "leftCommand"
-        switch other {
-        case .held: try await deck.hold(id, .leftCommand)
-        case .heldRight: try await deck.hold(id, .rightCommand)
-        case .latched: deck.tap(id)
-        case .locked: for _ in 0..<2 { deck.tap(id) }
-        case .heldOnBothKeyboards:
-            model.keyDown(.leftCommand, source: .hardware)
-            try await deck.hold(id, .leftCommand)
-        case .heldDuringTheSlide: break
-        }
-        model.beginAppSwitch()
-        #expect(model.appSwitchOffset == 1 && deck.down == [.leftCommand])
-        model.moveAppSwitch(to: 2)
-        if other == .heldDuringTheSlide {
-            try await deck.hold(id, .leftCommand)
-            // Holding it ends the slide, and is then a ⌘ like any other.
-            try await waitUntil { model.appSwitchOffset == nil }
-            #expect(deck.down == [.leftCommand])
-        }
-        model.cancelAppSwitch()
-        #expect(model.appSwitchOffset == nil && model.uiState.modifiers.isEmpty)
-        deck.touch(.ended, id, finger: 1)
-        model.keyUp(.leftCommand, source: .hardware)
-        try await waitUntil { deck.down.isEmpty }
-        #expect(!model.hasHeldKeys)
-
-        // As the Mac takes them: Tab with ⌘ opens the switcher, and ⌘ coming up while it is open switches.
-        var isOpen = false, switches = 0, closes = 0, commands: Set<KeyCode> = []
-        for event in deck.keys {
-            guard let key = event.key else { continue }
-            if key.modifier?.hasCommand == true {
-                if event.phase == .down { commands.insert(key) } else { commands.remove(key) }
-                if commands.isEmpty, isOpen { (isOpen, switches) = (false, switches + 1) }
-            } else if event.phase == .down, !commands.isEmpty {
-                if key == .tab { isOpen = true } else if key == .escape, isOpen { (isOpen, closes) = (false, closes + 1) }
-            }
-        }
-        #expect(switches == 0 && closes == 1 && !isOpen)
-        deck.tap("x")
-        #expect(deck.modifiers(of: .x) == [[]])
-    }
-
     @Test func fnHeldGoesWithEveryKeyNotOnlyTheTopRow() async throws {
         let deck = try await Deck()
         defer { deck.model.disconnect() }
@@ -470,20 +418,6 @@ import Testing
         #expect(deck.session.receivedInput.last == .text("q"))
     }
 
-    @Test func aModifierHeldOnTheBarStaysDownWhileTheTrackpadIsSwappedIn() async throws {
-        let deck = try await Deck(docked: false)
-        let model = deck.model
-        defer { model.disconnect() }
-        model.setInputPanel(.systemKeyboard)
-        try await deck.holdBar(.leftCommand)
-        for shown in [true, false] {
-            model.setTrackpadInKeyboard(shown)
-            #expect(model.uiState.isTrackpadInKeyboard == shown && deck.down == [.leftCommand])
-        }
-        model.touchAccessoryKey(.leftCommand, .ended)
-        #expect(deck.down.isEmpty)
-    }
-
     @Test func switchingToTheTrackpadSettlesTextBeforeAPendingCommand() async throws {
         let deck = try await Deck(docked: false)
         let model = deck.model
@@ -493,7 +427,7 @@ import Testing
         text.mark("q")
         model.takeMarkedText = { text.unmark().text }
         model.touchAccessoryKey(.leftCommand, .began)
-        model.setTrackpadInKeyboard(true)
+        model.setInputPanel(.trackpad)
         #expect(deck.session.receivedInput.first == .text("q") && text.markedRange == nil)
         model.touchAccessoryKey(.leftCommand, .cancelled)
         #expect(deck.down.isEmpty)
@@ -780,7 +714,7 @@ import Testing
     }
 
     enum BarInterruption: CaseIterable {
-        case scrolled, barGone, resignedActive, sheet, trackpadChosen, folded, disconnected
+        case scrolled, resignedActive, sheet, trackpadChosen, folded, disconnected
     }
 
     /// One held, one only touched.
@@ -790,13 +724,11 @@ import Testing
         let model = deck.model
         defer { model.disconnect() }
         model.setInputPanel(.systemKeyboard)
-        model.setKeyboardAccessoryVisible(true)
         try await deck.holdBar(.leftCommand)
         model.insertText("c")
         model.touchAccessoryKey(.leftShift, .began)
         switch interruption {
         case .scrolled: for key in [KeyCode.leftCommand, .leftShift] { model.touchAccessoryKey(key, .cancelled) }
-        case .barGone: model.setKeyboardAccessoryVisible(false)
         case .resignedActive: model.sceneDidResignActive()
         case .sheet: model.setPresentedTool(.composeText)
         case .trackpadChosen: model.setInputPanel(.trackpad)

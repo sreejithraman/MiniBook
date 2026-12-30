@@ -93,17 +93,17 @@ import Testing
 
     // MARK: Results
 
-    @Test func aFailedTransferOnMoreStillLeadsToFilesWithAFoldedPin() async throws {
+    @Test func aFailedTransferOnMoreStillLeadsToFilesWithAPin() async throws {
         let model = try await Fixture().connectedModel()
         defer { model.disconnect() }
         model.setPinnedCommands([.key(.escape), .files])
         model.controls.titleOffers = [.files]
         model.controls.hasUnreviewedTransferFailure = true
-        let plan = ToolbarPlan(pinnedCount: 1, showsKeys: true)
+        let plan = ToolbarPlan()
         func hasFiles() -> Bool { Catalog.moreMenu(plan, in: model.commandContext).flatMap(\.commands).contains(.files) }
         #expect(!model.marksMoreWithTransfers && !hasFiles())
         model.controls.isTitleHidden = true
-        #expect(Catalog.foldedCommands(plan, in: model.commandContext) == [.files])
+        #expect(Catalog.toolbarKeys(in: model.commandContext).contains(.files))
         #expect(model.marksMoreWithTransfers && hasFiles())
         #expect(model.run(.files) == .done)
     }
@@ -162,6 +162,55 @@ import Testing
         #expect(Catalog.pinnedCommands(in: context) == Catalog.defaultPins(for: .mac))
     }
 
+    /// The modifiers first, in the same order on every computer, then the person's own, and last the way to every other key.
+    @Test func theKeysAreInOneOrderAndNoneIsThereTwice() throws {
+        for var context in [mac, omarchy] {
+            let own = try recorded(.k, .leftCommand)
+            for pins in [nil, [], [own, .key(.f5)], [.key(.tab), own, .modifier(.shift), .key(.upArrow), .shortcut(try #require(ShortcutCatalog.shortcut(withID: "editing.copy")))]] as [[SessionCommand]?] {
+                context.pinned = pins
+                let keys = Catalog.toolbarKeys(in: context)
+                #expect(keys.prefix(6) == [.modifier(.control), .modifier(.option), .modifier(.shift), .modifier(.command), .key(.escape), .key(.tab)])
+                #expect(keys.last == .pinnedKeys && Set(keys).count == keys.count)
+                let combinations = keys.compactMap(\.combination)
+                #expect(Set(combinations).count == combinations.count)
+                let shown = Catalog.pinnedCommands(in: context).filter { !Catalog.isAlwaysOnToolbar($0) }
+                #expect(keys.dropFirst(6).prefix(shown.count) == shown[...])
+                #expect(Set(keys).isSuperset(of: [.key(.leftArrow), .key(.downArrow), .key(.upArrow), .key(.rightArrow)]))
+            }
+        }
+    }
+
+    /// Folded like a laptop the page below has some of them, and the row leaves those out.
+    @Test func theLaptopRowLeavesOutWhatThePageBelowHas() async throws {
+        let model = try await Fixture().connectedModel()
+        defer { model.disconnect() }
+        model.setPinnedCommands([.key(.tab), .key(.f5), .key(.returnOrEnter)])
+        model.setDeckDocked(true)
+        model.setDockedCommands([.key(.escape), .key(.tab), .key(.f5), .key(.upArrow)])
+        let keys = Catalog.toolbarKeys(in: model.commandContext)
+        #expect(Set(keys).isDisjoint(with: [.key(.escape), .key(.tab), .key(.f5), .key(.upArrow)]))
+        #expect(keys.contains(.key(.returnOrEnter)) && keys.contains(.key(.downArrow)) && keys.contains(.modifier(.command)))
+        model.setDockedCommands([])
+        #expect(Catalog.toolbarKeys(in: model.commandContext).contains(.key(.f5)))
+    }
+
+    /// Whatever folds out of the toolbar is in More, and back out of it when it returns.
+    @Test func moreHasWhatTheToolbarHasNoRoomFor() {
+        for context in [mac, omarchy] {
+            func more(_ plan: ToolbarPlan) -> [SessionCommand] { Catalog.moreMenu(plan, in: context).flatMap(\.commands) }
+            let everything = more(ToolbarPlan())
+            #expect(!everything.contains(.toggleInputMode) && !everything.contains(.paste))
+            let fewer = more(ToolbarPlan(showsTouchMode: false, showsZoom: false))
+            #expect(fewer.contains(.toggleInputMode) && fewer.contains(.zoom) && !fewer.contains(.paste))
+            let least = more(ToolbarPlan(panels: .folded, keys: .folded, showsTouchMode: false, showsZoom: false, showsPaste: false))
+            #expect(least.contains(.toggleInputMode))
+            for commands in [everything, fewer, least] {
+                #expect(commands.contains(.keyboardShortcuts) && commands.contains(.editToolbar) && commands.contains(.gestureGuide))
+                #expect(Set(commands).count == commands.count)
+            }
+        }
+    }
+
     @Test func aPinnedCommandThisComputerCannotRunIsLeftOut() {
         var context = mac
         context.pinned = [.quality, .remoteAction(.launchpad), .dictate, .fullScreen, .key(.tab)]
@@ -218,174 +267,6 @@ import Testing
         #expect(toolbar(model) == shown)
     }
 
-    @Test func oneKeyIsNotFoldedIntoAButtonOfTheSameSize() {
-        let contents = ToolbarContents(desktopLength: 118, pinnedCount: 1)
-        for length in stride(from: 1000.0, through: 332, by: -1) {
-            let plan = ToolbarPlan.fitting(length, contents: contents)
-            #expect(plan.pinnedCount == 1 && !plan.showsKeys, "\(length)")
-        }
-        // Shortcuts has the modifiers where they have no room, and the key with them.
-        #expect(ToolbarPlan.fitting(331, contents: contents).showsKeys)
-    }
-
-    /// What the keyboard or the trackpad below has is not pinned twice, and can leave nothing for Shortcuts.
-    @Test(arguments: [DesktopKind.mac, .omarchy], [DeckPage.keyboard, .trackpad])
-    func withEveryPinOnThePanelBelowThereIsNoShortcutsButton(_ desktop: DesktopKind, _ panel: DeckPage) async throws {
-        let model = try await Fixture(desktop == .omarchy ? [omarchyScenario()] : [fastScenario()]).connectedModel()
-        defer { model.disconnect() }
-        #expect(model.desktopKind == desktop)
-        let pins: [SessionCommand] = [.key(.tab), .key(.escape), .key(.returnOrEnter)]
-        func plan(_ length: CGFloat) -> ToolbarPlan {
-            ToolbarPlan.fitting(length, contents: ToolbarContents(desktopLength: 118, pinnedCount: toolbar(model).count))
-        }
-        model.setPinnedCommands(pins)
-        model.setDeckDocked(true)
-        model.setDeckPage(panel)
-        #expect(model.deckPage == panel)
-        model.setDockedCommands([])
-        #expect(toolbar(model) == pins)
-        for length: CGFloat in [296, 351, 378] { #expect(plan(length).showsKeys, "\(length)") }
-        #expect(Catalog.foldedCommands(plan(296), in: model.commandContext) == pins)
-
-        model.setDockedCommands([.key(.escape), .key(.returnOrEnter)])
-        #expect(toolbar(model) == [.key(.tab)])
-        #expect(plan(351).pinnedCount == 1 && !plan(351).showsKeys && plan(351).showsModifiers)
-
-        model.setDockedCommands(Set(pins))
-        #expect(toolbar(model).isEmpty)
-        for length: CGFloat in [296, 351, 378, 1000] {
-            #expect(!plan(length).showsKeys && plan(length).showsModifiers, "\(length)")
-        }
-        // The list itself is as it was left.
-        model.setDockedCommands([])
-        #expect(toolbar(model) == pins)
-    }
-
-    /// The keys a phone's keyboard and trackpad share are not in the row above them too.
-    @Test func aPhonesSharedKeysLeaveNoShortcutsButtonOfTheirOwn() throws {
-        for var context in [mac, omarchy] {
-            let own = try recorded(.k, .leftCommand)
-            context.pinned = [.key(.tab), own, .key(.escape), .modifier(.shift), .key(.upArrow)]
-            context.commandsBelow = Catalog.sharedKeys(withTrackpad: false)
-            #expect(Catalog.pinnedCommands(in: context) == [own])
-            context.commandsBelow = Catalog.sharedKeys(withTrackpad: true)
-            #expect(Catalog.pinnedCommands(in: context) == [.key(.tab), own, .key(.escape), .key(.upArrow)])
-
-            context.pinned = [.key(.tab), .key(.escape)]
-            context.commandsBelow = Catalog.sharedKeys(withTrackpad: false)
-            let contents = ToolbarContents(desktopLength: 118, pinnedCount: Catalog.pinnedCommands(in: context).count)
-            // The row's widths on phones 320, 375 and 402 points across.
-            for length: CGFloat in [308, 363, 390] {
-                let plan = ToolbarPlan.fitting(length, contents: contents)
-                #expect(!plan.showsKeys && plan.showsModifiers && plan.pinnedCount == 0)
-            }
-        }
-    }
-
-    /// More opened from a phone's row over its shared keys. Its pins are on that row or behind its Shortcuts.
-    @Test func moreLeavesOutWhatAPhonesSharedRowHas() {
-        for var context in [mac, omarchy] {
-            for pins in [nil, [], [.key(.escape), .key(.tab)], [.key(.escape), .key(.returnOrEnter)]] as [[SessionCommand]?] {
-                context.pinned = pins
-                for withTrackpad in [false, true] {
-                    var row = context
-                    row.commandsBelow = Catalog.sharedKeys(withTrackpad: withTrackpad)
-                    let shown = Catalog.pinnedCommands(in: row)
-                    for length: CGFloat in [308, 363, 390, 600] {
-                        let plan = ToolbarPlan.fitting(length, contents: ToolbarContents(desktopLength: 118, pinnedCount: shown.count))
-                        let onRow = Catalog.commandsOnSharedRow(plan, withTrackpad: withTrackpad, in: context)
-                        #expect(onRow.isSuperset(of: shown) && !onRow.contains(.pinnedKeys))
-                        #expect(Catalog.pinsInMore(nil, in: context, onKeysRow: onRow).isEmpty)
-                        let more = Catalog.moreMenu(nil, in: context, hasKeyPages: false, onKeysRow: onRow).flatMap(\.commands)
-                        #expect(!more.contains(.pinnedKeys), "\(length)")
-                        #expect(!more.contains { command in shown.contains { $0.doesTheSame(as: command) } })
-                        #expect(more.contains(.keyboardShortcuts) && more.contains(.editToolbar) && more.contains(.gestureGuide))
-                    }
-                }
-            }
-        }
-    }
-
-    /// A pin that a row has no room or button for is behind Shortcuts in More, in the order it was saved.
-    @Test func moreKeepsThePinsThatTheRowHasNoWayTo() {
-        var context = mac
-        context.pinned = [.key(.returnOrEnter), .key(.tab), .key(.home)]
-        let plan = ToolbarPlan(pinnedCount: 1)
-        let onRow = Catalog.commandsOnSharedRow(plan, withTrackpad: false, in: context)
-        #expect(Catalog.pinsInMore(nil, in: context, onKeysRow: onRow) == [.key(.home)])
-        #expect(Catalog.moreMenu(nil, in: context, onKeysRow: onRow).flatMap(\.commands).contains(.pinnedKeys))
-    }
-
-    @Test func moreOnThePlainKeysRowHasOnlyThePinsThatRowLacks() throws {
-        for var context in [mac, omarchy] {
-            func onRow(_ page: AccessoryPage = .keys, compact: Bool = true, hasShortcuts: Bool = false) -> Set<SessionCommand> {
-                Catalog.commandsOnKeysRow(page, compact: compact, hasShortcuts: hasShortcuts, in: context)
-            }
-            func more(_ row: Set<SessionCommand>) -> [SessionCommand] { Catalog.moreMenu(nil, in: context, onKeysRow: row).flatMap(\.commands) }
-            func pins(_ row: Set<SessionCommand>) -> [SessionCommand] { Catalog.pinsInMore(nil, in: context, onKeysRow: row) }
-            let own = try recorded(.k, .leftCommand)
-
-            // A phone's has no Shortcuts button.
-            context.pinned = [own, .key(.escape), .key(.f5), .key(.tab)]
-            #expect(pins(onRow()) == [own, .key(.f5)] && more(onRow()).contains(.pinnedKeys))
-            #expect(pins(onRow(.functionKeys)) == [own, .key(.escape), .key(.tab)], "another page has other keys")
-            context.pinned = [.key(.escape), .key(.tab)]
-            #expect(pins(onRow()).isEmpty && !more(onRow()).contains(.pinnedKeys))
-            #expect(more(onRow(.functionKeys)).contains(.pinnedKeys))
-            context.pinned = []
-            #expect(!more(onRow()).contains(.pinnedKeys) && more(onRow()).contains(.keyboardShortcuts))
-
-            // A wide one has, with every pin.
-            context.pinned = nil
-            let wide = onRow(compact: false, hasShortcuts: true)
-            #expect(pins(wide).isEmpty && !more(wide).contains(.pinnedKeys) && more(wide).contains(.keyboardShortcuts))
-            // Without the button the way through More is back, and so is what has a place of its own there.
-            #expect(more(onRow(compact: false)).contains(.pinnedKeys))
-            let own2: SessionCommand = context.desktop == .omarchy ? .omarchy(.terminal) : .remoteAction(.missionControl)
-            #expect(!more(wide).contains(own2) && more(onRow(compact: false)).contains(own2))
-        }
-    }
-
-    /// Behind a wide row's own Shortcuts. With none left there is no button.
-    @Test func aWideRowsShortcutsHasOnlyThePinsThatItsPageLacks() throws {
-        for var context in [mac, omarchy] {
-            let defaults = Catalog.pinnedCommands(in: context)
-            #expect(Catalog.pinsBesideKeysRow(.keys, in: context) == defaults.filter { ![.key(.escape), .key(.tab)].contains($0) })
-            let own = try recorded(.k, .leftCommand)
-            context.pinned = [.key(.tab), own, .key(.f5), .key(.escape)]
-            #expect(Catalog.pinsBesideKeysRow(.keys, in: context) == [own, .key(.f5)])
-            #expect(Catalog.pinsBesideKeysRow(.functionKeys, in: context) == [.key(.tab), own, .key(.escape)])
-            context.pinned = [.key(.escape), .key(.tab)]
-            #expect(Catalog.pinsBesideKeysRow(.keys, in: context).isEmpty)
-            #expect(Catalog.pinsBesideKeysRow(.moreKeys, in: context) == [.key(.escape), .key(.tab)])
-            context.pinned = []
-            for page in [AccessoryPage.keys, .functionKeys, .moreKeys] { #expect(Catalog.pinsBesideKeysRow(page, in: context).isEmpty) }
-            // Whether the button is there decides how much room the keys have, so it must not go by that.
-            for page in [AccessoryPage.keys, .functionKeys, .moreKeys] {
-                func keys(_ compact: Bool) -> Set<SessionCommand> {
-                    Set(Catalog.keysRow(page, compact: compact, in: context).flatMap(\.self)).filter { if case .accessoryPage = $0 { false } else { true } }
-                }
-                #expect(keys(true) == keys(false))
-            }
-        }
-    }
-
-    /// Only the page that the row itself turns to is left out.
-    @Test func moreKeepsThePagesThatTheKeysRowHasNoKeyFor() {
-        func pages(_ page: AccessoryPage, compact: Bool) -> [SessionCommand] {
-            var context = mac
-            context.accessoryPage = page
-            let row = Catalog.commandsOnKeysRow(page, compact: compact, hasShortcuts: !compact, in: context)
-            return Catalog.moreMenu(nil, in: context, onKeysRow: row).flatMap(\.commands).filter { if case .accessoryPage = $0 { true } else { false } }
-        }
-        #expect(pages(.keys, compact: false) == [.accessoryPage(.moreKeys)])
-        #expect(pages(.keys, compact: true) == [.accessoryPage(.functionKeys), .accessoryPage(.moreKeys)])
-        for compact in [true, false] {
-            #expect(pages(.functionKeys, compact: compact) == [.accessoryPage(.moreKeys)])
-            #expect(pages(.moreKeys, compact: compact) == [.accessoryPage(.functionKeys)])
-        }
-    }
-
     @Test func theSameKeysUnderAnotherNameCountAsPinned() async throws {
         let model = try await Fixture().connectedModel()
         defer { model.disconnect() }
@@ -413,7 +294,7 @@ import Testing
         #expect(again.pinnedCommands.map(Catalog.requiresRecording) == [true, true, false, true])
         #expect(again.recordedPinCount == 3 && again.keptButton == .pinned(.key(.f13)))
         again.setPinnedCommands(Array(pins.dropFirst()))
-        #expect(again.recordedPinCount == 2 && again.keptButton == .page(.keyboard))
+        #expect(again.recordedPinCount == 2 && again.keptButton == .panels)
         again.resetToolbar()
         #expect(again.recordedPinCount == 0)
     }
@@ -454,7 +335,7 @@ import Testing
     }
 
     @Test func editToolbarIsInMoreWhereThereIsAToolbarToEdit() {
-        #expect(Catalog.moreMenu(nil, in: mac).flatMap(\.commands).contains(.editToolbar))
+        #expect(Catalog.moreMenu(ToolbarPlan(), in: mac).flatMap(\.commands).contains(.editToolbar))
         #expect(Catalog.isEnabled(.editToolbar, in: mac))
         var watching = mac
         watching.capabilities.subtract([.input, .controls])
@@ -466,7 +347,7 @@ import Testing
     @Test func theCollapsedChoiceAloneCanBeReset() async throws {
         let fixture = try Fixture()
         let model = try await fixture.connectedModel()
-        #expect(model.keptButton == .page(.keyboard))
+        #expect(model.keptButton == .panels)
         #expect(!model.hasCustomizedToolbar)
         model.setKeptButton(.nothing)
         #expect(model.keptButton == .nothing)
@@ -476,7 +357,7 @@ import Testing
         var other = try Fixture([omarchyScenario()])
         other.defaults = fixture.defaults
         let linux = try await other.connectedModel()
-        #expect(linux.keptButton == .page(.keyboard))
+        #expect(linux.keptButton == .panels)
         linux.setKeptButton(.page(.trackpad))
         #expect(linux.keptButton == .page(.trackpad))
         linux.disconnect()
@@ -484,7 +365,7 @@ import Testing
         let again = try await fixture.connectedModel()
         #expect(again.keptButton == .nothing)
         again.resetToolbar()
-        #expect(again.keptButton == .page(.keyboard) && !again.hasCustomizedToolbar)
+        #expect(again.keptButton == .panels && !again.hasCustomizedToolbar)
         again.disconnect()
         let next = try await other.connectedModel()
         #expect(next.keptButton == .page(.trackpad))
@@ -502,16 +383,15 @@ import Testing
         model.setPinnedCommands(keys + [first, second])
         model.setKeptButton(.pinned(second))
         model.setPinnedCommands(keys + [second, first])
-        let plan = ToolbarPlan.fitting(350, contents: ToolbarContents(pinnedCount: keys.count + 2))
-        #expect(Catalog.foldedCommands(plan, in: model.commandContext).contains(second))
+        #expect(Catalog.toolbarKeys(in: model.commandContext).contains(second))
         guard case .pinned(let command) = model.keptButton else { Issue.record("Missing shortcut"); return }
         #expect(model.run(command) == .done)
         try await waitUntil { strokes(session).count == 4 }
         #expect(strokes(session).map(\.key) == [.leftOption, .b, .b, .leftOption])
         model.setPinnedCommands(keys + [first])
-        #expect(model.keptButton == .page(.keyboard))
+        #expect(model.keptButton == .panels)
         model.setPinnedCommands(keys + [first, second])
-        #expect(model.keptButton == .page(.keyboard))
+        #expect(model.keptButton == .panels)
     }
 
     @Test func theLaptopRowStillEditsTheFloatingToolbar() async throws {
@@ -533,27 +413,13 @@ import Testing
         #expect(model.keptButton == .pinned(spotlight))
     }
 
-    @Test func moreCanHideOnlyTheExpandedToolbar() async throws {
-        let model = try await Fixture().connectedModel()
-        defer { model.disconnect() }
-        model.setKeptButton(.more)
-        model.setDeckPage(.trackpad)
-        func more() -> [SessionCommand] { Catalog.moreMenu(.collapsed, in: model.commandContext).flatMap(\.commands) }
-        #expect(more().contains(.collapseControls))
-        model.setControlsCollapsed(true)
-        #expect(!more().contains(.collapseControls))
-        #expect(more().contains(.editToolbar))
-        model.setControlsCollapsed(false)
-        #expect(more().contains(.collapseControls))
-    }
-
     @Test func onlyAnExactMatchCanRestoreARecordedShortcut() async throws {
         let fixture = try Fixture()
         let id = "pinned.recorded.command.4"
         fixture.defaults.set(id, forKey: "toolbar.kept.mac")
         fixture.defaults.set(["recorded.option.4"], forKey: "toolbar.pinned.mac")
         let model = try await fixture.connectedModel()
-        #expect(model.keptButton == .page(.keyboard))
+        #expect(model.keptButton == .panels)
         #expect(fixture.defaults.string(forKey: "toolbar.kept.mac") == id)
         model.disconnect()
 
@@ -581,7 +447,7 @@ import Testing
         model.setKeptButton(.pinned(.pictureInPicture))
         #expect(model.keptButton == .pinned(.pictureInPicture))
         model.setPictureInPictureAvailable(false)
-        #expect(model.keptButton == .page(.keyboard))
+        #expect(model.keptButton == .panels)
         model.setPictureInPictureAvailable(true)
         try await waitUntil { model.canTogglePictureInPicture }
         #expect(model.keptButton == .pinned(.pictureInPicture))

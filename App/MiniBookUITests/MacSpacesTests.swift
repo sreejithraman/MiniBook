@@ -25,14 +25,11 @@ final class MacSpacesTests: XCTestCase {
         tapFoot(of: third)
         // Control, and an arrow for each of two Spaces.
         XCTAssertTrue(app.waitForRemoteDisplay(containing: " 3 key presses"), "\(app.remoteDisplay.value ?? "")")
-        let zone = app.element("desktop-zone")
-        XCTAssertTrue(zone.waitForValue(containing: "Xcode", timeout: 10), "got “\(zone.value as? String ?? "")”")
-        XCTAssertTrue(third.isSelected && !first.isSelected)
+        XCTAssertTrue(third.wait(for: \.isSelected, toEqual: true, timeout: 10) && !first.isSelected)
 
         // Mail is only there, so the Mac goes to it by itself.
         pick("com.apple.mail", window: "window-12", on: first, in: app)
-        XCTAssertTrue(zone.waitForValue(containing: "Mail", timeout: 10), "got “\(zone.value as? String ?? "")”")
-        XCTAssertTrue(first.wait(for: \.isSelected, toEqual: true, timeout: 5))
+        XCTAssertTrue(first.wait(for: \.isSelected, toEqual: true, timeout: 10))
         XCTAssertTrue(app.waitForRemoteDisplay(containing: " 3 key presses"), "\(app.remoteDisplay.value ?? "")")
     }
 
@@ -46,7 +43,7 @@ final class MacSpacesTests: XCTestCase {
         let app = openSpaces("mac-apps", extra: ["-toolbar.pinned.mac", "(\(pins))"])
         let first = app.buttons["space-1"], cards = [4, 3, 2].map { (presses: $0, card: app.buttons["space-\($0)"]) }
         XCTAssertTrue(first.isSelected)
-        app.buttons["pinned-keys"].waitToExist().tap()
+        app.toolbarKey("pinned-keys").tap()
         let edit = app.buttons["edit-from-shortcuts"].waitToExist()
         let grid = edit.frame.union(app.element("shortcut-pages").waitToExist().frame).insetBy(dx: -16, dy: -16)
         let (presses, card) = try XCTUnwrap(cards.first { !grid.intersects($0.card.frame) }, "Shortcuts covers the Spaces: \(grid)")
@@ -69,7 +66,7 @@ final class MacSpacesTests: XCTestCase {
         try XCTSkipUnless(Self.hasSpaces)
         let app = openSpaces("mac-spaces-eight")
         let map = app.scrollViews.containing(.button, identifier: "space-1").firstMatch, cards = (1...8).map { app.buttons["space-\($0)"] }
-        let mail = app.buttons["app-com.apple.mail"].waitToExist()
+        let mail = app.macApp("com.apple.mail").waitToExist()
         /// Whether a card is whole, with a point to spare.
         func isWhole(_ card: XCUIElement) -> Bool { map.frame.insetBy(dx: -1, dy: -1).contains(card.frame) }
         // Opens at the Space on screen, and cuts no row off.
@@ -91,7 +88,7 @@ final class MacSpacesTests: XCTestCase {
         XCTAssertTrue(cards[7].wait(for: \.isSelected, toEqual: true, timeout: 5))
         XCTAssertTrue(app.waitForRemoteDisplay(containing: " 8 key presses"), "\(app.remoteDisplay.value ?? "")")
         // Turns to the Space the Mac goes to by itself.
-        app.buttons["app-com.apple.Music"].tap()
+        app.macApp("com.apple.Music").tap()
         XCTAssertTrue(cards[1].wait(for: \.isSelected, toEqual: true, timeout: 10))
         Thread.sleep(forTimeInterval: 1)
         XCTAssertTrue(isWhole(cards[1]), "\(cards[1].frame) in \(map.frame)")
@@ -138,7 +135,7 @@ final class MacSpacesTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: " 2 key presses"), "\(app.remoteDisplay.value ?? "")")
         XCTAssertTrue(app.buttons["space--1"].waitForValue(containing: "Music", timeout: 10))
         // On another Space now.
-        app.buttons["app-com.apple.Safari"].firstMatch.tap()
+        app.macApp("com.apple.Safari").firstMatch.tap()
         XCTAssertTrue(app.buttons["space--1"].waitForValue(containing: "Safari", timeout: 10))
     }
 
@@ -171,7 +168,7 @@ final class MacSpacesTests: XCTestCase {
     func testAPinnedSpaceButtonSaysThatTheMacsShortcutsAreOff() throws {
         try XCTSkipUnless(Self.hasSpaces)
         let app = openSpaces("mac-spaces-off")
-        app.buttons["hide-panel"].waitToExist().tap()
+        app.showInputPanel("Hidden")
         XCTAssertTrue(app.element("mac-apps").waitForNonExistence(timeout: 5))
         app.openToolbarEditor()
         app.buttons["add-to-toolbar"].waitToExist().tap()
@@ -195,7 +192,7 @@ final class MacSpacesTests: XCTestCase {
     @MainActor
     private func openSpaces(_ scenario: String, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication.minibook(scenario: scenario, autoConnect: true, extra: extra)
-        app.element("desktop-zone").waitToExist(30).tap()
+        app.press(.desktop)
         app.buttons["apps-show"].waitToExist().tap()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         let card = app.buttons[Self.hasSpaces && scenario != "mac-spaces-backup" ? "space-1" : "space-next"].waitToExist()

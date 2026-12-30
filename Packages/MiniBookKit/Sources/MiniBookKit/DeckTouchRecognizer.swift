@@ -18,8 +18,6 @@ import RemoteDesktopInteraction
 ///   finger on the keys, it was never typing: typing does not slide, and fingers that type do not
 ///   move together. The trackpad grows over the keys and takes it, and every finger that lands until
 ///   the last one lifts. A key already held stays held, so holding Space while dragging works.
-/// - On a key that lies on a trackpad (``DeckLayout/init(sharedKeysIn:)``), anything more than a tap may move is a
-///   stroke.
 /// - Moved, but neither of those: it is not holding the key, and a tap does not last that long. It
 ///   becomes the trackpad's once it has slid ``minimumSlide``; lifted before then, it sends nothing.
 ///

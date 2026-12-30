@@ -4,10 +4,10 @@
 import GameController
 import XCTest
 
-/// Where the toolbar, Shift and Paste are as an iPhone held upright goes from the trackpad to the keyboard. Each
+/// Where the toolbar and its last buttons are as an iPhone held upright goes from the trackpad to the keyboard. Each
 /// launch is a first one, with no keyboard measured yet.
 final class KeyboardSwapTests: XCTestCase {
-    private static let kept = ["toolbar", "modifier-shift", "shared-paste"]
+    private static let kept = ["control-strip", "paste-menu", "more-menu"]
     /// In this test, so that from then on a missing one is a failure.
     private var hasHadKeyboard = false
 
@@ -38,7 +38,7 @@ final class KeyboardSwapTests: XCTestCase {
     private func requireUpright(_ app: XCUIApplication) throws {
         let size = app.windowFrame.size
         try XCTSkipUnless(size.width < 492 && size.height > size.width, "only on an iPhone held upright")
-        app.element("shared-paste").waitToExist()
+        app.element("paste-menu").waitToExist()
     }
 
     private struct Match {
@@ -60,95 +60,38 @@ final class KeyboardSwapTests: XCTestCase {
         return found
     }
 
-    /// Where things are now. Shift and Paste are those of the row of keys or of the trackpad, never the bar's own Shift.
-    /// The toolbar's place is its button for the trackpad, on the strip and on the keyboard's bar, side by side with the
-    /// keyboard's. Only a bar with keys to scroll through has one button for both, by either name. Says what is missing or
-    /// there twice.
+    /// Where things are now, and what is missing or there twice.
     @MainActor
-    private func look(_ app: XCUIApplication, for kept: [String]) throws -> (frames: [String: CGRect], panels: [CGRect], problem: String?) {
-        let bar = "keyboard-accessory", panels = ["show-trackpad", "show-system-keyboard"]
-        let all = try matches(app, Set(["modifier-shift", "shared-paste", "remote-picture", "control-strip", "keyboard-key-scroll", bar] + panels))
-        let isOnBar = !(all[bar] ?? []).isEmpty
-        let hasOneButton = isOnBar && (all["keyboard-key-scroll"] ?? []).contains { $0.ancestors.contains(bar) }
-        var frames: [String: CGRect] = [:], buttons: [CGRect] = [], problems: [String] = []
-        for name in kept + ["remote-picture"] {
-            let candidates: [Match]
-            if name == "toolbar" {
-                let found = panels.map { id in (all[id] ?? []).filter { $0.ancestors.contains(isOnBar ? bar : "control-strip") } }
-                let (pad, keys) = (found[0], found[1])
-                if hasOneButton {
-                    candidates = pad + keys
-                } else {
-                    // Each once, in a row that touches and does not overlap.
-                    guard pad.count == 1, keys.count == 1, abs(pad[0].frame.minY - keys[0].frame.minY) <= 0.5,
-                          abs(max(pad[0].frame.minX, keys[0].frame.minX) - min(pad[0].frame.maxX, keys[0].frame.maxX)) <= 1 else {
-                        problems.append("the panels' two buttons: \(found)")
-                        continue
-                    }
-                    candidates = pad
-                }
-                buttons = (pad + keys).map(\.frame)
-            } else {
-                candidates = (all[name] ?? []).filter { !$0.ancestors.contains(bar) }
-            }
+    private func look(_ app: XCUIApplication, for kept: [String]) throws -> (frames: [String: CGRect], problem: String?) {
+        let names = kept + ["remote-picture"], all = try matches(app, Set(names))
+        var frames: [String: CGRect] = [:], problems: [String] = []
+        for name in names {
+            let candidates = all[name] ?? []
             if candidates.count == 1 { frames[name] = candidates[0].frame } else { problems.append("\(name): \(candidates)") }
         }
-        return (frames, buttons, problems.isEmpty ? nil : problems.joined(separator: "; "))
+        return (frames, problems.isEmpty ? nil : problems.joined(separator: "; "))
     }
 
-    /// The tops of what is to stay, once three looks in a row find them in the same place and each just once, and the
-    /// desktop's own top and width, which is its zoom.
+    /// The tops of the kept controls once three looks in a row agree, and that they are large enough to tap.
     @MainActor
     private func places(_ app: XCUIApplication, of kept: [String] = kept) throws -> [String: CGFloat] {
-        var last: [String: CGRect] = [:], lastPanels: [CGRect] = [], same = 0, looks = 0, problem: String?
+        var last: [String: CGRect] = [:], same = 0, looks = 0, problem: String?
         // One look can take seconds on a busy simulator, so there are at least a few.
         let deadline = Date().addingTimeInterval(20)
         while looks < 8 || Date() < deadline {
             looks += 1
             let now = try look(app, for: kept)
             problem = now.problem
-            same = problem == nil && now.frames == last && now.panels == lastPanels ? same + 1 : 0
-            (last, lastPanels) = (now.frames, now.panels)
+            same = problem == nil && now.frames == last ? same + 1 : 0
+            last = now.frames
             if same == 2 {
-                for name in kept where name != "toolbar" {
-                    XCTAssertGreaterThanOrEqual(min(last[name]!.width, last[name]!.height), 43.9, "\(name) is too small to tap")
-                }
-                let least = now.panels.contains { $0.width < 43.9 } ? try leastToolbarWidth(app) : 43.9
-                for button in now.panels {
-                    XCTAssertGreaterThanOrEqual(button.height, 43.9, "the panels' buttons are too low to tap: \(now.panels)")
-                    XCTAssertGreaterThanOrEqual(button.width, least, "the panels' buttons are too narrow to tap: \(now.panels)")
-                }
+                for name in kept { XCTAssertGreaterThanOrEqual(min(last[name]!.width, last[name]!.height), 43.9, "\(name) is too small to tap") }
                 return Self.tops(last)
             }
             RunLoop.current.run(until: Date().addingTimeInterval(0.15))
         }
         XCTFail("not at rest after \(looks) looks: \(last). \(problem ?? "")")
         return Self.tops(last)
-    }
-
-    /// The strip and the keyboard's bar make their buttons narrower, down to 36 points, before they give up a modifier.
-    /// Only where all would not fit with 44, with 8 points at the ends together and 9 between each two of the three groups.
-    @MainActor
-    private func leastToolbarWidth(_ app: XCUIApplication) throws -> CGFloat {
-        let isOnBar = app.element("keyboard-accessory").exists
-        // Clear at both sides together.
-        let safe = try safeWindow(app)
-        let margin: CGFloat = isOnBar ? 6 : 12
-        let room = safe.width - 2 * margin
-        var controls: [CGRect] = []
-        func walk(_ element: any XCUIElementSnapshot) {
-            if element.elementType == .button || element.identifier == "desktop-zone" { controls.append(element.frame) } else { element.children.forEach(walk) }
-        }
-        let row = try app.element(isOnBar ? "keyboard-accessory" : "control-strip").snapshot()
-        XCTAssertEqual(row.frame.minX, safe.left + margin, accuracy: 1)
-        XCTAssertEqual(row.frame.width, room, accuracy: 1)
-        walk(row)
-        // Not what is only around others, as the panels' two buttons have.
-        controls = controls.filter { control in !controls.contains { $0 != control && control.insetBy(dx: -0.5, dy: -0.5).contains($0) } }
-        let needed = controls.reduce(8 + 2 * 9) { $0 + max(44, $1.width) }
-        print("KEYBOARD-SWAP \(isOnBar ? "bar" : "strip"): \(controls.count) controls need \(needed.formatted()) of \(room.formatted()), are \(controls.map { $0.width.formatted() }.joined(separator: " "))")
-        for control in controls { XCTAssertGreaterThanOrEqual(control.width, 35.9, "\(controls)") }
-        return needed > room ? 36 : 43.9
     }
 
     private static func tops(_ frames: [String: CGRect]) -> [String: CGFloat] {
@@ -238,7 +181,7 @@ final class KeyboardSwapTests: XCTestCase {
             MainActor.assumeIsolated { keyboard.exists && keyboard.frame.intersection(app.windowFrame).height > 100 }
         }, object: nil)
         if XCTWaiter().wait(for: [isShown], timeout: 15) == .completed { return hasHadKeyboard = true }
-        let bar = app.element("keyboard-accessory"), room = bar.exists ? app.windowFrame.maxY - bar.frame.maxY : .infinity
+        let bar = app.element("control-strip"), room = bar.exists ? app.windowFrame.maxY - bar.frame.maxY : .infinity
         let isKnownToBeSoftware = ProcessInfo.processInfo.environment["MINIBOOK_SOFTWARE_KEYBOARD"] == "1"
         let hasHardware = GCKeyboard.coalesced != nil && room < 100
         guard !hasHadKeyboard, !isKnownToBeSoftware, hasHardware else {
@@ -253,8 +196,8 @@ final class KeyboardSwapTests: XCTestCase {
     @MainActor
     private func showKeyboard(_ app: XCUIApplication, _ name: String, from old: [String: CGFloat], within limit: CGFloat = 1) throws {
         let count = try path(app).count
-        app.buttons["show-system-keyboard"].waitToExist().tap()
-        app.buttons["accessory-dismiss"].waitToExist()
+        app.press(.keyboard)
+        XCTAssertTrue(app.wait(5) { app.isOpen(.keyboard) })
         try requireKeyboard(app, name)
         _ = try places(app, of: old.keys.filter { !$0.hasPrefix("desktop-") })
         try checkWay(name, app, since: count, within: limit)
@@ -263,13 +206,11 @@ final class KeyboardSwapTests: XCTestCase {
     @MainActor
     private func showTrackpad(_ app: XCUIApplication, _ name: String = "back") throws {
         var count = try path(app).count
-        app.buttons["accessory-dismiss"].waitToExist().tap()
-        XCTAssertTrue(app.buttons["accessory-dismiss"].waitForNonExistence(timeout: 5))
-        app.buttons["show-trackpad"].waitToExist()
+        app.showInputPanel("Hidden")
+        _ = try places(app)
         try checkMove("\(name), keyboard dismissed", app, since: count, dismissing: true)
         count = try path(app).count
-        app.buttons["show-trackpad"].tap()
-        app.element("deck-trackpad").waitToExist()
+        app.showInputPanel("Trackpad")
         _ = try places(app)
         try checkMove("\(name), trackpad opened", app, since: count, dismissing: false)
     }
@@ -304,14 +245,11 @@ final class KeyboardSwapTests: XCTestCase {
         let pad = try places(app)
         try showKeyboard(app, "again", from: pad, within: 1)
         try check("again", app, from: pad, within: 1)
-        // The trackpad in the keyboard's own place too, where the button for it is now the keyboard's.
+        // Straight from one to the other too.
         let count = try path(app).count
-        app.buttons["show-trackpad"].tap()
-        app.element("deck-trackpad").waitToExist()
-        app.buttons["show-system-keyboard"].waitToExist()
-        try check("in-keyboard", app, from: pad, within: 1)
-        try checkWay("in-keyboard", app, since: count, within: 1)
-        try showTrackpad(app)
+        app.showInputPanel("Trackpad")
+        try check("straight", app, from: pad, within: 1)
+        try checkWay("straight", app, since: count, within: 1)
 
         // Another session, which has only what this one kept in the app's own preferences.
         app.disconnectSession()
@@ -322,14 +260,13 @@ final class KeyboardSwapTests: XCTestCase {
         try check("reopened", app, from: reopened, within: 1)
 
         // As the next launch reads it. A test's launch forgets, so that it is given the height.
-        let window = app.windowFrame, shift = try XCTUnwrap(pad["modifier-shift"])
+        let window = app.windowFrame, deck = app.element("control-strip").frame.maxY + 8
         let bottom = try safeWindow(app).bottom
         app.terminate()
-        // Not the height it would have by itself, so that it shows which one it goes by.
-        let kept = Double(window.maxY - shift) + 64
+        let kept = Double(window.maxY - deck)
         let other = try launch(.keyboardReach(kept - 24, in: window.size, bottom: bottom))
         try requireUpright(other)
-        XCTAssertEqual(try places(other)["modifier-shift"] ?? 0, shift + 24, accuracy: 1, "the saved height is not used")
+        XCTAssertEqual(try places(other)["control-strip"] ?? 0, try XCTUnwrap(pad["control-strip"]) + 24, accuracy: 1, "the saved height is not used")
         other.terminate()
         let next = try launch(.keyboardReach(kept, in: window.size, bottom: bottom))
         try requireUpright(next)
@@ -342,7 +279,7 @@ final class KeyboardSwapTests: XCTestCase {
     func testTheKeyboardKeepsTheUsersZoom() throws {
         let app = try launch()
         try requireUpright(app)
-        app.buttons["show-trackpad"].tap()
+        app.press(.trackpad)
         XCTAssertTrue(app.element("deck-trackpad").waitForNonExistence(timeout: 5))
         let picture = app.element("remote-picture")
         let width = try safeWindow(app).width
@@ -351,8 +288,8 @@ final class KeyboardSwapTests: XCTestCase {
         let zoomed = picture.frame.width
         XCTAssertGreaterThan(zoomed, width + 1)
         let count = try path(app).count
-        app.buttons["show-system-keyboard"].waitToExist().tap()
-        app.buttons["accessory-dismiss"].waitToExist()
+        app.press(.keyboard)
+        XCTAssertTrue(app.wait(5) { app.isOpen(.keyboard) })
         try requireKeyboard(app, "zoomed")
         _ = try places(app)
         XCTAssertEqual(picture.frame.width, zoomed, accuracy: 0.5)
@@ -370,7 +307,7 @@ final class KeyboardSwapTests: XCTestCase {
         app.remoteDisplay.waitToExist(30)
         try requireUpright(app)
         for name in ["restored", "restored again"] {
-            app.buttons["accessory-dismiss"].waitToExist(20)
+            XCTAssertTrue(app.wait(20) { app.isOpen(.keyboard) })
             try requireKeyboard(app, name)
             let value = try XCTUnwrap(app.remoteDisplay.value as? String)
             print("KEYBOARD-SWAP \(name): \(value.components(separatedBy: ", ").first { $0.hasSuffix(" reloads") } ?? value)")
@@ -411,7 +348,7 @@ final class KeyboardSwapTests: XCTestCase {
         let keyboard = try places(app)
         // Shown there as well, which measures another height.
         XCTAssertTrue(app.turnToLandscape())
-        app.buttons["accessory-dismiss"].waitToExist()
+        XCTAssertTrue(app.wait(5) { app.isOpen(.keyboard) })
         XCUIDevice.shared.orientation = .portrait
         app.remoteDisplay.waitForFrame("upright") { $0.height > $0.width }
         try check("turned-back", app, from: keyboard, within: 1)
@@ -423,13 +360,12 @@ final class KeyboardSwapTests: XCTestCase {
     /// can be used. Goes from the page to the keyboard, back, and to the keyboard again.
     @MainActor
     private func checkPage(_ name: String, _ app: XCUIApplication, showing page: String) throws {
-        let first = try places(app, of: ["toolbar"])
+        let first = try places(app, of: ["control-strip"])
         try showKeyboard(app, "\(name)-first", from: first, within: slack(app))
         try check("\(name)-first", app, from: first, within: slack(app))
-        let keyboard = try places(app, of: ["toolbar"])
-        app.buttons["accessory-dismiss"].tap()
-        XCTAssertTrue(app.buttons["accessory-dismiss"].waitForNonExistence(timeout: 5))
-        app.element("desktop-zone").waitToExist().tap()
+        let keyboard = try places(app, of: ["control-strip"])
+        app.showInputPanel("Hidden")
+        app.press(.desktop)
         app.element(page).waitToExist()
         try check("\(name)-back", app, from: keyboard, within: 1)
         try showKeyboard(app, "\(name)-again", from: keyboard, within: 1)
@@ -439,7 +375,7 @@ final class KeyboardSwapTests: XCTestCase {
     @MainActor
     func testThePanelWithAppsAboveTheTrackpad() throws {
         let app = XCUIApplication.minibook(scenario: "mac-spaces-displays", autoConnect: true, extra: ["-MiniBookDesktopPath"])
-        app.element("desktop-zone").waitToExist(30).tap()
+        app.press(.desktop)
         app.element("mac-apps").waitToExist()
         let size = app.windowFrame.size
         try XCTSkipUnless(size.width < 492 && size.height > size.width, "only on an iPhone held upright")
@@ -447,23 +383,19 @@ final class KeyboardSwapTests: XCTestCase {
         app.buttons["apps-show"].tap()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         let space = app.buttons["space-1"].waitToExist()
-        for (id, element) in [("space-1", space), ("mail", app.buttons["app-com.apple.mail"].waitToExist()), ("spotlight", app.buttons["mac-apps-spotlight"].waitToExist())] {
+        for (id, element) in [("space-1", space), ("mail", app.macApp("com.apple.mail").waitToExist()), ("spotlight", app.buttons["mac-apps-spotlight"].waitToExist())] {
             XCTAssertTrue(element.wait(for: \.isHittable, toEqual: true, timeout: 5), id)
             XCTAssertGreaterThanOrEqual(min(element.frame.width, element.frame.height), 43.9, id)
         }
         XCTAssertGreaterThanOrEqual(app.element("deck-trackpad").frame.height, 95.9)
-        // The full map needs 150 points for the cards, 44 for actions, 96 for the pad and two 6-point gaps.
-        let deck = app.element("input-deck").frame.height - CGFloat(try safeWindow(app).bottom) - 14
-        let full = app.buttons["full-page"]
-        XCTAssertEqual(full.exists, deck < 150 + 44 + 96 + 12, "only where the whole page does not fit")
-        if full.exists {
-            XCTAssertTrue(full.isHittable)
-            full.tap()
-            app.element("full-page-content").waitToExist()
-            app.buttons["full-page-done"].waitToExist().tap()
-            XCTAssertTrue(app.element("full-page-content").waitForNonExistence(timeout: 5))
-            XCTAssertTrue(full.wait(for: \.isHittable, toEqual: true, timeout: 5))
-        }
+        // An iPhone's panels are as tall as its keyboard, too short for the whole page.
+        let full = app.buttons["full-page"].waitToExist()
+        XCTAssertTrue(full.isHittable)
+        full.tap()
+        app.element("full-page-content").waitToExist()
+        app.buttons["full-page-done"].waitToExist().tap()
+        XCTAssertTrue(app.element("full-page-content").waitForNonExistence(timeout: 5))
+        XCTAssertTrue(full.wait(for: \.isHittable, toEqual: true, timeout: 5))
         // Every Space can be reached, a page at a time.
         let map = app.scrollViews.containing(.button, identifier: "space-1").firstMatch, last = app.buttons["space-8"]
         for _ in 0..<8 where !(last.exists && map.frame.insetBy(dx: -1, dy: -1).contains(last.frame)) { map.swipeLeft(velocity: .slow) }
@@ -475,7 +407,7 @@ final class KeyboardSwapTests: XCTestCase {
     @MainActor
     func testThePanelWithWorkspacesAboveTheTrackpad() throws {
         let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true, extra: ["-MiniBookDesktopPath"])
-        app.element("desktop-zone").waitToExist(30).tap()
+        app.press(.desktop)
         let workspace = app.buttons["workspace-2"].waitToExist()
         let size = app.windowFrame.size
         try XCTSkipUnless(size.width < 492 && size.height > size.width, "only on an iPhone held upright")
@@ -490,6 +422,6 @@ extension [String] {
     /// property list has not.
     static func keyboardReach(_ reach: Double, in window: CGSize, bottom: Int) -> [String] {
         let numbers = [Double(window.width), Double(window.height), Double(bottom), reach].map { "<real>\($0)</real>" }.joined()
-        return ["-session.keyboardReaches", "<array><array>\(numbers)</array></array>"]
+        return ["-session.keyboardHeights", "<array><array>\(numbers)</array></array>"]
     }
 }

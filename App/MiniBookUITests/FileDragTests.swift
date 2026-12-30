@@ -55,9 +55,9 @@ final class FileDragTests: XCTestCase {
         let progress = app.buttons["transfer-indicator"]
         let expand = app.buttons["expand-controls"]
         let strip = app.element("control-strip")
-        // The simulated copy is short. Wait for the two-button layout once, then tap
+        // The simulated copy is short. Wait for the transfer beside the handle once, then tap
         // while progress is visible, without a separate polling delay for each button.
-        strip.waitForFrame("progress and expand") { $0.width == 88 && $0.height == 44 }
+        strip.waitForFrame("progress and expand") { $0.width > 60 && $0.width < 110 && $0.height < 60 }
         XCTAssertTrue(progress.exists)
         XCTAssertTrue(expand.exists)
         let centre = CGVector(dx: 0.5, dy: 0.5)
@@ -68,7 +68,7 @@ final class FileDragTests: XCTestCase {
         XCTAssertTrue(progress.exists)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: " 2 clicks"), "\(app.remoteDisplay.value ?? "")")
         XCTAssertTrue(progress.waitForNonExistence(timeout: 20))
-        strip.waitForFrame("only expand") { $0.width == 44 && $0.height == 44 }
+        strip.waitForFrame("only expand") { $0.width < 60 && $0.height < 60 }
         expand.coordinate(withNormalizedOffset: centre).withOffset(CGVector(dx: -40, dy: 0)).tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: " 3 clicks"), "\(app.remoteDisplay.value ?? "")")
     }

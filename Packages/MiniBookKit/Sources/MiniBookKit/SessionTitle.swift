@@ -46,7 +46,7 @@ extension SessionModel {
 
     /// The same whether the title bar shows them or More has to.
     public var availableTitleActions: Set<SessionTitleAction> {
-        offersDisplays ? [.displays, .connection, .files] : [.connection, .files]
+        controls.isTitleInColumn ? [.connection] : offersDisplays ? [.displays, .connection, .files] : [.connection, .files]
     }
 
     /// Whether there is anything to choose: another remote display, or a monitor or window beside this screen.

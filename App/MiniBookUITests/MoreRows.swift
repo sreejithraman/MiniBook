@@ -15,7 +15,10 @@ extension XCUIApplication {
     func openMoreRows(file: StaticString = #filePath, line: UInt = #line) {
         if element("more-sheet").exists, !buttons["disconnect"].exists {
             buttons["BackButton"].firstMatch.waitToExist(file: file, line: line).tap()
-        } else if !buttons["disconnect"].exists { buttons["more-menu"].waitToExist(file: file, line: line).tap() }
+        } else if !buttons["disconnect"].exists {
+            if !buttons["more-menu"].waitForExistence(timeout: 5) { showControls() }
+            buttons["more-menu"].waitToExist(file: file, line: line).tap()
+        }
         buttons["disconnect"].waitToExist(file: file, line: line)
         _ = settledMoreArea(file: file, line: line)
     }
@@ -33,7 +36,7 @@ extension XCUIApplication {
             if let frame, area.holds(frame) { return row }
             places.append(Int(frame?.minY ?? -1))
             // A phone folded like a laptop has room for a row or two, which takes more drags.
-            guard attempt < (area.height < 200 ? 40 : 12) else { break }
+            guard attempt < (area.height < 320 ? 40 : 12) else { break }
             let travel: CGFloat = if let frame, frame.minY < area.minY {
                 // Just into view: any further, and a sheet at its top would come down with the finger.
                 area.minY - frame.minY + 24
@@ -43,7 +46,7 @@ extension XCUIApplication {
                 -area.height
             }
             // On a short laptop pane a flick can carry the row past both edges on alternating drags.
-            dragMoreRows(by: travel, in: layout, precise: area.height < 200 && frame != nil)
+            dragMoreRows(by: travel, in: layout, precise: area.height < 320 && frame != nil)
         }
         XCTFail("\(row) is not between More's title and its footer: \(row.exists ? "\(row.frame)" : "it does not exist"), after drags at \(places)", file: file, line: line)
         return row

@@ -1104,12 +1104,6 @@ import Testing
         #expect(model.frontApp?.name != "Safari")
         try await waitUntil { model.frontApp?.name == "Mail" }
 
-        model.beginAppSwitch()
-        model.finishAppSwitch()
-        #expect(model.frontApp == nil)
-        _ = scripted.run(#"open -b "com.apple.Music""#)
-        try await waitUntil { model.frontApp?.name == "Music" }
-        // The same keys from More's Keyboard Shortcuts.
         model.perform(try #require(ShortcutCatalog.shortcut(withID: "system.appSwitcher")))
         #expect(model.frontApp == nil)
         // Nothing is quit on the strength of what was in front before.

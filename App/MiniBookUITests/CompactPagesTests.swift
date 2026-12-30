@@ -15,16 +15,15 @@ final class CompactPagesTests: XCTestCase {
     @MainActor
     private func open(_ scenario: String?, extra: [String] = []) throws -> XCUIApplication {
         var app = XCUIApplication.minibook(scenario: scenario, autoConnect: true, extra: extra)
-        app.element("desktop-zone").waitToExist(30)
+        app.buttons["more-menu"].waitToExist(30)
         let size = app.windowFrame.size
         try XCTSkipUnless(size.width < 492 && size.height > size.width, "only on an iPhone held upright")
         if size.height > 700 {
             app.terminate()
             app = XCUIApplication.minibook(scenario: scenario, autoConnect: true, extra: .keyboardReach(375, in: size, bottom: 34) + extra)
         }
-        let zone = app.element("desktop-zone").waitToExist(30)
-        zone.waitForFrame("at rest") { !$0.isEmpty }
-        zone.tap()
+        app.buttons["more-menu"].waitToExist(30).waitForFrame("at rest") { !$0.isEmpty }
+        app.press(.desktop)
         let button = app.buttons["full-page"].waitToExist()
         XCTAssertTrue(button.wait(for: \.isHittable, toEqual: true, timeout: 5))
         XCTAssertGreaterThanOrEqual(min(button.frame.width, button.frame.height), 43.9)
@@ -33,7 +32,7 @@ final class CompactPagesTests: XCTestCase {
     }
 
     @MainActor
-    private func still(_ app: XCUIApplication) -> [CGRect] { ["remote-picture", "desktop-zone", "deck-trackpad"].map { app.element($0).frame } }
+    private func still(_ app: XCUIApplication) -> [CGRect] { ["remote-picture", "control-strip", "deck-trackpad"].map { app.element($0).frame } }
 
     @MainActor
     private func close(_ app: XCUIApplication) {
@@ -93,7 +92,7 @@ final class CompactPagesTests: XCTestCase {
         app.buttons["apps-show"].waitToExist().tap()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         app.buttons["space-1"].waitToExist()
-        app.buttons["app-com.apple.mail"].waitToExist()
+        app.macApp("com.apple.mail").waitToExist()
         let before = still(app)
         capture("compact-apps", app)
 
@@ -118,7 +117,6 @@ final class CompactPagesTests: XCTestCase {
         XCTAssertTrue(page.buttons["space-3"].wait(for: \.isSelected, toEqual: true, timeout: 10))
         close(app)
         XCTAssertEqual(still(app), before)
-        XCTAssertTrue(app.element("desktop-zone").waitForValue(containing: "Finder", timeout: 10))
     }
 
     /// All of the text can be read at the largest size, on the short page and on the whole one.

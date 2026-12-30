@@ -376,29 +376,6 @@ import Testing
         next.disconnect()
     }
 
-    @Test func theKeyboardSlidesAFittedDesktopUpWithoutRescalingIt() async throws {
-        let fixture = try Fixture()
-        let model = try await fixture.connectedModel()
-        let before = model.uiState.viewport
-        #expect(before.contentFrame.height == 250, "a 16:10 desktop fitted to the 400 pt width, letterboxed")
-        // A short keyboard leaves room for it: it slides up, still centred in what is left.
-        model.setKeyboardOverlap(40)
-        let short = model.uiState.viewport
-        #expect(short.scale == before.scale)
-        #expect(!short.isPannable)
-        #expect(short.contentFrame.minY < before.contentFrame.minY)
-        #expect(short.contentFrame.maxY <= 300 - 40 + 0.5, "clear of the keyboard")
-        // A tall one does not: the desktop keeps its size and can be dragged up past the keyboard.
-        model.setKeyboardOverlap(140)
-        let tall = model.uiState.viewport
-        #expect(tall.scale == before.scale)
-        #expect(tall.isPannable)
-        #expect(tall.contentFrame.minY < before.contentFrame.minY)
-        model.setKeyboardOverlap(0)
-        #expect(model.uiState.viewport.contentFrame == before.contentFrame)
-        model.disconnect()
-    }
-
     @Test func remoteCopiesArriveOnTheLocalPasteboard() async throws {
         var scenario = fastScenario()
         scenario.initialRemoteClipboard = "from the Mac"

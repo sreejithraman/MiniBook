@@ -8,23 +8,17 @@ import UIKit
 
 // MARK: Button
 
-/// Opens More from the toolbar, the laptop row or the row above the iOS keyboard. ``MoreHost`` shows it, so it
-/// stays when the bar it was opened from goes.
+/// Opens More from the toolbar or the laptop row. ``MoreHost`` shows it, so it stays when the bar it was opened from goes.
 struct SessionMoreMenu: View {
     let session: SessionModel
-    /// What the toolbar it is on shows. The keys row has none.
-    var plan: ToolbarPlan?
-    /// Of the keys row it is on.
-    var keysRowWidth: CGFloat = 0
+    /// What the toolbar it is on shows.
+    let plan: ToolbarPlan
     @AccessibilityFocusState private var isFocused: Bool
 
     var body: some View {
         let warns = session.marksMoreAsNotSecure
         let controls = session.controls
-        Button {
-            controls.keysRowWidth = keysRowWidth
-            session.openMore(fromKeysRow: plan == nil)
-        } label: {
+        Button { session.openMore() } label: {
             ControlStripGlyph(systemImage: "ellipsis")
                 .overlay(alignment: .topTrailing) {
                     if warns {
@@ -97,16 +91,18 @@ private struct MoreTransferRing: View {
 // MARK: Presentation
 
 extension View {
-    /// Shows More over this session's controls: a sheet on a phone, a popover at the button on an iPad and, folded
-    /// like a laptop, either within the lower pane that this is at the top of.
-    func morePresentation(_ session: SessionModel, plan: ToolbarPlan, isDocked: Bool) -> some View {
-        modifier(MoreHost(session: session, plan: plan, isDocked: isDocked))
+    /// Shows More at its button, over the desktop and the panel, neither of which moves. Folded like a laptop a phone has it as
+    /// a sheet within the lower pane, which this is at the top of.
+    /// - Parameter room: What is free above or below a bar that lies along the screen, so that More need not lie across it.
+    func morePresentation(_ session: SessionModel, plan: ToolbarPlan, room: CGFloat? = nil, isDocked: Bool) -> some View {
+        modifier(MoreHost(session: session, plan: plan, room: room, isDocked: isDocked))
     }
 }
 
 private struct MoreHost: ViewModifier {
     let session: SessionModel
     let plan: ToolbarPlan
+    let room: CGFloat?
     let isDocked: Bool
     /// Waits for More to go: a sheet cannot open over it, and nothing may reach the computer from under it.
     @State private var pending: (() -> Void)?
@@ -138,18 +134,11 @@ private struct MoreHost: ViewModifier {
                     Color.clear
                         .popover(isPresented: isOpen, attachmentAnchor: .rect(.rect(anchor)), arrowEdge: isDocked ? .top : nil) {
                             more
-                                .frame(idealWidth: 380, idealHeight: height.map { min(640, $0 - ToolbarPlan.button - 24) } ?? 640)
-                                .presentationCompactAdaptation(.sheet)
+                                .frame(idealWidth: 380, idealHeight: height.map { min(640, $0 - ToolbarPlan.button - 24) } ?? min(640, room.map { max(300, $0) } ?? 640))
+                                .presentationCompactAdaptation(isDocked ? .sheet : .popover)
                                 .sessionPanelBackground()
                                 .presentationDetents(height.map { [.height($0)] } ?? (verticalSizeClass == .compact ? [.large] : [.medium, .large]))
                                 .presentationDragIndicator(isDocked ? .hidden : .visible)
-                        }
-                        .background {
-                            KeysRowReader(session: session) { width in
-                                if controls.isMoreOpen || (session.uiState.presentedTool == .toolbarEditor && controls.keysRowWidth > 0) {
-                                    controls.keysRowWidth = width
-                                }
-                            }
                         }
                     if isDocked {
                         let top = origin.y
@@ -162,15 +151,12 @@ private struct MoreHost: ViewModifier {
             .onChange(of: titleOffers, initial: true) { _, new in controls.titleOffers = new }
             .onChange(of: session.transfers.hasUnreviewedFailure, initial: true) { _, new in controls.hasUnreviewedTransferFailure = new }
             .onChange(of: mustClose) { _, new in if new { controls.closeMore() } }
-            .onChange(of: session.uiState.isKeyboardRequested) { _, requested in
-                if !requested { controls.keysRowWidth = 0 }
-            }
             .onChange(of: isDocked) { controls.closeMore() }
             .onDisappear { controls.closeMore() }
     }
 
     private var more: some View {
-        MoreView(session: session, plan: session.controls.isMoreFromKeysRow ? nil : plan) { action in
+        MoreView(session: session, plan: plan) { action in
             pending = action
             session.controls.closeMore()
         }
@@ -209,45 +195,6 @@ private struct WindowReader: UIViewRepresentable {
         view.onChange = onChange
         view.report()
     }
-}
-
-/// How wide the row above the iOS keyboard comes back, each time that changes with the screen.
-private struct KeysRowReader: UIViewRepresentable {
-    let session: SessionModel
-    let onChange: (CGFloat) -> Void
-
-    final class Probe: UIView {
-        weak var session: SessionModel?
-        var onChange: (CGFloat) -> Void = { _ in }
-        private var last: CGFloat?
-
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            report()
-        }
-
-        override func safeAreaInsetsDidChange() {
-            super.safeAreaInsetsDidChange()
-            report()
-        }
-
-        private func report() {
-            guard let session, let screen = window?.windowScene?.screen else { return }
-            let width = KeyboardAccessoryView.barWidth(on: screen, beside: self, session: session)
-            defer { last = width }
-            guard let last, last != width else { return }
-            // Not during an update of the view that it changes.
-            DispatchQueue.main.async { [onChange] in onChange(width) }
-        }
-    }
-
-    func makeUIView(context: Context) -> Probe {
-        let view = Probe()
-        view.isUserInteractionEnabled = false
-        return view
-    }
-
-    func updateUIView(_ view: Probe, context: Context) { (view.session, view.onChange) = (session, onChange) }
 }
 
 // MARK: Focus
@@ -333,7 +280,7 @@ private extension UIView {
 
 /// More's second screens.
 private enum MorePage: Hashable {
-    case zoom, connection, displays, quality, passwords, shortcuts, pins
+    case zoom, connection, displays, quality, passwords, shortcuts
 
     func title(on desktop: DesktopKind) -> String {
         switch self {
@@ -343,7 +290,6 @@ private enum MorePage: Hashable {
         case .quality: SessionCommand.quality.title
         case .passwords: String(localized: "Paste Password")
         case .shortcuts: SessionCommand.keyboardShortcuts.moreTitle(on: desktop)
-        case .pins: SessionCommand.pinnedKeys.title
         }
     }
 }
@@ -352,7 +298,7 @@ private enum MorePage: Hashable {
 /// stays in place.
 private struct MoreView: View {
     let session: SessionModel
-    let plan: ToolbarPlan?
+    let plan: ToolbarPlan
     /// Closes More and then does this.
     let leave: (@escaping () -> Void) -> Void
     @State private var path: [MorePage] = []
@@ -363,12 +309,6 @@ private struct MoreView: View {
     @ScaledMetric(relativeTo: .footnote) private var tileSymbolSize: CGFloat = 20
 
     private var close: () -> Void { { session.controls.closeMore() } }
-
-    /// As the row is now, also after the device was turned: it comes back like that.
-    private var onKeysRow: Set<SessionCommand> {
-        guard plan == nil else { return [] }
-        return KeyboardAccessoryBar.commandsInReach(of: session, width: session.controls.keysRowWidth, textSize: textSize)
-    }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -388,7 +328,7 @@ private struct MoreView: View {
                     }
                 }
                 .navigationDestination(for: MorePage.self) { page in
-                    MorePageView(session: session, page: page, plan: plan, onKeysRow: onKeysRow) { action in
+                    MorePageView(session: session, page: page) { action in
                         // Zoom leaves by itself, to say later what could not be done.
                         if page == .zoom || !finger.isDragging { leave(action) }
                     }
@@ -396,12 +336,9 @@ private struct MoreView: View {
                         .navigationBarTitleDisplayMode(.inline)
                 }
         }
-        .onChange(of: SessionCommandCatalog.pinsInMore(plan, in: session.commandContext, onKeysRow: onKeysRow).isEmpty) { _, isEmpty in
-            // The bar has them all since the device was turned.
-            if isEmpty { path.removeAll { $0 == .pins } }
-        }
         .environment(\.sessionAccent, session.accent)
-        .background { LocalFocus(onEscape: close) }
+        // The iOS keyboard would go if this took it from the session, and the toolbar with it. The session keeps the keys here.
+        .background { if !session.uiState.isKeyboardRequested { LocalFocus(onEscape: close) } }
         .background { RowFingerReader(finger: finger) }
         .environment(\.rowFinger, finger)
         .accessibilityAction(.escape, close)
@@ -411,14 +348,15 @@ private struct MoreView: View {
 
     private var commands: some View {
         let context = session.commandContext
-        let groups = SessionCommandCatalog.moreMenu(plan, in: context, hasKeyPages: session.controls.hasKeyPages,
-                                                    onKeysRow: onKeysRow)
+        let groups = SessionCommandCatalog.moreMenu(plan, in: context)
         return ScrollView {
             column(groups, in: context).padding(16)
         }
         .accessibilityIdentifier("more-commands")
         .safeAreaBar(edge: .bottom, spacing: 0) { exit }
         .scrollEdgeEffectStyle(.hard, for: .bottom)
+        // Not under the footer into the popover's arrow.
+        .mask { Rectangle().ignoresSafeArea(edges: .top) }
     }
 
     private func column(_ groups: [SessionCommandGroup], in context: SessionCommandContext) -> some View {
@@ -527,8 +465,6 @@ private struct MoreView: View {
             pageRow(.quality, title: title, value: QualityPicker.title(of: session.quality), symbol: symbol, identifier: identifier)
         case .keyboardShortcuts:
             pageRow(.shortcuts, title: title, symbol: symbol, isEnabled: isEnabled, identifier: "keyboard-shortcuts")
-        case .pinnedKeys:
-            pageRow(.pins, title: title, symbol: symbol, isEnabled: isEnabled, identifier: identifier)
         case .toggleInputMode:
             Button { session.run(command) } label: {
                 MoreLabel(title: title, value: isOn ? String(localized: "Direct Input") : String(localized: "Trackpad"), symbol: symbol)
@@ -701,8 +637,6 @@ private struct MoreRowStyle: ButtonStyle {
 private struct MorePageView: View {
     let session: SessionModel
     let page: MorePage
-    let plan: ToolbarPlan?
-    let onKeysRow: Set<SessionCommand>
     let leave: (@escaping () -> Void) -> Void
 
     var body: some View {
@@ -725,11 +659,6 @@ private struct MorePageView: View {
         case .quality: QualityPicker(session: session).pickerStyle(.inline).labelsHidden()
         case .passwords: passwords
         case .shortcuts: shortcuts
-        case .pins:
-            let pins = SessionCommandCatalog.pinsInMore(plan, in: session.commandContext, onKeysRow: onKeysRow)
-            ForEach(pins, id: \.self) { command in
-                commandRow(command, title: session.title(of: command)).accessibilityIdentifier(command.pinnedIdentifier)
-            }
         }
     }
 
