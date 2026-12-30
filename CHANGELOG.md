@@ -65,6 +65,8 @@ made from the section for its version, so write entries as plain text for tester
   connected when a session opens, the trackpad starts hidden.
 - On an upright iPhone, Full View opens the whole Apps page. The Workspaces page has its map and buttons right in the panel,
   with a trackpad below them where there's room.
+- On the map of workspaces, those with windows have the most room, and an empty one is a small tile to tap or to drop a
+  window on. To try it: drag a window to an empty workspace, and the map makes room for it.
 - Signing in now shows which computer or server is asking, and keeps the user name you typed if the password
   was wrong. If the SSH tunnel fails, you can agree to connect once without it. After a dropped connection,
   nothing you type or tap reaches the computer until its new picture is there.

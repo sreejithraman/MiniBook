@@ -80,14 +80,15 @@ struct WorkspaceMap: View {
                         .frame(width: 112, height: 40)
                         .background(Color(uiColor: .systemGray4), in: .rect(cornerRadius: KeyTone.cornerRadius))
                         .shadow(color: .black.opacity(0.5), radius: 10, y: 4)
-                        .position(drag.location)
+                        // Above the finger, or it would hide the small card of an empty workspace.
+                        .position(x: drag.location.x, y: drag.location.y - 38)
                         .zIndex(2)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
             }
             .coordinateSpace(.named(Self.space))
-            .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: state)
+            .animation(reduceMotion ? nil : .controls(), value: state)
         }
         // In the order of the desktop's own bar.
         .environment(\.layoutDirection, .leftToRight)
@@ -99,7 +100,7 @@ struct WorkspaceMap: View {
 
     private func dragging(_ window: HyprlandState.Window, from source: Int, on state: HyprlandState, in layout: WorkspaceMapLayout) -> WindowDragging {
         func target(at point: CGPoint) -> Int? {
-            let workspace = layout.workspace(at: ViewPoint(x: point.x, y: point.y))
+            let workspace = layout.dropTarget(at: ViewPoint(x: point.x, y: point.y))
             return workspace == source ? nil : workspace
         }
         // Another finger on another tile changes nothing.
@@ -271,10 +272,11 @@ extension HyprlandState.Layout {
 
 /// A thin lit edge, around what has a picture that a tile would hide or that a dragged window is over.
 struct MapCardMark: View {
+    var width: CGFloat = 1.5
     @Environment(\.sessionAccent) private var accent
 
     var body: some View {
-        RoundedRectangle(cornerRadius: KeyTone.surfaceRadius).strokeBorder(accent.mark, lineWidth: 1.5)
+        RoundedRectangle(cornerRadius: KeyTone.surfaceRadius).strokeBorder(accent.mark, lineWidth: width)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
@@ -348,6 +350,8 @@ private struct WorkspaceCard: View {
     let dragging: (HyprlandState.Window) -> WindowDragging
 
     private var isCurrent: Bool { workspace == state.currentWorkspace }
+    /// An empty one that is only as large as a finger needs it.
+    private var isSmall: Bool { !isCurrent && min(size.width, size.height) <= WorkspaceMapLayout.emptySide && state.windows[workspace]?.isEmpty != false }
 
     @Environment(\.sessionAccent) private var accent
     @State private var isListOpen = false
@@ -379,9 +383,9 @@ private struct WorkspaceCard: View {
                 }
                 .foregroundStyle(isCurrent ? accent.glyph : .primary)
                 .fixedSize()
-                .padding(.horizontal, size.width < 44 || awayPlace == .tightHeader ? 6 : 10)
+                .padding(.horizontal, isSmall ? 0 : size.width < 44 || awayPlace == .tightHeader ? 6 : 10)
                 .frame(height: WorkspaceMapLayout.headerHeight)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: isSmall ? .center : .topLeading)
                 .contentShape(.rect)
             }
             .buttonStyle(StripButtonStyle())
@@ -421,11 +425,11 @@ private struct WorkspaceCard: View {
                     RoundedRectangle(cornerRadius: KeyTone.surfaceRadius).fill(accent.tile)
                         .matchedGeometryEffect(id: "current", in: places)
                 }
-                if isTarget { RoundedRectangle(cornerRadius: KeyTone.surfaceRadius).fill(accent.solid.opacity(0.25)) }
+                if isTarget { RoundedRectangle(cornerRadius: KeyTone.surfaceRadius).fill(accent.solid.opacity(isSmall ? 0.6 : 0.25)) }
             }
         }
         .deckPanel(Color(uiColor: .tertiarySystemBackground))
-        .overlay { if isTarget { MapCardMark() } }
+        .overlay { if isTarget { MapCardMark(width: isSmall ? 3 : 1.5) } }
         // Held anywhere, also on a tile, which hides all but the start of a title.
         .gesture(Holding(slide: slide) {
             guard !all.isEmpty, draggedWindow == nil else { return false }
