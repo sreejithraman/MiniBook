@@ -319,7 +319,7 @@ struct ControlStrip: View {
 
     private func tip(_ tip: some Tip, beside frame: CGRect) -> some View {
         // Across the screen the control is near the edge, too near for a tip with its arrow in the middle.
-        TipView(tip, arrowEdge: layout.edge.isVertical && distanceFromDesktop < 60 ? tipEdge : nil)
+        TipView(tip, arrowEdge: layout.edge.isVertical ? tipEdge : nil)
             .frame(width: 230)
             .fixedSize(horizontal: false, vertical: true)
             .environment(\.layoutDirection, layoutDirection)

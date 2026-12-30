@@ -174,28 +174,21 @@ private extension CGRect {
 
     // MARK: The keys above the keyboard
 
-    /// Its keys have one button then, and the desktop the height of a row of them.
-    @Test func besideAKeyboardTheToolbarStaysWholeWhereItFits() throws {
-        for (device, hasPaste) in [(Device.sidewaysDuo, true), (.book, true), (.shutDuo, false)] {
-            let layout = layout(device, .keyboard), panel = try #require(layout.panel)
-            #expect(layout.isInColumn && layout.keys == nil && layout.slot.maxY <= panel.minY - 8, "\(device.name)")
-            #expect(layout.plan.keys == .folded && layout.plan.panels == .folded && layout.plan.showsPaste == hasPaste, "\(device.name)")
-            #expect(layout.desktop.maxY == panel.minY - 8, "\(device.name)")
+    /// The toolbar stays where it is, with the rest of its buttons, and the keys are in the middle of the keyboard.
+    @Test func besideAKeyboardTheKeysHaveARowOfTheirOwnWhereTooFewFit() throws {
+        let sidewaysPhone = try #require(Device.all.first { $0.name == "iPhone on its side" })
+        for (device, isDuo) in [(Device.sidewaysDuo, true), (.shutSideways, true), (.shutDuo, true), (.book, true), (sidewaysPhone, false)] {
+            let layout = layout(device, .keyboard)
+            let keys = try #require(layout.keys, "\(device.name)"), panel = try #require(layout.panel)
+            #expect(layout.isInColumn == isDuo && layout.edge.isVertical, "\(device.name)")
+            #expect(layout.plan.keys == .absent && layout.plan.panels == .folded, "\(device.name)")
+            #expect(keys.maxY + 8 == panel.minY && !keys.intersects(layout.slot), "\(device.name)")
+            // As a book, on the desktop's page.
+            if device.name == Device.book.name { #expect(keys.maxX <= 455.5 - 8) } else { #expect(keys.midX == panel.midX, "\(device.name)") }
         }
+        #expect(layout(.sidewaysDuo, .keyboard).plan.showsPaste)
+        // With room for three keys there is no second row, and never one without a keyboard.
         #expect(layout(.openDuo, .keyboard, at: .init(edge: .left)).keys == nil)
-    }
-
-    /// Rather than move the toolbar to the bottom.
-    @Test func withoutTheRoomForThatTheKeysHaveARowAboveTheKeyboard() throws {
-        var screen = Device.sidewaysDuo.screen
-        let end = try #require(screen.column).free.upperBound
-        screen.column?.free = 250..<end
-        for (layout, isDuo) in [(SessionLayout(screen, panel: .keyboard, contents: mac), true), (layout(.shutSideways, .keyboard), true), (layout(try #require(Device.all.first { $0.name == "iPhone on its side" }), .keyboard), false)] {
-            let keys = try #require(layout.keys), panel = try #require(layout.panel)
-            #expect(layout.isInColumn == isDuo && layout.edge.isVertical && layout.plan.keys == .absent && layout.plan.panels == .folded)
-            #expect(keys.maxY + 8 == panel.minY && !keys.intersects(layout.slot))
-            #expect(keys.midX == panel.midX)
-        }
         for device in Device.all {
             for panel in [nil, SessionLayout.Panel.page, .trackpad] {
                 for position in positions { #expect(layout(device, panel, at: position).keys == nil) }
@@ -350,12 +343,16 @@ private extension CGRect {
     }
 
     @Test(arguments: Device.all, DisplayEdge.allCases)
-    fileprivate func whatOpensBesideAButtonIsOnTheDesktop(_ device: Device, edge: DisplayEdge) {
+    fileprivate func whatOpensBesideAButtonIsNextToIt(_ device: Device, edge: DisplayEdge) {
         let layout = layout(device, .trackpad, at: .init(edge: edge)), size = CGSize(width: 180, height: 60)
         for point in [CGPoint(x: layout.slot.minX + 22, y: layout.slot.minY + 22), CGPoint(x: layout.slot.maxX - 22, y: layout.slot.maxY - 22)] {
             let centre = layout.centre(beside: CGRect(x: point.x - 22, y: point.y - 22, width: 44, height: 44), size: size)
             let frame = CGRect(x: centre.x - 90, y: centre.y - 30, width: 180, height: 60)
-            #expect(layout.desktop.width < 196 || layout.desktop.height < 76 || layout.desktop.contains(frame))
+            guard layout.desktop.width >= 196, layout.desktop.height >= 76, let panel = layout.panel else { continue }
+            let isBeside = panel.minX >= layout.desktop.maxX || panel.maxX <= layout.desktop.minX
+            #expect((isBeside ? layout.desktop.union(panel) : layout.desktop).contains(frame) && !frame.intersects(layout.slot))
+            // As near to a toolbar at a side whether a panel is between it and the desktop or not.
+            if layout.edge.isVertical { #expect(layout.edge == .right ? layout.slot.minX - frame.maxX <= 24 : frame.minX - layout.slot.maxX <= 24, "\(device.name)") }
         }
     }
 }

@@ -12,8 +12,8 @@ made from the section for its version, so write entries as plain text for tester
   such as ⌘C. The separate rows above the iOS keyboard and below the trackpad are gone.
 - Tap a panel's button to open it and tap it again to close it. The toolbar and the desktop stay where they are as
   you switch. Where the toolbar is short, one button stands for all the panels: tap it to open or close the last one,
-  or hold it, slide to another and let go. Beside the iOS keyboard the keys have one button too, so that the
-  desktop gets their room. They move to a row above the keyboard only where the toolbar would not fit otherwise.
+  or hold it, slide to another and let go. Where the toolbar beside the desktop is too short for your keys while the
+  iOS keyboard is up, as on an iPhone Duo on its side, they have a row in the middle above the keyboard.
 - Your Mac's running apps, or your Omarchy workspaces, are now in a row at the top of the trackpad and the apps page,
   and above the iOS keyboard where there's room. Tap one to switch. This replaces sliding on the apps button.
 - There's one Paste button. Tap it to paste from this device. Hold it for Login Password and Password…. If iOS asks

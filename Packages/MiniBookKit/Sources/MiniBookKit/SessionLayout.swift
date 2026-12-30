@@ -104,6 +104,8 @@ public struct SessionLayout: Sendable, Hashable {
     static let depth = thickness + gap
     /// The row of apps with the room around it.
     public static let appRow: CGFloat = 50
+    /// Beside a keyboard the keys go to a row of their own once fewer than this many fit.
+    private static let fewestKeys: CGFloat = 3
     public static let minimumDesktop: CGFloat = 200
 
     /// `position`: where the person put the toolbar. `nil`: where it costs the desktop least.
@@ -175,9 +177,7 @@ public struct SessionLayout: Sendable, Hashable {
                 ?? max(free.top, Self.gap) + (isWide ? 0 : Self.gap)
             return start..<max(start, min(bottom, column.map { $0.free.upperBound } ?? bottom))
         }
-        // Beside a keyboard too the toolbar stays whole as long as it fits: a row for its keys takes room from the desktop.
-        let splits = isAcross && sideSpan(to: bottom).length < ToolbarPlan.leastLength(for: contents)
-        if edge.isVertical, sideSpan(to: bottom).length < ToolbarPlan.leastLength(for: contents, withoutKeys: splits) {
+        if edge.isVertical, sideSpan(to: bottom).length < ToolbarPlan.leastLength(for: contents, withoutKeys: isAcross) {
             edge = .bottom
             column = nil
         }
@@ -205,13 +205,8 @@ public struct SessionLayout: Sendable, Hashable {
         if edge.isVertical {
             let span = sideSpan(to: free.bottom)
             plan = .fitting(span.length, contents: contents)
-            let isSplit = splits && contents.keyCount > 0
+            let isSplit = isAcross && contents.keyCount > 0 && plan.visibleKeys < min(Self.fewestKeys, CGFloat(contents.keyCount))
             if isSplit { plan = .withoutKeys(span.length, contents: contents) }
-            if isAcross, !splits, plan.keys == .folded, contents.hasPaste {
-                var withPaste = plan
-                withPaste.showsPaste = true
-                if withPaste.length(of: contents) <= span.length { plan = withPaste }
-            }
             let length = min(span.length, plan.length(of: contents))
             // The keyboard only takes from its lower end, and in the column the camera only from its upper one: what is at
             // the other end stays where it is.
@@ -360,9 +355,11 @@ public struct SessionLayout: Sendable, Hashable {
 
     // MARK: Beside the toolbar
 
-    /// Where the middle of something of `size` goes to stand beside `anchor`, on the desktop's side of the toolbar.
+    /// Where the middle of something of `size` goes to stand beside `anchor`, on the desktop's side of the toolbar. A panel
+    /// beside the desktop is between the two, and it is over that.
     public func centre(beside anchor: CGRect, size: CGSize) -> CGPoint {
-        let (half, room) = (CGSize(width: size.width / 2, height: size.height / 2), desktop.insetBy(dx: 8, dy: 8))
+        let beside = panel.flatMap { $0.minX >= desktop.maxX || $0.maxX <= desktop.minX ? $0 : nil }
+        let (half, room) = (CGSize(width: size.width / 2, height: size.height / 2), (beside.map(desktop.union) ?? desktop).insetBy(dx: 8, dy: 8))
         let point = switch edge {
         case .left: CGPoint(x: anchor.maxX + 10 + half.width, y: anchor.midY)
         case .right: CGPoint(x: anchor.minX - 10 - half.width, y: anchor.midY)
