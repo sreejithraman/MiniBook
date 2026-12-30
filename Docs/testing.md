@@ -72,11 +72,33 @@ Run Xcode builds and signing on a Mac. When working across machines, use the sam
 revision and separate build directories. Check that the intended build succeeded before launch.
 Never erase a device to clear app state. Release borrowed devices and leave other sessions intact.
 
-Give the suite a booted simulator. Omit `--set` for Xcode's default device set.
+Give the script a booted simulator. Omit `--set` for Xcode's default device set.
 
 ```sh
-Scripts/ui-test.sh --device <udid> --set <device set> -only-testing:MiniBookUITests/SessionFlowTests
+Scripts/ui-test.sh --device <udid> --set <device set> --changed main
+Scripts/ui-test.sh --device <udid> --device <udid> --device <udid>
 ```
+
+| Run | Tests | When |
+|---|---|---|
+| `--everyday` | The nine every session needs: connecting, typing, clicking, passwords, the clipboard, adding and editing a computer. | While working, on an iPhone |
+| `--changed <ref>` | The everyday tests and those of the areas changed since `<ref>`. Documentation needs none. A file without an area gets the normal suite. | Before a pull request. Add an iPad when layout, keyboard or window code changes, and an iPhone Duo for folds. |
+| Neither | The normal suite. | For broad changes, and on iPhone and iPad before every release |
+| `-only-testing:` | What it names. | Everything else, such as pictures |
+
+[ui-tests.py](../Scripts/ui-tests.py) holds the everyday tests, the areas and the tests that only run
+on request. It prints the names, with `--share 1/3` those of one simulator of three, for other
+test runners. When you add a view that only one area uses, name the area there. The
+script fails when a test that it asked for didn't finish. Each further `--device`
+takes a share of the tests, by the times in [ui-test-times.tsv](../Scripts/ui-test-times.tsv). After a full run,
+`Scripts/ui-tests.py --record-times Artifacts/ui-tests/*/*.log` brings those up to date. Use as many
+simulators as the host runs without swapping, and repeat a failure on one alone before you trust it.
+
+In a test, make sure that something was there before checking that it has gone. The waits in
+[Support.swift](../App/MiniBookUITests/Support.swift) look first and then every tenth of a second, so
+they pass at once for what is already so. To check that no click or key reached the computer, use
+`expectRemoteDisplay(staysAt:)`, which goes on looking for a second. Changes to touch, keyboard and
+panel code run every test that uses it.
 
 The assigned simulator retains earlier state. Without `--device`, the script manages its own
 iPhone and iPad clones, quits DeviceHub and changes clipboard sync. Quitting DeviceHub can shut
@@ -84,8 +106,8 @@ down other simulators. Reserve that mode for an exclusive Mac. `--pause-vms` can
 Clipboard sync can echo a test write back as a user copy. Check load, swap and clipboard settings
 before trusting a timing or clipboard failure.
 
-Check the named tests and skips in `Artifacts/ui-tests/`. Live, store, external display and
-system surface tests are opt-in. Xcode strips `TEST_RUNNER_` from variables passed to the runner.
+Check the named tests and skips in `Artifacts/ui-tests/`. Live, store, picture, external
+display and system surface tests are opt-in. Xcode strips `TEST_RUNNER_` from variables passed to the runner.
 Use the host's capture tools for assigned devices. `Scripts/screenshots.sh` selects a matrix by
 name and changes device settings, so reserve it for isolated test environments. Compare captures
 with [contact-sheet.swift](../Tools/contact-sheet.swift) on a Mac. Check each source image too,

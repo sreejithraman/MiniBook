@@ -20,7 +20,8 @@ additional visible behaviour under 1.4.0.
 
 Test the release candidate from the intended `main` commit. Keep the version, source and
 test results together. A pass on diverging next-version code cannot establish that the release
-candidate works. For a test-only Build, leave **Send this build** unchecked.
+candidate works. Run the [normal UI tests](testing.md#ui-tests-and-screenshots) in full on an iPhone
+and an iPad: Build runs only four of them. For a test-only Build, leave **Send this build** unchecked.
 
 After 1.3.0 ships and is tagged, bring in the last fixes and open a pull request from
 `next/1.4.0` to `main` when 1.4.0 is ready for TestFlight. Merging can upload a build.

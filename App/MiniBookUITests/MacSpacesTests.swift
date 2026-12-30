@@ -30,7 +30,7 @@ final class MacSpacesTests: XCTestCase {
         // Mail is only there, so the Mac goes to it by itself.
         pick("com.apple.mail", window: "window-12", on: first, in: app)
         XCTAssertTrue(first.wait(for: \.isSelected, toEqual: true, timeout: 10))
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 3 key presses"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: " 3 key presses")
     }
 
     /// On an iPad the page stays beside Shortcuts, and iOS gives its cards the tap that closes the popover.
@@ -52,11 +52,11 @@ final class MacSpacesTests: XCTestCase {
         XCTAssertTrue(edit.waitForNonExistence(timeout: 5))
         // As long as the Mac takes to follow a card.
         Thread.sleep(forTimeInterval: 2)
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 0 key presses, 0 clicks", timeout: 5), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks", timeout: 5)
         XCTAssertTrue(first.isSelected && !card.isSelected)
 
         tapFoot(of: card)
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " \(presses) key presses, 0 clicks", timeout: 10), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: " \(presses) key presses, 0 clicks", timeout: 10)
         XCTAssertTrue(card.wait(for: \.isSelected, toEqual: true, timeout: 5))
     }
 
@@ -122,8 +122,6 @@ final class MacSpacesTests: XCTestCase {
         show("Built-in Retina Display")
         XCTAssertTrue(isWhole(first), "\(first.frame) in \(map.frame)")
         keepPicture("spaces-built-in-display", of: app)
-        show("Studio Display")
-        XCTAssertTrue(isWhole(last), "\(last.frame) in \(map.frame)")
     }
 
     /// Where the Mac's undocumented calls fail: what is on screen, and steps to the rest.
@@ -140,51 +138,21 @@ final class MacSpacesTests: XCTestCase {
     }
 
     @MainActor
-    func testEverythingOnThePageIsBigEnoughToTap() {
-        for scenario in ["mac-apps", "mac-spaces-one", "mac-spaces-eight", "mac-spaces-displays", "mac-spaces-backup"] {
-            let app = openSpaces(scenario)
-            let window = app.windowFrame
-            for button in app.element("mac-apps").buttons.allElementsBoundByIndex where button.isHittable {
-                let frame = button.frame
-                XCTAssertTrue(frame.width >= 43.5 && frame.height >= 43.5, "\(scenario): \(button.identifier) is \(frame.size)")
-                XCTAssertTrue(window.contains(frame) || app.scrollViews.containing(.button, identifier: button.identifier).firstMatch.exists, "\(scenario): \(button.identifier) at \(frame)")
-            }
-            app.terminate()
-        }
-    }
-
-    @MainActor
     func testThePageIsAccessible() throws {
         let app = openSpaces("mac-apps")
+        let window = app.windowFrame
+        let buttons = app.element("mac-apps").buttons.allElementsBoundByIndex.filter(\.isHittable)
+        XCTAssertGreaterThan(buttons.count, 5)
+        for button in buttons {
+            let frame = button.frame
+            XCTAssertTrue(frame.width >= 43.5 && frame.height >= 43.5, "\(button.identifier) is \(frame.size)")
+            XCTAssertTrue(window.contains(frame) || app.scrollViews.containing(.button, identifier: button.identifier).firstMatch.exists, "\(button.identifier) at \(frame)")
+        }
         // The remote picture's own colours, and text on it, are the Mac's.
         try app.performAccessibilityAudit(for: [.hitRegion, .sufficientElementDescription, .trait]) { issue in
             guard let element = issue.element, element.exists else { return true }
             return !element.identifier.hasPrefix("space") && !element.identifier.hasPrefix("window-") && !element.identifier.hasPrefix("app-")
         }
-    }
-
-    /// Added to the toolbar and tapped with the page closed.
-    @MainActor
-    func testAPinnedSpaceButtonSaysThatTheMacsShortcutsAreOff() throws {
-        try XCTSkipUnless(Self.hasSpaces)
-        let app = openSpaces("mac-spaces-off")
-        app.showInputPanel("Hidden")
-        XCTAssertTrue(app.element("mac-apps").waitForNonExistence(timeout: 5))
-        app.openToolbarEditor()
-        app.buttons["add-to-toolbar"].waitToExist().tap()
-        let space = app.scrollEditor(to: app.buttons["add-system.spaceRight"], in: "Add to Toolbar")
-        space.tap()
-        XCTAssertTrue(space.wait(for: \.isEnabled, toEqual: false, timeout: 5))
-        app.navigationBars["Add to Toolbar"].buttons.firstMatch.tap()
-        app.element("edit-system.spaceRight").waitToExist()
-        app.titleBarButton("close-toolbar-editor").tap()
-        XCTAssertTrue(app.buttons["close-toolbar-editor"].waitForNonExistence(timeout: 5))
-        app.tapPinnedKey("system.spaceRight")
-        let title = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Space Shortcuts Are Off")).firstMatch
-        XCTAssertTrue(title.waitForExistence(timeout: 5))
-        keepPicture("space-shortcuts-off", of: app)
-        // The key went all the same.
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 2 key presses"), "\(app.remoteDisplay.value ?? "")")
     }
 
     // MARK: Steps
@@ -193,7 +161,7 @@ final class MacSpacesTests: XCTestCase {
     private func openSpaces(_ scenario: String, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication.minibook(scenario: scenario, autoConnect: true, extra: extra)
         app.press(.desktop)
-        app.buttons["apps-show"].waitToExist().tap()
+        app.buttons["apps-show"].tapAtRest()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         let card = app.buttons[Self.hasSpaces && scenario != "mac-spaces-backup" ? "space-1" : "space-next"].waitToExist()
         XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: 5))

@@ -14,7 +14,7 @@ final class MacAppsTests: XCTestCase {
     func testAppsAreSwitchedToAndQuitOverSSH() {
         let app = XCUIApplication.minibook(scenario: "mac-apps", autoConnect: true)
         app.press(.desktop)
-        app.buttons["apps-show"].waitToExist().tap()
+        app.buttons["apps-show"].tapAtRest()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         let mail = app.macApp("com.apple.mail").waitToExist()
         XCTAssertEqual(app.macApp("com.apple.Safari").value as? String, "In front")
@@ -28,14 +28,14 @@ final class MacAppsTests: XCTestCase {
         app.buttons["Quit"].waitToExist().tap()
         XCTAssertTrue(music.waitForNonExistence(timeout: 10))
         // Nothing reached the Mac as keys.
-        XCTAssertTrue(app.waitForRemoteDisplay(containing: "0 key presses"), "\(app.remoteDisplay.value ?? "")")
+        app.expectRemoteDisplay(staysAt: "0 key presses")
     }
 
     @MainActor
     func testTheMacIsPutToSleepOnlyOnceConfirmed() {
         let app = XCUIApplication.minibook(scenario: "mac-apps", autoConnect: true)
         app.press(.desktop)
-        app.buttons["apps-show"].waitToExist().tap()
+        app.buttons["apps-show"].tapAtRest()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         app.buttons["mac-sleep"].waitToExist().tap()
         // The sheet's button may be listed twice, once for its popover form.
@@ -67,9 +67,13 @@ final class MacAppsTests: XCTestCase {
             XCTAssertTrue(page.insetBy(dx: -1, dy: -1).contains(frame), id)
             if id != "mac-battery" { XCTAssertTrue(frame.width >= 43.5 && frame.height >= 43.5, "\(id) is \(frame.size)") }
         }
-        app.buttons["mac-sleep"].tap()
-        app.buttons["mac-sleep-confirm"].firstMatch.waitToExist().tap()
-        XCTAssertTrue(app.staticTexts["Disconnected"].waitForExistence(timeout: 20))
+        // Hidden again from the same tile.
+        app.openMoreRows()
+        let tile = app.element("show-windows")
+        XCTAssertTrue(app.moreRow(tile).isSelected)
+        app.tapMoreRow(tile)
+        app.closeMore()
+        XCTAssertTrue(app.element("mac-battery").waitForNonExistence(timeout: 10))
     }
 
     /// This Mac has no SSH server: the page says how to turn Remote Login on, and its keys work.

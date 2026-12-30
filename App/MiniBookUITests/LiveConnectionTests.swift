@@ -151,7 +151,7 @@ final class LiveConnectionTests: XCTestCase {
         _ = connect(app, host, expecting: "Standard")
         app.showControls()
         app.press(.desktop)
-        app.buttons["apps-show"].waitToExist().tap()
+        app.buttons["apps-show"].tapAtRest()
         let trust = app.buttons["Trust"].firstMatch
         if trust.waitForExistence(timeout: 30) { trust.tap() }
         let password = app.secureTextFields["prompt-password"]

@@ -109,6 +109,21 @@ private extension CGRect {
         }
     }
 
+    /// However the device is turned and whatever is open, More included, the pinned keys are on the toolbar, behind its
+    /// button for them or in a row of their own.
+    @Test(arguments: Device.all)
+    fileprivate func pinnedKeysAreInReachWhicheverWayItIsTurned(_ device: Device) {
+        for pinCount in [0, 1, 12] {
+            let contents = ToolbarContents(keyCount: 15 + pinCount)
+            for position in positions {
+                for panel in panels {
+                    let whole = layout(device, panel, at: position, contents: contents)
+                    #expect(whole.plan.keys != .absent || whole.keys != nil, "\(String(describing: position)) \(String(describing: panel)), \(pinCount) pins")
+                }
+            }
+        }
+    }
+
     @Test func anOpenDuoOnItsSideHasAButtonForEachPanel() {
         for device in [Device.sidewaysDuo, .book] { #expect(layout(device).plan.panels == .shown && layout(device).plan.keys == .shown, "\(device.name)") }
     }
