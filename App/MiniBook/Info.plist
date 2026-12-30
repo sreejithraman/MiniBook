@@ -38,6 +38,8 @@
 		<string>_ssh._tcp</string>
 		<string>_device-info._tcp</string>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>MiniBook does not use your camera. Screen sharing receives video from the remote computer.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>MiniBook uses Face ID to unlock the passwords and SSH keys you protect with it.</string>
 	<key>NSHumanReadableCopyright</key>
