@@ -12,7 +12,8 @@ Information → Notes** when a version with the feature is submitted.
 > to unlock it. When the user taps Unlock, MiniBook asks for the password they unlock that computer with, or
 > uses the one they saved. It sends it over SSH to that computer only, whose own `unix_chkpwd` tool says
 > whether it is right. If it is wrong, MiniBook doesn't type it. Otherwise it checks that the screen is still
-> locked and types the password there. The user presses Return.
+> locked, types the password there, checks that once more and presses Return. If the second check fails,
+> the user presses Return. After a wrong password it types nothing until the user taps Unlock again.
 >
 > SSH: it is off in a new Omarchy. If the user asks for windows or files and SSH doesn't answer, MiniBook
 > offers to turn it on. It first shows the whole command and what it changes. The command is Omarchy's own,
