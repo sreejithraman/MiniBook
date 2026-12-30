@@ -111,10 +111,8 @@ struct ControlStrip: View {
         }
     }
 
-    private static let motionTime = 0.35
-    private var motion: Animation? { motion(for: Self.motionTime) }
-    /// Not a spring: what is left of an earlier one is added to it, and both end on time.
-    private func motion(for time: TimeInterval) -> Animation? { reduceMotion ? nil : .timingCurve(0.22, 1, 0.36, 1, duration: time) }
+    private var motion: Animation? { motion(for: Animation.controlsTime) }
+    private func motion(for time: TimeInterval) -> Animation? { reduceMotion ? nil : .controls(for: time) }
 
     // MARK: The bar
 
@@ -268,7 +266,7 @@ struct ControlStrip: View {
         let turned = turns ? now : drag?.turned ?? now
         // It catches up with the finger as it becomes small, and then stays with it. A change without an animation would end the
         // one before, which may have begun a few frames late.
-        let left = toolbar.isGrown ? Self.motionTime : turned + Self.motionTime - now
+        let left = toolbar.isGrown ? Animation.controlsTime : turned + Animation.controlsTime - now
         withAnimation(left > -0.05 ? motion(for: max(left, 0.03)) : nil) { drag = Drag(toolbar: toolbar, layout: goal, turned: turned) }
     }
 
@@ -507,6 +505,13 @@ private struct ToolbarDivider: View {
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
+}
+
+extension Animation {
+    static let controlsTime = 0.35
+    /// The toolbar's, the panels' and the desktop's, which move as one. Not a spring: what is left of an earlier one is added
+    /// to it, and both end on time.
+    static func controls(for time: TimeInterval = controlsTime) -> Animation { .timingCurve(0.22, 1, 0.36, 1, duration: time) }
 }
 
 /// Passes a frame on as it is at each moment of its way. Views that only know where it ends would each find their own way

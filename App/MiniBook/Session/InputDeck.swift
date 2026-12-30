@@ -86,10 +86,10 @@ struct InputDeck: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: surface != nil || showsMore)
+            .animation(reduceMotion ? nil : .controls(), value: surface != nil || showsMore)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isMore)
             .allowsHitTesting(isDocked || surface != nil || isMore)
-            .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: frame)
+            .animation(reduceMotion ? nil : .controls(), value: frame)
             .overlay {
                 if !isSettled, let frame {
                     Color.clear.contentShape(.rect).onTapGesture {}.frame(width: frame.width, height: frame.height)

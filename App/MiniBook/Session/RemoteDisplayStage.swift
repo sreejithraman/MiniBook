@@ -30,12 +30,6 @@ struct RemoteDisplayStage: View {
     /// What is already there moves over for it at once with Reduce Motion.
     private var arrivalAnimation: Animation? { reduceMotion ? nil : .snappy }
 
-    private struct Metrics: Equatable {
-        var size: CGSize
-        var insets: ViewInsets
-        var scale: CGFloat
-    }
-
     /// Folded like a laptop the stage has the pane above the fold and nothing under it: below are
     /// the fold and the other pane, where a system keyboard comes up with its edge against this
     /// pane's. Running under that keyboard, or counting it as this view's own margin, would size the
@@ -118,7 +112,6 @@ struct RemoteDisplayStage: View {
             let safe = ViewInsets(insets, layoutDirection: layoutDirection)
             let layout = ScreenArrangement(of: session, size: size, safe: safe, fold: fold, isLeftToRight: isLeftToRight).layout
             let picture = pictureInsets(size: size, safe: safe, layout: layout)
-            let metrics = Metrics(size: size, insets: picture, scale: displayScale)
             // Words and buttons keep to the desktop's part of the screen, clear of the fold, the panel and the pill.
             let clearance = clearance(of: picture, safe: safe, layout: layout)
             ZStack {
@@ -246,13 +239,42 @@ struct RemoteDisplayStage: View {
             .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: DispatchQueue.main)) { _ in
                 savesPower = ProcessInfo.processInfo.isLowPowerModeEnabled
             }
-            .onChange(of: metrics, initial: true) { _, new in
-                session.stageLayoutChanged(size: new.size, safeArea: new.insets, deviceScale: new.scale)
+            .background {
+                // The renderer draws the desktop where it is told to, so each step of the way is told.
+                StageLayout(session: session, size: size, scale: displayScale, insets: picture)
+                    .animation(reduceMotion ? nil : .controls(), value: picture)
+                    // Turned or opened, it is another stage.
+                    .id(size)
             }
         }
         // The keyboard must not resize the stage; the viewport model slides the desktop instead.
         .ignoresSafeArea(isDocked ? [] : .keyboard)
         .background { Color.black.ignoresSafeArea() }
+    }
+}
+
+/// Has the desktop make room, and take it back, together with the toolbar and the panel.
+private struct StageLayout: View, Animatable {
+    let session: SessionModel
+    let size: CGSize
+    let scale: CGFloat
+    var insets: ViewInsets
+
+    nonisolated var animatableData: AnimatablePair<AnimatablePair<Double, Double>, AnimatablePair<Double, Double>> {
+        get { .init(.init(insets.top, insets.bottom), .init(insets.left, insets.right)) }
+        set { insets = ViewInsets(top: newValue.first.first, left: newValue.second.first, bottom: newValue.first.second, right: newValue.second.second) }
+    }
+
+    private struct Metrics: Equatable {
+        var size: CGSize
+        var insets: ViewInsets
+        var scale: CGFloat
+    }
+
+    var body: some View {
+        Color.clear.onChange(of: Metrics(size: size, insets: insets, scale: scale), initial: true) { _, new in
+            session.stageLayoutChanged(size: new.size, safeArea: new.insets, deviceScale: new.scale)
+        }
     }
 }
 
