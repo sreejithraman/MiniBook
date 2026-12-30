@@ -820,8 +820,8 @@ import Testing
         try await waitUntil { offer(model) == .lockScreen }
         #expect(typed(session).isEmpty)
         model.answerUnlockOffer()
-        try await waitUntil { typed(session) == "demo" }
-        #expect(keys(session) == [.leftShift], "it wakes the lock screen, and sends no Return")
+        try await waitUntil { typed(session) == "demo" && !model.isAnsweringUnlockOffer }
+        #expect(keys(session) == [.leftShift, .returnOrEnter], "it wakes the lock screen first")
         #expect(offer(model) == nil)
         // Unlocked, and locked again: that is a new request.
         scripted.change { $0.isLocked = false }
@@ -923,8 +923,8 @@ import Testing
         try await waitUntil { keys(session) == [.leftShift] }
         #expect(typed(session).isEmpty)
         scripted.change { $0.asksForPassword = true }
-        try await waitUntil { typed(session) == "demo" }
-        #expect(keys(session) == [.leftShift])
+        try await waitUntil { typed(session) == "demo" && !model.isAnsweringUnlockOffer }
+        #expect(keys(session) == [.leftShift, .returnOrEnter])
     }
 
     /// The Mac's word that its field is gone comes late.
@@ -1004,12 +1004,13 @@ import Testing
         }
         let session = fixture.backend.sessions[0]
         session.simulateNotice(said == "lock" ? .remoteScreenLocked(true) : .remoteSecureInput(true))
-        try await waitUntil { offer(model) == (said == "lock" ? .lockScreen : .passwordField) }
+        // One that is locked says so as soon as it is asked.
+        try await waitUntil { offer(model) == (said == "lock" || answer == "asking" ? .lockScreen : .passwordField) }
         // Somebody else's lock screen would take the offer away before the tap.
         if answer == "elsewhere" { scripted.change { $0.user = answer } }
         model.answerUnlockOffer()
         try await waitUntil { !model.isAnsweringUnlockOffer }
-        #expect(typed(session) == (isTyped ? "demo" : "") && keys(session) == (["asking", "locked"].contains(answer) ? [.leftShift] : []))
+        #expect(typed(session) == (isTyped ? "demo" : "") && keys(session) == (answer == "asking" ? [.leftShift, .returnOrEnter] : answer == "locked" ? [.leftShift] : []))
         #expect(offer(model) == nil && model.banner == nil)
         guard said == "lock", answer == "silent" else { return }
         scripted.change { ($0.user, $0.isLocked, $0.asksForPassword) = ("demo", true, nil) }

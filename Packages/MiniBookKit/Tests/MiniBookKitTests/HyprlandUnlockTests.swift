@@ -125,8 +125,8 @@ import Testing
         #expect(rig.typed().isEmpty)
         reply("tux", to: rig)
         try await waitUntil { !rig.typed().isEmpty && !model.isAnsweringUnlockOffer }
-        // Whatever was left in the field goes first, and there is no Return.
-        #expect(rig.typed() == ["\(KeyCode.escape)", "tux"])
+        // Whatever was left in the field goes first.
+        #expect(rig.typed() == ["\(KeyCode.escape)", "tux", "\(KeyCode.returnOrEnter)"])
         try await letItBeAsked(rig)
         #expect(!isOffered(rig) && rig.saved == nil, "typed, and not unlocked yet")
 
@@ -136,8 +136,8 @@ import Testing
         rig.computer.desktop.change { $0.isLocked = true }
         try await waitUntil { isOffered(rig) }
         model.answerUnlockOffer()
-        try await waitUntil { rig.typed().count == 4 }
-        #expect(rig.typed().last == "tux" && model.prompts.pending == nil)
+        try await waitUntil { rig.typed().count == 6 }
+        #expect(rig.typed().suffix(2) == ["tux", "\(KeyCode.returnOrEnter)"] && model.prompts.pending == nil)
         #expect(rig.connector.logins.count == 1, "no connection of its own")
         #expect(!rig.computer.asked.contains { $0.contains("tux") }, "it is in no command")
     }
@@ -248,7 +248,7 @@ import Testing
         rig.model.answerUnlockOffer()
         _ = try await question(rig)
         reply("tux", to: rig)
-        try await waitUntil { rig.typed().last == "tux" }
+        try await waitUntil { rig.typed().contains("tux") }
         rig.fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
         rig.computer.desktop.change { $0.isLocked = false }
         try await waitUntil { rig.fixture.backend.sessions.count == 2 && rig.model.phase == .connected }
@@ -274,7 +274,7 @@ import Testing
         rig.model.sceneDidBecomeActive()
         _ = try await question(rig)
         reply("tux", to: rig)
-        try await waitUntil { rig.typed().last == "tux" }
+        try await waitUntil { rig.typed().contains("tux") }
     }
 
     /// As for a Mac's password.

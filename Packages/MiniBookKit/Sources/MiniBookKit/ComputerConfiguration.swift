@@ -68,6 +68,13 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
     /// Saved as text for the same reason: a kind added later must still load here.
     private var icon: String?
     private var color: String?
+    private var ownerCheckOffered: Bool?
+
+    /// Requiring the device owner for the computer's passwords was offered once, whatever came of it.
+    var wasOfferedOwnerCheck: Bool {
+        get { ownerCheckOffered ?? false }
+        set { ownerCheckOffered = newValue ? true : nil }
+    }
 
     /// How the computer's saved passwords are kept (the remote-desktop one and its SSH ones), and
     /// the marks kept beside them. Never in iCloud Keychain, since the computer is not either.
@@ -151,6 +158,7 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
         take(\.wakeOnLAN)
         take(\.icon)
         take(\.color)
+        take(\.ownerCheckOffered)
     }
 
     /// Fit This Device: ask for a Retina (2x) display wherever the Mac makes one for the pane's
