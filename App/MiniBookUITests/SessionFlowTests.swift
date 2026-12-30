@@ -367,9 +367,11 @@ final class SessionFlowTests: XCTestCase {
         address.typeText("omarchy")
         let toggle = app.switches["use-tailremote"].firstMatch.waitToExist()
         XCTAssertTrue(app.staticTexts["TailRemote for Omarchy"].waitForExistence(timeout: 5))
-        toggle.tap()
-        XCTAssertTrue(app.staticTexts["Sign In"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.staticTexts["TailRemote for Omarchy"].exists)
+        XCTAssertEqual(toggle.value as? String, "1")
+        flip(toggle)
+        XCTAssertTrue(app.wait(5) { toggle.value as? String == "0" })
+        XCTAssertTrue(app.staticTexts["TailRemote for Omarchy"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 5))
     }
 
     @MainActor
