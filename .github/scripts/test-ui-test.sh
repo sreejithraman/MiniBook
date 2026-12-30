@@ -3,13 +3,16 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Checks how Scripts/ui-test.sh uses a simulator it is given, with stand-ins for Xcode and macOS: that
-# simulator only, and nothing else on the Mac is changed.
+# simulator only, and nothing else on the Mac is changed. Then how Scripts/ui-tests.py chooses the tests
+# and shares them among simulators.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$work/checkout/Scripts" "$work/bin" "$work/tmp"
-cp Scripts/ui-test.sh "$work/checkout/Scripts/"
+root="$PWD"
+mkdir -p "$work/checkout/Scripts" "$work/checkout/App" "$work/bin" "$work/tmp"
+cp Scripts/ui-test* "$work/checkout/Scripts/"
+cp -R App/MiniBookUITests "$work/checkout/App/"
 cd "$work/checkout"
 
 # Each notes what it was asked. DeviceHub and Simulator are running, and there is a virtual machine.
@@ -69,4 +72,34 @@ mkdir "$work/tmp/minibook-ui-test-GIVEN.lock"
 run 1 --no-build --device GIVEN
 [[ ! -s "$work/bin/asked" ]] || fail "It tested on a simulator in use."
 run 0 --no-build --device OTHER
+rmdir "$work/tmp/minibook-ui-test-GIVEN.lock"
+
+named() { sed -n 's/.*-only-testing:MiniBookUITests\///p' | sort; }
+arguments() { tested | tr ' ' '\n'; }
+run 0 --no-build --everyday --device GIVEN
+[[ "$(arguments | named)" == "$(Scripts/ui-tests.py --everyday 2>/dev/null | sed 's/.*UITests\///' | sort)" ]] || fail "It didn't run the everyday tests."
+run 2 --everyday --device GIVEN -only-testing:MiniBookUITests/SessionFlowTests
+run 2 --device GIVEN --device GIVEN
+run 2 --device GIVEN --device OTHER -only-testing:MiniBookUITests/SessionFlowTests
+run 0 --no-build --device GIVEN
+arguments | named > "$work/normal"
+if grep -E '^(ScreenshotTests|LiveConnectionTests|Store|ManualTestSetup)' "$work/normal"; then fail "It ran tests that are only for a request."; fi
+
+# Three simulators run every test once between them, from what one build wrote.
+mkdir -p DerivedData/Build/Products
+touch DerivedData/Build/Products/MiniBook.xctestrun
+run 0 --device ONE --device TWO --device THREE
+[[ "$(grep -c '^xcodebuild build-for-testing ' "$work/bin/asked")" == 1 ]] || fail "It didn't build once."
+for device in ONE TWO THREE; do
+    [[ "$(tested | grep -c -- "id=$device .*-only-testing:")" == 1 ]] || fail "$device didn't get a share."
+done
+arguments | named | diff "$work/normal" - || fail "The shares aren't the normal suite."
+[[ -z "$(ls "$work/tmp")" ]] || fail "It left a lock."
+echo 65 > "$work/bin/ends"; run 1 --no-build --device ONE --device TWO; echo 0 > "$work/bin/ends"
+mkdir "$work/tmp/minibook-ui-test-TWO.lock"
+run 1 --no-build --device ONE --device TWO
+[[ "$(ls "$work/tmp")" == minibook-ui-test-TWO.lock ]] || fail "It took another run's lock or left its own."
+
+cd "$root"
+.github/scripts/test_ui_tests.py
 echo "UI test script checks passed."

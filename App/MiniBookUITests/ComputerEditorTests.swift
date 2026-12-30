@@ -140,7 +140,7 @@ final class ComputerEditorTests: XCTestCase {
         XCTAssertEqual(fields.count, 1)
         XCTAssertEqual(away.value as? String, marked.replacingOccurrences(of: "1", with: "124"))
         app.titleBarButton("Cancel").tap()
-        app.buttons["Discard Changes"].waitToExist().tap()
+        app.buttons["Discard Changes"].tapAtRest()
         XCTAssertTrue(away.waitForNonExistence(timeout: 5))
         edit("Studio Mac", in: app)
         XCTAssertFalse(away.exists, "nothing was saved")

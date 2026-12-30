@@ -11,7 +11,7 @@ final class WindowZoomMenuTests: XCTestCase {
     private func openZoomPresets(_ scenario: String) -> XCUIApplication {
         let app = XCUIApplication.minibook(scenario: scenario, autoConnect: true)
         app.press(.desktop)
-        app.buttons["apps-show"].waitToExist().tap()
+        app.buttons["apps-show"].tapAtRest()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         app.macApp("com.apple.mail").waitToExist()
         app.showInputPanel("Trackpad")

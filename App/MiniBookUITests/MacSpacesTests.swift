@@ -161,7 +161,7 @@ final class MacSpacesTests: XCTestCase {
     private func openSpaces(_ scenario: String, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication.minibook(scenario: scenario, autoConnect: true, extra: extra)
         app.press(.desktop)
-        app.buttons["apps-show"].waitToExist().tap()
+        app.buttons["apps-show"].tapAtRest()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         let card = app.buttons[Self.hasSpaces && scenario != "mac-spaces-backup" ? "space-1" : "space-next"].waitToExist()
         XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: 5))

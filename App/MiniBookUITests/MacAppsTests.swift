@@ -14,7 +14,7 @@ final class MacAppsTests: XCTestCase {
     func testAppsAreSwitchedToAndQuitOverSSH() {
         let app = XCUIApplication.minibook(scenario: "mac-apps", autoConnect: true)
         app.press(.desktop)
-        app.buttons["apps-show"].waitToExist().tap()
+        app.buttons["apps-show"].tapAtRest()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         let mail = app.macApp("com.apple.mail").waitToExist()
         XCTAssertEqual(app.macApp("com.apple.Safari").value as? String, "In front")
@@ -35,7 +35,7 @@ final class MacAppsTests: XCTestCase {
     func testTheMacIsPutToSleepOnlyOnceConfirmed() {
         let app = XCUIApplication.minibook(scenario: "mac-apps", autoConnect: true)
         app.press(.desktop)
-        app.buttons["apps-show"].waitToExist().tap()
+        app.buttons["apps-show"].tapAtRest()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         app.buttons["mac-sleep"].waitToExist().tap()
         // The sheet's button may be listed twice, once for its popover form.

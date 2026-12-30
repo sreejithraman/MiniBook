@@ -1162,7 +1162,7 @@ final class SessionFlowTests: XCTestCase {
         menu.tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “”, 2 key presses"))
         XCTAssertEqual(app.element("modifier-command").value as? String, "Off")
-        app.buttons["strip-show-windows"].waitToExist().tap()
+        app.buttons["strip-show-windows"].tapAtRest()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         app.buttons["window-0xa1"].waitToExist()
         XCTAssertFalse(app.buttons["strip-show-windows"].exists)
@@ -1177,7 +1177,7 @@ final class SessionFlowTests: XCTestCase {
         // The toolbar slides to its place as the session starts, and a tap meanwhile misses.
         app.buttons["more-menu"].waitToExist().waitForFrame("at rest") { !$0.isEmpty }
         app.openWorkspaceMap()
-        app.buttons["map-show-windows"].waitToExist().tap()
+        app.buttons["map-show-windows"].tapAtRest()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         XCTAssertTrue(app.buttons["Trust"].firstMatch.waitForNonExistence(timeout: 5))
         app.showWorkspaceMap()
@@ -1220,7 +1220,7 @@ final class SessionFlowTests: XCTestCase {
     func testHiddenWindowsComeBackToTheWorkspaceOnScreen() {
         let app = XCUIApplication.minibook(scenario: "omarchy-hidden", autoConnect: true)
         app.openWorkspaceMap()
-        app.buttons["map-show-windows"].waitToExist().tap()
+        app.buttons["map-show-windows"].tapAtRest()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         XCTAssertTrue(app.buttons["Trust"].firstMatch.waitForNonExistence(timeout: 5))
         app.showWorkspaceMap()
@@ -1261,7 +1261,7 @@ final class SessionFlowTests: XCTestCase {
     func testAHeldWorkspaceListsItsWindows() {
         let app = XCUIApplication.minibook(scenario: "omarchy-crowded", autoConnect: true)
         app.openWorkspaceMap()
-        app.buttons["map-show-windows"].waitToExist().tap()
+        app.buttons["map-show-windows"].tapAtRest()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         XCTAssertTrue(app.buttons["Trust"].firstMatch.waitForNonExistence(timeout: 5))
         app.showWorkspaceMap()
@@ -1324,7 +1324,7 @@ final class SessionFlowTests: XCTestCase {
     func testAFingerHoldsAWorkspaceAndSlidesToAWindow() throws {
         let app = XCUIApplication.minibook(scenario: "omarchy-crowded", autoConnect: true)
         app.openWorkspaceMap()
-        app.buttons["map-show-windows"].waitToExist().tap()
+        app.buttons["map-show-windows"].tapAtRest()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         XCTAssertTrue(app.buttons["Trust"].firstMatch.waitForNonExistence(timeout: 5))
         app.showWorkspaceMap()
@@ -1380,7 +1380,7 @@ final class SessionFlowTests: XCTestCase {
     @MainActor
     func testAnOmarchyDesktopIsSetUpToShowItsWindows() {
         let app = XCUIApplication.minibook(scenario: "omarchy-new", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"])
-        app.buttons["strip-show-windows"].waitToExist().tap()
+        app.buttons["strip-show-windows"].tapAtRest()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         app.buttons["window-setup-begin"].waitToExist().tap()
         let add = app.buttons["window-setup-add"].waitToExist()
@@ -1394,7 +1394,7 @@ final class SessionFlowTests: XCTestCase {
     @MainActor
     func testSSHIsTurnedOnFromTheSessionToShowAnOmarchyDesktopsWindows() {
         let app = XCUIApplication.minibook(scenario: "omarchy-no-ssh", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"])
-        app.buttons["strip-show-windows"].waitToExist().tap()
+        app.buttons["strip-show-windows"].tapAtRest()
         turnOnSSH(in: app)
         app.buttons["window-0xa1"].waitToExist()
         XCTAssertFalse(app.buttons["ssh-startup-connect"].exists)

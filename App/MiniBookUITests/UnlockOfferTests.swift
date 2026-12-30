@@ -44,9 +44,9 @@ final class UnlockOfferTests: XCTestCase {
     @MainActor
     private func openOmarchyUnlock() -> XCUIApplication {
         let app = XCUIApplication.minibook(scenario: "omarchy-locked", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"])
-        app.buttons["strip-show-windows"].waitToExist().tap()
+        app.buttons["strip-show-windows"].tapAtRest()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
-        app.buttons["unlock-offer"].waitToExist().tap()
+        app.buttons["unlock-offer"].tapAtRest()
         return app
     }
 

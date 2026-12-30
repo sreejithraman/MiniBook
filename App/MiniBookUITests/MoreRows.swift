@@ -14,7 +14,7 @@ extension XCUIApplication {
         if element("more-panel").exists {
             if buttons["more-back"].exists { buttons["more-back"].tap() }
         } else {
-            if !buttons["more-menu"].waitForExistence(timeout: 5) { showControls() }
+            if !wait(5, until: { self.lookAtToolbar().has("more-menu") }) { showControls() }
             buttons["more-menu"].waitToExist(file: file, line: line).tap()
         }
         buttons["disconnect"].waitToExist(file: file, line: line)

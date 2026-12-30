@@ -66,7 +66,7 @@ final class ToolbarTests: XCTestCase {
     func testTheMacsAppsAreOnTopOfEveryPanel() throws {
         let app = connect(scenario: "mac-apps")
         app.press(.desktop)
-        app.buttons["apps-show"].waitToExist().tap()
+        app.buttons["apps-show"].tapAtRest()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         try checkRow(app, first: app.element("row-app-com.apple.mail"), second: app.element("row-app-com.apple.Safari"))
     }
@@ -75,7 +75,7 @@ final class ToolbarTests: XCTestCase {
     func testOmarchysWorkspacesAreOnTopOfEveryPanel() throws {
         let app = connect(scenario: "omarchy")
         app.press(.desktop)
-        app.buttons["strip-show-windows"].waitToExist().tap()
+        app.buttons["strip-show-windows"].tapAtRest()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         XCTAssertTrue(app.buttons["strip-show-windows"].waitForNonExistence(timeout: 10))
         try checkRow(app, first: app.element("workspace-2"), second: app.element("workspace-3"))

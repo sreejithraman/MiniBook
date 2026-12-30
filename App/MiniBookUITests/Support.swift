@@ -89,7 +89,7 @@ extension XCUIApplication {
 
     /// Shows the whole toolbar if it is small. Folded like a laptop it always is whole.
     func showControls() {
-        if element("laptop-controls").exists || buttons["collapse-controls"].waitForExistence(timeout: 2) { return }
+        if wait(2, until: { let look = self.lookAtToolbar(); return look.isLaptopRow || look.has("collapse-controls") }) { return }
         buttons["expand-controls"].waitToExist().tap()
         buttons["collapse-controls"].waitToExist()
     }
@@ -138,24 +138,56 @@ extension XCUIApplication {
         }
     }
 
-    /// The panel's own button, on a toolbar long enough for one each.
-    func ownButton(of panel: Panel) -> XCUIElement? {
-        panel.identifiers.map { buttons[$0] }.first { $0.exists }
+    /// The toolbar, or a laptop's row, in one look at the screen, so that nothing changes between two questions about it.
+    /// Only for deciding what to do next. After an action it takes a new look.
+    struct ToolbarLook {
+        fileprivate var controls: [String: any XCUIElementSnapshot] = [:]
+        fileprivate(set) var isLaptopRow = false
+
+        func has(_ identifier: String) -> Bool { controls[identifier] != nil }
+
+        /// The panel's own button, on a toolbar long enough for one each.
+        fileprivate func ownButton(of panel: Panel) -> String? { panel.identifiers.first(where: has) }
+
+        func isOpen(_ panel: Panel) -> Bool {
+            if let own = ownButton(of: panel) { return controls[own]?.isSelected == true }
+            guard let folded = controls["panels"] else { return false }
+            return folded.isSelected && panel.titles.contains(folded.label)
+        }
     }
 
-    func isOpen(_ panel: Panel) -> Bool {
-        if let own = ownButton(of: panel) { return own.isSelected }
-        let folded = buttons["panels"]
-        return folded.exists && folded.isSelected && panel.titles.contains(folded.label)
+    func lookAtToolbar() -> ToolbarLook {
+        var look = ToolbarLook()
+        let bar = descendants(matching: .any).matching(NSPredicate(format: "identifier IN {'control-strip', 'laptop-controls'}")).firstMatch
+        // It can be drawn anew between the two.
+        guard bar.exists, let root = (try? bar.snapshot()) ?? (try? bar.snapshot()) else { return look }
+        look.isLaptopRow = root.identifier == "laptop-controls"
+        func note(_ part: any XCUIElementSnapshot) {
+            // The outer one speaks for a button of the system's inside it.
+            if part.elementType == .button, !part.identifier.isEmpty, look.controls[part.identifier] == nil { look.controls[part.identifier] = part }
+            part.children.forEach(note)
+        }
+        note(root)
+        return look
     }
+
+    /// The panel's own button, on a toolbar long enough for one each.
+    func ownButton(of panel: Panel) -> XCUIElement? { lookAtToolbar().ownButton(of: panel).map { buttons[$0] } }
+
+    func isOpen(_ panel: Panel) -> Bool { lookAtToolbar().isOpen(panel) }
 
     /// Presses a panel's button, or takes the panel from the list of the one button for all of them. An open one closes.
     func press(_ panel: Panel, isCancelled: Bool = false, file: StaticString = #filePath, line: UInt = #line) {
         // They can be folding as the session starts.
-        _ = wait(30) { self.buttons["panels"].exists || self.ownButton(of: panel) != nil }
-        if let own = ownButton(of: panel), !isCancelled { return own.tap() }
-        let folded = buttons["panels"].waitToExist(file: file, line: line)
-        if panel.titles.contains(folded.label), !isCancelled { return folded.tap() }
+        var look = lookAtToolbar()
+        _ = wait(30) {
+            if look.has("panels") || look.ownButton(of: panel) != nil { return true }
+            look = self.lookAtToolbar()
+            return false
+        }
+        if let own = look.ownButton(of: panel), !isCancelled { return buttons[own].tap() }
+        guard let folded = look.controls["panels"] else { return XCTFail("The toolbar has no button for \(panel)", file: file, line: line) }
+        if panel.titles.contains(folded.label), !isCancelled { return buttons["panels"].tap() }
         slideOverPanels(to: panel, isCancelled: isCancelled)
     }
 
@@ -221,11 +253,19 @@ extension XCUIApplication {
     /// Opens a panel, or with "Hidden" closes the open one.
     func showInputPanel(_ title: String, file: StaticString = #filePath, line: UInt = #line) {
         // One that is small has the panels' button by default.
-        if !buttons["panels"].exists { showControls() }
+        var look = lookAtToolbar()
+        if !look.has("panels") {
+            showControls()
+            look = lookAtToolbar()
+        }
         let panels: [Panel] = [.desktop, .keyboard, .trackpad]
         guard title != "Hidden" else {
-            if let open = panels.first(where: isOpen) { press(open, file: file, line: line) }
-            XCTAssertTrue(wait(5) { panels.allSatisfy { !self.isOpen($0) } }, "a panel is still open", file: file, line: line)
+            if let open = panels.first(where: look.isOpen) { press(open, file: file, line: line) }
+            XCTAssertTrue(wait(5) {
+                let now = self.lookAtToolbar()
+                // One without its buttons says nothing about the panels.
+                return panels.allSatisfy { (now.has("panels") || now.ownButton(of: $0) != nil) && !now.isOpen($0) }
+            }, "a panel is still open", file: file, line: line)
             return
         }
         let panel: Panel
@@ -235,7 +275,7 @@ extension XCUIApplication {
         case "Desktop": panel = .desktop
         default: return XCTFail("Unknown panel \(title)", file: file, line: line)
         }
-        if !isOpen(panel) { press(panel, file: file, line: line) }
+        if !look.isOpen(panel) { press(panel, file: file, line: line) }
         XCTAssertTrue(wait(5) { self.isOpen(panel) }, "\(title) did not open", file: file, line: line)
         if panel == .trackpad { element("deck-trackpad").waitToExist(file: file, line: line) }
     }
@@ -244,7 +284,7 @@ extension XCUIApplication {
         let deadline = Date().addingTimeInterval(timeout)
         while !isTrue() {
             if Date() > deadline { return false }
-            Thread.sleep(forTimeInterval: 0.2)
+            Thread.sleep(forTimeInterval: 0.1)
         }
         return true
     }
@@ -550,28 +590,45 @@ extension XCUIApplication {
     }
 
     /// Waits until the remote display reports the given text in its accessibility value. On a busy Mac an
-    /// app that has just opened can take a minute to answer at all. To check that a text does not come in
-    /// time, use `remoteDisplay.waitForValue`: this looks once more when the time is up.
+    /// app that has just opened can take a minute to answer at all.
     @discardableResult
     func waitForRemoteDisplay(containing text: String, timeout: TimeInterval = 60) -> Bool {
-        if remoteDisplay.waitForValue(containing: text, timeout: timeout) { return true }
-        // One look can take the whole wait, and shows what was there when it began.
-        return ((try? remoteDisplay.snapshot())?.value as? String)?.contains(text) ?? false
+        remoteDisplay.waitForValue(containing: text, timeout: timeout)
     }
 }
 
+/// XCTest's own waits pause for a second before their first look, and most of the time what they wait for is there already.
+/// These look at once and then ten times a second. In this target they take the place of XCTest's, by having their names.
 extension XCUIElement {
+    @nonobjc func waitForExistence(timeout: TimeInterval) -> Bool { poll(timeout) { exists } }
+
+    /// True at once for what was never there: a check that something went needs one before it that it came.
+    @nonobjc func waitForNonExistence(timeout: TimeInterval) -> Bool { poll(timeout) { !exists } }
+
+    @nonobjc func wait<Value: Equatable>(for property: KeyPath<XCUIElement, Value>, toEqual value: Value, timeout: TimeInterval) -> Bool {
+        poll(timeout) { exists && self[keyPath: property] == value }
+    }
+
+    /// The last look begins no earlier than the time is up, as one look can take the whole wait on a busy Mac.
+    private func poll(_ timeout: TimeInterval, _ isTrue: () -> Bool) -> Bool {
+        let deadline = Date(timeIntervalSinceNow: timeout)
+        while true {
+            let isLast = Date() >= deadline
+            if isTrue() { return true }
+            if isLast { return false }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+    }
+
     /// Waits until the element's accessibility value contains `text`.
     @discardableResult
     func waitForValue(containing text: String, timeout: TimeInterval = 15) -> Bool {
-        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", text), object: self)
-        return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
+        poll(timeout) { exists && (value as? String)?.contains(text) == true }
     }
 
     /// Waits until the element's accessibility value is exactly `text`, as what was typed can take a moment to show.
     func waitForValue(_ text: String, timeout: TimeInterval = 5) -> Bool {
-        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", text), object: self)
-        return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
+        poll(timeout) { exists && value as? String == text }
     }
 
     /// Waits until the element is where `isThere` says and has stopped moving. What a finger moved
@@ -595,6 +652,13 @@ extension XCUIElement {
             isConfirming = true
         }
         XCTFail("\(self) is not \(place): \(last.map { "\($0)" } ?? "gone")", file: file, line: line)
+    }
+
+    /// Taps it once it has stopped moving. A tap at where it was a moment ago, as while its panel comes up, is lost.
+    func tapAtRest(file: StaticString = #filePath, line: UInt = #line) {
+        waitToExist(file: file, line: line)
+        waitForFrame("at rest", file: file, line: line) { !$0.isEmpty }
+        tap()
     }
 
     @discardableResult

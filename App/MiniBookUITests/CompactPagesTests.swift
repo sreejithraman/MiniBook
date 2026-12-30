@@ -56,7 +56,7 @@ final class CompactPagesTests: XCTestCase {
         app.element("workspace-strip").waitToExist()
         XCTAssertFalse(app.element("workspace-map").exists)
         app.buttons["full-page"].tap()
-        app.buttons["map-show-windows"].waitToExist().tap()
+        app.buttons["map-show-windows"].tapAtRest()
         // The question takes the page's place.
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         XCTAssertFalse(app.buttons["full-page-done"].exists)
@@ -89,7 +89,7 @@ final class CompactPagesTests: XCTestCase {
     @MainActor
     func testTheMacsWindowsAndAppNamesAreOnTheWholePage() throws {
         let app = try open("mac-spaces-displays")
-        app.buttons["apps-show"].waitToExist().tap()
+        app.buttons["apps-show"].tapAtRest()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         app.buttons["space-1"].waitToExist()
         app.macApp("com.apple.mail").waitToExist()
