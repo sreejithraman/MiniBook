@@ -138,6 +138,49 @@ import Testing
         #expect(model.uiState.keyboardHeight(in: phone) == 0)
     }
 
+    /// As iOS 27 reported them while an iPhone 17 Pro turned upright again. The keyboard stayed, and no more came.
+    @Test func aTurningPhoneIsNotTakenForOneWithoutAKeyboard() {
+        let upright = ViewSize(width: 402, height: 874), side = ViewSize(width: 874, height: 402)
+        func report(_ y: Double, _ width: Double, _ height: Double, isHide: Bool = false, in window: ViewSize) -> KeyboardReport {
+            KeyboardReport(frame: ViewRect(x: 0, y: y, width: width, height: height), isHide: isHide, view: ViewRect(size: window), screen: window, canFloat: false)
+        }
+        #expect(report(402, 874, 0, in: upright) == .outdated)
+        #expect(report(402, 874, 0, isHide: true, in: upright) == .outdated)
+        #expect(report(222, 874, 180, in: upright) == .outdated)
+        #expect(report(874, 402, 0, isHide: true, in: side) == .outdated)
+        #expect(report(222, 402, 180, in: side) == .outdated)
+        #expect(report(573, 402, 301, in: upright) == .up(301))
+        #expect(report(222, 874, 180, in: side) == .up(180))
+        // Taken away for good, or never there with a hardware keyboard.
+        #expect(report(874, 402, 0, isHide: true, in: upright) == .gone)
+        #expect(report(874, 402, 301, in: upright) == .gone)
+        #expect(report(0, 0, 0, isHide: true, in: upright) == .gone)
+        // An iPhone Duo opened upright: as wide as the new screen, and as far down as the old one.
+        #expect(report(669, 669, 226, in: ViewSize(width: 669, height: 951)) == .outdated)
+    }
+
+    /// As an iPad Pro reported them: the keyboard is in its new place before the view is, and the old one is shrunk first.
+    @Test func aTurningIPadsKeyboardIsNotFloating() {
+        let upright = ViewSize(width: 1032, height: 1376), side = ViewSize(width: 1376, height: 1032)
+        func report(_ y: Double, _ width: Double, _ height: Double, x: Double = 0, isHide: Bool = false, on screen: ViewSize, view: ViewRect? = nil) -> KeyboardReport {
+            KeyboardReport(frame: ViewRect(x: x, y: y, width: width, height: height), isHide: isHide, view: view ?? ViewRect(size: screen), screen: screen, canFloat: true)
+        }
+        #expect(report(1009, 1032, 367, on: upright, view: ViewRect(x: 0, y: 0, width: 1304.5, height: 1103)) == .outdated)
+        #expect(report(1009, 1032, 367, on: upright) == .up(367))
+        #expect(report(1032, 1376, 0, isHide: true, on: upright, view: ViewRect(size: side)) == .outdated)
+        #expect(report(774, 1032, 0, isHide: true, on: upright) == .outdated)
+        #expect(report(687, 1032, 345, on: upright) == .outdated)
+        #expect(report(1032, 774, 0, isHide: true, on: side) == .outdated)
+        #expect(report(498.75, 774, 275.25, on: side) == .outdated)
+        #expect(report(1376, 1032, 0, isHide: true, on: upright) == .gone)
+        // Small and over the desktop, or undocked.
+        #expect(report(800, 320, 260, x: 600, on: upright) == .floating)
+        #expect(report(600, 1032, 367, on: upright) == .floating)
+        // In a window that ends above the bottom of the screen, and in one that the keyboard does not reach.
+        #expect(report(1009, 1032, 367, on: upright, view: ViewRect(x: 200, y: 300, width: 700, height: 900)) == .up(191))
+        #expect(report(1009, 1032, 367, on: upright, view: ViewRect(x: 200, y: 100, width: 700, height: 800)) == .gone)
+    }
+
     @MainActor @Test func theNextSessionStartsWithTheMeasuredHeight() throws {
         var fixture = try Fixture()
         let suite = "MiniBookKitTests.reach.\(UUID().uuidString)"
