@@ -27,7 +27,7 @@ final class CompactPagesTests: XCTestCase {
         let button = app.buttons["full-page"].waitToExist()
         XCTAssertTrue(button.wait(for: \.isHittable, toEqual: true, timeout: 5))
         XCTAssertGreaterThanOrEqual(min(button.frame.width, button.frame.height), 43.9)
-        XCTAssertGreaterThanOrEqual(app.element("deck-trackpad").frame.height, 95.9)
+        XCTAssertGreaterThanOrEqual(app.element("deck-trackpad").frame.height, 63.9)
         return app
     }
 

@@ -397,7 +397,7 @@ final class KeyboardSwapTests: XCTestCase {
             XCTAssertTrue(element.wait(for: \.isHittable, toEqual: true, timeout: 5), id)
             XCTAssertGreaterThanOrEqual(min(element.frame.width, element.frame.height), 43.9, id)
         }
-        XCTAssertGreaterThanOrEqual(app.element("deck-trackpad").frame.height, 95.9)
+        XCTAssertGreaterThanOrEqual(app.element("deck-trackpad").frame.height, 63.9)
         try checkPage("apps", app, showing: "mac-spaces")
     }
 

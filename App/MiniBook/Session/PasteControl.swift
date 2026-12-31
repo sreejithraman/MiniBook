@@ -169,20 +169,76 @@ extension UIApplication {
 }
 
 extension SessionModel {
-    /// Pastes this device's clipboard, read here and now: a press is the moment iOS may ask "Allow
-    /// Paste?". A clipboard without text is not read, since the question would be for nothing.
+    /// Pastes this device's clipboard, read here and now: a press is the moment iOS may ask "Allow Paste?".
     @discardableResult
-    func pasteDeviceClipboard() -> CommandResult {
-        paste {
-            let pasteboard = UIPasteboard.general, count = pasteboard.changeCount
-            guard pasteboard.hasStrings else { return nil }
-            // Nothing says what the setting is, but only a person takes this long to answer.
-            let start = ContinuousClock.now
-            let text = pasteboard.string
-            let wasAsked = start.duration(to: .now) > .milliseconds(400)
-            if text == nil, !wasAsked { reportPasteIsOff() }
-            if text != nil, wasAsked { PasteSettingTip.hasBeenAsked = true }
-            return text.map { ($0, pasteboard.changeCount == count ? count : nil) }
+    func pasteDeviceClipboard() -> CommandResult { paste(DeviceClipboard.read) }
+}
+
+@MainActor enum DeviceClipboard {
+    /// A clipboard without text is not read, since iOS's question would be for nothing.
+    static func read() -> DeviceClipboardRead {
+        if let simulated { return simulated() }
+        let pasteboard = UIPasteboard.general, count = pasteboard.changeCount
+        guard pasteboard.hasStrings else { return .nothing }
+        // Nothing says what the setting is, but only a person takes this long to answer.
+        let start = ContinuousClock.now
+        let text = pasteboard.string
+        let wasAsked = start.duration(to: .now) > .milliseconds(400)
+        if let text {
+            if wasAsked { PasteSettingTip.hasBeenAsked = true }
+            return text.isEmpty ? .nothing : .text(text, changeCount: pasteboard.changeCount == count ? count : nil)
+        }
+        // Someone may just have said no. Asking for it again could bring the question back.
+        guard !wasAsked else { return .failed }
+        guard let provider = pasteboard.itemProviders.first(where: { $0.canLoadObject(ofClass: String.self) }) else { return .nothing }
+        return .waiting(load(from: provider, changeCount: count))
+    }
+
+    /// Asked for in the press as well, and unlike the pasteboard's own string it says what went wrong.
+    private static func load(from provider: NSItemProvider, changeCount: Int) -> Task<DeviceClipboardRead, Never> {
+        let (answers, answer) = AsyncStream<Result<String?, any Error>>.makeStream()
+        let progress = provider.loadObject(ofClass: String.self) { text, error in
+            answer.yield(error.map(Result.failure) ?? .success(text))
+            answer.finish()
+        }
+        return Task {
+            let result = await withTaskCancellationHandler {
+                for await answer in answers { return answer as Result<String?, any Error>? }
+                return nil
+            } onCancel: { progress.cancel() }
+            switch result {
+            case .success(let text?) where !text.isEmpty: return .text(text, changeCount: UIPasteboard.general.changeCount == changeCount ? changeCount : nil)
+            case .success: return .nothing
+            case .failure(let error): return isRefusal(error) ? .refused : .failed
+            case nil: return .failed
+            }
         }
     }
+
+    /// The pasteboard's "Operation not authorized", which can be inside another error.
+    private static func isRefusal(_ error: any Error) -> Bool {
+        let error = error as NSError
+        return error.domain == "PBErrorDomain" && error.code == 13 || error.underlyingErrors.contains(where: isRefusal)
+    }
+
+    /// For UI tests, where iOS neither asks nor refuses: `-MiniBookClipboardRead asked|slow|refused|failed`.
+    private static let simulated: (() -> DeviceClipboardRead)? = {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard arguments.contains("-MiniBookUITestMode"), let index = arguments.firstIndex(of: "-MiniBookClipboardRead"), index + 1 < arguments.count else { return nil }
+        func later(_ read: DeviceClipboardRead) -> DeviceClipboardRead {
+            .waiting(Task {
+                try? await Task.sleep(for: .milliseconds(1500))
+                return Task.isCancelled ? .failed : read
+            })
+        }
+        return switch arguments[index + 1] {
+        case "asked": {
+            PasteSettingTip.hasBeenAsked = true
+            return .text("Copied here", changeCount: nil)
+        }
+        case "slow": { later(.text("Copied elsewhere", changeCount: nil)) }
+        case "refused": { later(.refused) }
+        default: { later(.failed) }
+        }
+    }()
 }

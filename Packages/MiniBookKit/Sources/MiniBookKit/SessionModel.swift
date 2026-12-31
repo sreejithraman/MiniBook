@@ -2460,6 +2460,8 @@ public final class SessionModel: Identifiable {
 
     public func sceneDidEnterBackground() {
         isInBackground = true
+        // By the time the copy is there, something else may be in front.
+        if isReadingClipboard { leaveTextField() }
         // The microphone is not left listening for a screen nobody sees, nor a password typed there.
         cancelDictation()
         // The person may be fetching the password from another app.
@@ -4228,6 +4230,7 @@ public final class SessionModel: Identifiable {
     }
 
     private func discardPastes() {
+        for paste in pastesOnTheirWay { paste.reading?.cancel() }
         pasteSender?.cancel()
         pasteSender = nil
         pastesOnTheirWay.removeAll()
@@ -4522,21 +4525,32 @@ public final class SessionModel: Identifiable {
         bringClipboardOver(text, changeCount: changeCount)
     }
 
-    /// Pastes what `read` finds on this device's clipboard, if there is text. It is asked only when the
-    /// session can take it, since reading can make iOS ask "Allow Paste?".
+    /// Pastes what `read` finds on this device's clipboard, and says so where there is nothing to paste. It is asked
+    /// only when the session can take it, since reading can make iOS ask "Allow Paste?".
     @discardableResult
-    public func paste(_ read: () -> (text: String, changeCount: Int?)?) -> CommandResult {
-        guard offersDevicePaste, let copied = read(), !copied.text.isEmpty else { return .disabled }
-        paste(copied.text, changeCount: copied.changeCount)
+    public func paste(_ read: () -> DeviceClipboardRead) -> CommandResult {
+        guard offersDevicePaste else { return .disabled }
+        // Pressed again while the copy is on its way, it would arrive twice.
+        guard !isReadingClipboard else { return .done }
+        switch read() {
+        case .text(let text, let changeCount) where !text.isEmpty: paste(text, changeCount: changeCount)
+        case .waiting(let reading): enqueuePaste(PasteOnItsWay(id: UUID(), text: nil, changeCount: nil, reading: reading))
+        case let other: reportNoPaste(other)
+        }
         return .done
     }
 
-    /// iOS's setting for the app keeps the clipboard from it.
-    public func reportPasteIsOff() {
-        show(SessionBanner(
-            kind: .information, title: String(localized: "Pasting Is Off", bundle: #bundle),
-            message: String(localized: "In Settings, set Paste from Other Apps to Ask or Allow.", bundle: #bundle), needsAttention: true, offersSettings: true
-        ))
+    private func reportNoPaste(_ read: DeviceClipboardRead) {
+        let (title, message, offersSettings) = switch read {
+        case .text, .nothing:
+            (String(localized: "Nothing to Paste", bundle: #bundle), String(localized: "Copy some text first.", bundle: #bundle), false)
+        case .refused:
+            (String(localized: "Pasting Is Off", bundle: #bundle), String(localized: "In Settings, set Paste from Other Apps to Ask or Allow.", bundle: #bundle), true)
+        case .failed, .waiting:
+            (String(localized: "Couldn’t Paste", bundle: #bundle),
+             String(localized: "Copy it again, then paste once more. If that doesn’t help, check Paste from Other Apps in Settings.", bundle: #bundle), true)
+        }
+        show(SessionBanner(kind: .information, title: title, message: message, needsAttention: true, offersSettings: offersSettings))
     }
 
     /// Before text that is not typed key by key: a modifier still down on the remote machine would make
@@ -5037,6 +5051,44 @@ public final class SessionModel: Identifiable {
         bringClipboardOver(text, changeCount: changeCount)
     }
 
+    /// ⌘V on a hardware keyboard, with what was found on this device's clipboard. Without text there the remote machine
+    /// pastes what it has. Text that can't be read is no reason to paste something else.
+    public func pasteFromHardwareKeyboard(_ read: DeviceClipboardRead) {
+        guard acceptsInput, !isReadingClipboard else { return }
+        switch read {
+        case .text(let text, let changeCount): pasteFromHardwareKeyboard(text, changeCount: changeCount)
+        case .nothing: pasteFromHardwareKeyboard(nil, changeCount: nil)
+        case .waiting(let reading):
+            enqueuePaste(PasteOnItsWay(id: UUID(), text: nil, changeCount: nil, reading: reading, pastesRemoteCopyInstead: true))
+        case .refused, .failed: reportNoPaste(read)
+        }
+    }
+
+    private var isReadingClipboard: Bool { pastesOnTheirWay.contains { $0.reading != nil } }
+
+    /// How long a copy from another device may take. What is typed meanwhile waits for it.
+    nonisolated static let clipboardPatience: Duration = .seconds(3)
+
+    /// `reading` ends early when it is cancelled.
+    private static func finish(_ reading: Task<DeviceClipboardRead, Never>, clock: any AppClock) async -> DeviceClipboardRead {
+        let timeout = Task {
+            try? await clock.sleep(for: clipboardPatience)
+            if !Task.isCancelled { reading.cancel() }
+        }
+        defer { timeout.cancel() }
+        return await withTaskCancellationHandler { await reading.value } onCancel: { reading.cancel() }
+    }
+
+    private func clipboardWasRead(_ read: DeviceClipboardRead, for id: UUID) {
+        guard pastesOnTheirWay.first?.id == id else { return }
+        pastesOnTheirWay[0].reading = nil
+        if case .text(let text, let changeCount) = read, !text.isEmpty {
+            (pastesOnTheirWay[0].text, pastesOnTheirWay[0].changeCount) = (text, changeCount)
+        } else {
+            pastesOnTheirWay[0].missing = read
+        }
+    }
+
     private func bringClipboardOver(_ text: String, changeCount: Int?) {
         enqueuePaste(PasteOnItsWay(id: UUID(), text: text, changeCount: changeCount))
     }
@@ -5068,19 +5120,24 @@ public final class SessionModel: Identifiable {
         guard pasteSender == nil, let first = pastesOnTheirWay.first else { return }
         // Don't retain the following input (which can include a password) across a suspended send.
         let id = first.id
-        pasteSender = Task { [weak self, clipboard, count = first.changeCount] in
+        pasteSender = Task { [weak self, clipboard, reading = first.reading, clock = dependencies.clock] in
+            if let reading {
+                let read = await Self.finish(reading, clock: clock)
+                guard !Task.isCancelled else { return }
+                self?.clipboardWasRead(read, for: id)
+            }
             guard !Task.isCancelled else { return }
             var arrived = false
-            if let text = self?.clipboardText(for: id) {
+            if let (text, count) = self?.clipboardText(for: id) {
                 arrived = (try? await clipboard.sendPasted([ClipboardItem(text: text)], changeCount: count)) != nil
             }
             self?.finishPaste(id, arrived: arrived)
         }
     }
 
-    private func clipboardText(for id: UUID) -> String? {
+    private func clipboardText(for id: UUID) -> (text: String, changeCount: Int?)? {
         guard let paste = pastesOnTheirWay.first, paste.id == id, acceptsInput, paste.sharesClipboard else { return nil }
-        return paste.text
+        return paste.text.map { ($0, paste.changeCount) }
     }
 
     private func finishPaste(_ id: UUID, arrived: Bool) {
@@ -5097,6 +5154,7 @@ public final class SessionModel: Identifiable {
         }
         if let text = paste.text {
             if !paste.sharesClipboard {
+                if let keys = paste.keys { send(keys.modifiersUp) }
                 sendNow { $0.letGoOfModifiers(); $0.type(text) }
             } else if arrived {
                 sendNow { $0.pressPaste(paste.keys) }
@@ -5106,6 +5164,13 @@ public final class SessionModel: Identifiable {
                     kind: .information, title: String(localized: "Couldn’t Paste", bundle: #bundle),
                     message: String(localized: "MiniBook couldn’t send the clipboard to the computer.", bundle: #bundle), needsAttention: true
                 ))
+            }
+        } else if let missing = paste.missing {
+            if case .nothing = missing, paste.pastesRemoteCopyInstead {
+                sendNow { $0.pressPaste(paste.keys) }
+            } else {
+                if let keys = paste.keys { send(keys.modifiersUp) }
+                reportNoPaste(missing)
             }
         }
         for action in paste.inputAfter { action(self) }
@@ -5262,8 +5327,14 @@ public final class SessionModel: Identifiable {
 
     private struct PasteOnItsWay {
         let id: UUID
-        let text: String?
-        let changeCount: Int?
+        var text: String?
+        var changeCount: Int?
+        /// Until this device's clipboard has answered.
+        var reading: Task<DeviceClipboardRead, Never>?
+        /// What it answered in place of text.
+        var missing: DeviceClipboardRead?
+        /// Where there is nothing on this device's clipboard.
+        var pastesRemoteCopyInstead = false
         var sharesClipboard = false
         var keys: (press: [InputEvent], modifiersUp: [InputEvent])?
         var moment: MacDesk.Moment?
