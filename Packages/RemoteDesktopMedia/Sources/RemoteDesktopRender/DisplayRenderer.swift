@@ -241,14 +241,6 @@ public final class DisplayRenderer: Sendable {
     public func start(frames: FrameMailbox, cursor: AsyncStream<CursorState>?) {
         stop()
         let source = UUID()
-        let cursorTask = cursor.map { stream in
-            Task.detached(priority: .userInitiated) { [weak self] in
-                for await cursor in stream {
-                    guard !Task.isCancelled, let self else { return }
-                    self.submit(cursor)
-                }
-            }
-        }
         let replaced = state.withLock { state in
             defer {
                 state.frameSource = source
@@ -258,7 +250,14 @@ public final class DisplayRenderer: Sendable {
                         self.submit(frame, from: source)
                     }
                 }
-                state.cursorTask = cursorTask
+                state.cursorTask = cursor.map { stream in
+                    Task.detached(priority: .userInitiated) { [weak self] in
+                        for await cursor in stream {
+                            guard !Task.isCancelled, let self else { return }
+                            self.submit(cursor, from: source)
+                        }
+                    }
+                }
             }
             return (state.frameTask, state.cursorTask)
         }
@@ -361,7 +360,12 @@ public final class DisplayRenderer: Sendable {
 
     /// Updates the pointer directly, bypassing ``start(frames:cursor:)``.
     public func submit(_ cursor: CursorState) {
+        submit(cursor, from: nil)
+    }
+
+    func submit(_ cursor: CursorState, from source: UUID?) {
         let changed = state.withLock { state in
+            guard source == nil || source == state.frameSource else { return false }
             // `CursorImage` compares by identity, so this is cheap.
             guard state.inputs.cursor != cursor else { return false }
             state.inputs.cursor = cursor

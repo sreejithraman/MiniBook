@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified 2026-12-12 for MiniBook.
 
+import ARDProtocol
 import CoreGraphics
 import Foundation
 import RemoteDesktopCore
@@ -360,11 +361,54 @@ struct CursorCompositionTests {
         #expect(image[45, 45] == .grey)
     }
 
+    @Test(arguments: [8, 24])
+    func aReconnectedDisplayDrawsTheNewCursorsPixels(side: Int) throws {
+        func firstShape(side: Int, colour: RGB) -> CursorImage? {
+            var cache = CursorCache()
+            var pixels = Data()
+            for _ in 0..<(side * side) { pixels.append(contentsOf: [colour.blue, colour.green, colour.red, 0]) }
+            pixels.append(Data(repeating: 255, count: side * side))
+            let update = cache.apply(cacheID: 7, hotspotX: 0, hotspotY: 0, width: UInt16(side), height: UInt16(side), deflated: Deflate.compress(pixels))
+            guard case .shape(let image) = update else { return nil }
+            return image
+        }
+
+        let renderer = try rendererWithGreyDesktop()
+        renderer.setLocalPointer(PixelPoint(x: 40, y: 40))
+        #expect(try render(renderer)[42, 48].isClose(to: .black, tolerance: 12))
+        let first = try #require(firstShape(side: 8, colour: .magenta))
+        renderer.submit(CursorState(image: first))
+        #expect(try render(renderer)[43, 43] == .magenta)
+        renderer.stop()
+        renderer.submit(CursorState())
+        renderer.submit(try makeFrame(width: 100, height: 100, display: DisplayID(2)) { _, _ in .grey })
+        let second = try #require(firstShape(side: side, colour: .green))
+        renderer.submit(CursorState(image: second))
+        let drawn = try render(renderer)
+        #expect(drawn[43, 43] == .green)
+        #expect(drawn[39 + side, 39 + side] == .green)
+        #expect(drawn[40 + side, 43] == .grey)
+        renderer.submit(CursorState())
+        #expect(try render(renderer)[42, 48].isClose(to: .black, tolerance: 12))
+    }
+
+    @Test func anInFlightCursorFromThePreviousSourceCannotReplaceTheNewOne() throws {
+        let renderer = try rendererWithGreyDesktop()
+        defer { renderer.stop() }
+        renderer.setLocalPointer(PixelPoint(x: 40, y: 40))
+        let old = CursorState(image: makeCursor(colour: .magenta))
+        renderer.submit(old)
+        renderer.start(frames: FrameMailbox(), cursor: nil)
+        renderer.submit(CursorState(image: makeCursor(colour: .green)))
+        renderer.submit(old, from: UUID())
+        #expect(try render(renderer)[43, 43] == .green)
+    }
+
     @Test func newCursorShapeReplacesTheOldOne() throws {
         let renderer = try rendererWithGreyDesktop()
-        renderer.submit(CursorState(image: makeCursor(id: 1, colour: .magenta), position: PixelPoint(x: 40, y: 40)))
+        renderer.submit(CursorState(image: makeCursor(colour: .magenta), position: PixelPoint(x: 40, y: 40)))
         #expect(try render(renderer)[43, 43] == .magenta)
-        renderer.submit(CursorState(image: makeCursor(id: 2, colour: .green), position: PixelPoint(x: 40, y: 40)))
+        renderer.submit(CursorState(image: makeCursor(colour: .green), position: PixelPoint(x: 40, y: 40)))
         #expect(try render(renderer)[43, 43] == .green)
     }
 }

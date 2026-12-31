@@ -22,14 +22,12 @@ public struct CursorCache: Sendable {
     /// without a budget a few hundred kilobytes from the Mac could pin 256 MB here.
     static let byteBudget = 16 << 20
 
+    /// A Mac can reuse a key for different pixels, even within a connection. Store the image
+    /// itself so a selection preserves its identity and a fresh decode gets a new one.
     private var shapes: [UInt32: CursorImage] = [:]
     /// Least recently used first.
     private var order: [UInt32] = []
     private var storedBytes = 0
-    /// Counts the shapes decoded. The Mac may send a new shape under a cache id it used before, and
-    /// an image's id must name its pixels (renderers keep a texture per id), so each decoded shape
-    /// gets an id of its own: this count above the Mac's cache id.
-    private var decodedShapes: UInt64 = 0
 
     public init() {}
 
@@ -60,9 +58,7 @@ public struct CursorCache: Sendable {
                 }
             }
         }
-        decodedShapes += 1
         let image = CursorImage(
-            id: decodedShapes << 32 | UInt64(cacheID),
             pixelSize: PixelSize(width: Int(width), height: Int(height)),
             bgraPixels: premultiplied,
             hotspot: PixelPoint(x: Double(hotspotX), y: Double(hotspotY)),

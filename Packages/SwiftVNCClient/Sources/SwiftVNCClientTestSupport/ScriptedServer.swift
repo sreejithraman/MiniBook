@@ -326,10 +326,11 @@ package final class ScriptedServer: Sendable {
     /// A new cursor shape as a RichCursor rectangle, in the client's pixel format, delivered as
     /// ``paint(x:y:width:height:generation:)`` is: `width` × `height` of the pixel at (1, 1), with
     /// its hotspot at (1, 2).
-    package func changeCursor(width: Int, height: Int) async throws {
+    package func changeCursor(width: Int, height: Int, generation: Int = 0) async throws {
         let bitsPerPixel = wire.withLock { $0.bitsPerPixel }
         var rectangle = Self.rectangleHeader(x: 1, y: 2, width: width, height: height, encoding: -239)
-        for _ in 0..<(width * height) { rectangle.append(contentsOf: Self.encode(Self.pixel(x: 1, y: 1), bitsPerPixel: bitsPerPixel)) }
+        let pixel = Self.encode(Self.pixel(x: 1, y: 1, generation: generation), bitsPerPixel: bitsPerPixel)
+        for _ in 0..<(width * height) { rectangle.append(contentsOf: pixel) }
         rectangle.append(Data(repeating: 0xff, count: (width + 7) / 8 * height))
         try await deliver(.bytes(Self.update([rectangle])))
     }
