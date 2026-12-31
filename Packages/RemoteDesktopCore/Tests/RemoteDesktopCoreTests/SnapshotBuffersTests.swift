@@ -20,11 +20,6 @@ import Testing
         return try #require(snapshot)
     }
 
-    @Test func aNewBufferNeedsTheWholeRegion() throws {
-        var buffers = SnapshotBuffers(maximumBufferAge: nil)
-        #expect(try take(&buffers, region).stale == DamageRegion(region))
-    }
-
     @Test func aBufferUsedAgainNeedsOnlyWhatChangedSinceItsLastUse() throws {
         var buffers = SnapshotBuffers(maximumBufferAge: nil)
         var held = [try take(&buffers, region).finish()]
@@ -105,8 +100,11 @@ import Testing
 
     @Test func afterRemoveAllEveryBufferIsNew() throws {
         var buffers = SnapshotBuffers(maximumBufferAge: nil)
-        var held = [try take(&buffers, region).finish()]
-        held.removeAll()
+        do {
+            let first = try take(&buffers, region)
+            #expect(first.stale == DamageRegion(region))
+            _ = first.finish()
+        }
         buffers.removeAll()
         #expect(try take(&buffers, region).stale == DamageRegion(region))
     }

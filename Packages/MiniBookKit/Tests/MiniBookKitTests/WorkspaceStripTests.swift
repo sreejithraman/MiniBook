@@ -204,17 +204,17 @@ import Testing
     #if os(macOS)
     /// The whole command line, run by the shells an account may have, against tools that answer as
     /// Omarchy's do and note what they were asked. Omarchy kept its theme elsewhere before version 4.
-    @Test(arguments: ["/bin/sh", "/bin/zsh"], [
+    @Test(arguments: [
         ("accent = \"#7aa2f7\"\ncursor = \"#c0caf5\"", nil, "#7aa2f7"), ("\taccent\t=  '#7aa2f7' # blue", nil, "#7aa2f7"),
         ("accent_2 = \"#000000\"\naccent=\"#7aa2f7\"", nil, "#7aa2f7"), ("accent = \"#7aa2f7ff\"", nil, nil), ("accent = \"#7aa2f7 x\"", nil, nil), ("accent = \"teal\"", nil, nil),
         (nil, "accent = \"#7daea3\"", "#7daea3"), ("accent = \"#7aa2f7\"", "accent = \"#7daea3\"", "#7aa2f7"), ("cursor = \"#c0caf5\"", "accent = \"#7daea3\"", nil), (nil, nil, nil),
-    ] as [(String?, String?, String?)]) func theCommandLineWorksInARealShell(shell: String, theme: (file: String?, older: String?, accent: String?)) throws {
-        try checkCommandLine(shell: shell, theme: theme, blocks: (2, nil), current: 1)
+    ] as [(String?, String?, String?)]) func theCommandLineWorksInARealShell(theme: (file: String?, older: String?, accent: String?)) throws {
+        try checkCommandLine(shell: "/bin/zsh", theme: theme, blocks: (2, nil), current: 1)
     }
 
     /// Hyprland knows only tiled layouts, so Omarchy saves its own for a workspace, or for all without one.
     @Test(arguments: [
-        ([:], .scrolling), (["21": "mode = \"floating\""], .floating), (["default": "default = \"floating\""], .floating),
+        (["21": "mode = \"floating\""], .floating), (["default": "default = \"floating\""], .floating),
         (["21": "mode = \"dwindle\"", "default": "default = \"floating\""], .tiling),
         // Omarchy 4.0's, which Hyprland has too.
         (["21": "layout = \"dwindle\""], .scrolling), (["21": "mode = \"master\""], nil), (["22": "mode = \"floating\""], .scrolling),

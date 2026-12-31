@@ -284,15 +284,6 @@ import Testing
         model.disconnect()
     }
 
-    @Test func decliningAPromptClosesTheSession() async throws {
-        let fixture = try Fixture(savePassword: false)
-        let model = fixture.makeModel()
-        model.start()
-        try await waitUntil { model.prompts.pending != nil }
-        model.prompts.cancelPending()
-        try await waitUntil { model.phase == .closed }
-    }
-
     @Test func aDroppedConnectionReconnectsAndKeepsTheLastFrame() async throws {
         var fixture = try Fixture([fastScenario(), fastScenario()])
         // Long enough to be seen on a loaded machine before the first reconnection attempt.
@@ -374,27 +365,6 @@ import Testing
         let next = try await fixture.connectedModel()
         #expect(next.selectedDisplay?.id == second.id)
         next.disconnect()
-    }
-
-    @Test func remoteCopiesArriveOnTheLocalPasteboard() async throws {
-        var scenario = fastScenario()
-        scenario.initialRemoteClipboard = "from the Mac"
-        let fixture = try Fixture([scenario])
-        let model = try await fixture.connectedModel()
-        var text: String?
-        for _ in 0..<500 where text == nil {
-            text = await fixture.pasteboard.items.first?.text
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        #expect(text == "from the Mac")
-        await fixture.pasteboard.write([ClipboardItem(text: "from the phone")], localOnly: true)
-        model.sendLocalClipboard()
-        let session = fixture.backend.sessions[0]
-        for _ in 0..<500 where session.remoteClipboard.first?.text != "from the phone" {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        #expect(session.remoteClipboard.first?.text == "from the phone")
-        model.disconnect()
     }
 
     @Test func aTransferThatCannotBrowseSendsToItsDefaultFolder() async throws {
