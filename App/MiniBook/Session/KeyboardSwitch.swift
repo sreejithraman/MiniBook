@@ -8,7 +8,6 @@ import SwiftUI
 /// From then on the choice is in the menu of the keyboard's button.
 struct KeyboardSwitch: View {
     let session: SessionModel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// What can bring it up or end it.
     @MainActor struct Reason: Equatable {
@@ -73,15 +72,10 @@ struct KeyboardSwitch: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 6)
                 .frame(minWidth: 64, minHeight: 44)
-                .background {
-                    if isChosen {
-                        RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.white)
-                    }
-                }
+                .background { RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.white.opacity(isChosen ? 1 : 0)) }
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: isChosen)
         .accessibilityLabel(label)
         .accessibilityAddTraits(isChosen ? .isSelected : [])
         .accessibilityIdentifier(identifier)

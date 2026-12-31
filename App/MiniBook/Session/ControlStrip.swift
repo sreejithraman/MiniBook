@@ -417,8 +417,11 @@ struct ControlStrip: View {
         let isShown = session.showsKeyboardSwitch && drag == nil && !isPickedUp && panelList == nil && zoomSlider == nil
             && !session.controls.isMoreOpen && !session.controls.isShortcutsOpen && !session.uiState.isPasswordEntryPresented
         if isShown {
-            Placed(width: max(0, layout.desktop.width - 16), centre: { layout.centre(beside: layout.keys ?? layout.bar, size: $0) }) {
+            // Beside a toolbar at the side it is at the lower end of the desktop, and so stays there as the keyboards change.
+            let bar = layout.bar, anchor = layout.edge.isVertical ? CGRect(x: bar.minX, y: layout.desktop.maxY, width: bar.width, height: 0) : bar
+            Placed(width: max(0, layout.desktop.width - 16), centre: { layout.centre(beside: anchor, size: $0) }) {
                 KeyboardSwitch(session: session)
+                    .geometryGroup()
                     .environment(\.layoutDirection, layoutDirection)
             }
             .transition(.opacity)

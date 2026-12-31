@@ -6,8 +6,8 @@
 public struct WorkspaceRowLayout: Sendable, Hashable {
     /// Of the workspace on screen, which shows its windows, and of each of the others.
     public let current, other: Double
-    /// They do not all fit. Then every width is a whole number of ``step``s less a gap, and half a step more than a
-    /// whole number of them is in view: wherever the row rests, part of the next workspace shows that there is more.
+    /// They do not all fit. Then every width is a whole number of ``step``s less a gap, and about half a step more than
+    /// a whole number of them is in view: wherever the row rests, part of the next workspace shows that there is more.
     public let scrolls: Bool
 
     /// Between two of them, as between two keys.
@@ -26,6 +26,9 @@ public struct WorkspaceRowLayout: Sendable, Hashable {
     /// From one workspace to the next, and how many of these the current one takes.
     private let step: Double
     private let span: Int
+    /// The part of a step in view beyond the whole ones, and how many whole ones there are.
+    private let part: Double
+    private let shown: Int
 
     /// `currentIndex`: `nil` while it is not known, or is not one of these. `windows`: how many are on it.
     public init(width: Double, count: Int, currentIndex: Int?, windows: Int = 1) {
@@ -44,10 +47,20 @@ public struct WorkspaceRowLayout: Sendable, Hashable {
             scrolls = false
             step = 0
             span = 0
+            part = 0
+            shown = 0
         } else {
-            let shown = max(1, (width / (Self.leastWidth + gap) - 0.5).rounded(.down))
-            step = width / (shown + 0.5)
-            span = currentIndex == nil ? 1 : Int(min(((Self.leastCurrentForSeveral + gap) / step).rounded(.up), shown))
+            func fitted(leastPart: Double) -> (shown: Int, part: Double, step: Double, span: Int) {
+                let steps = width / (Self.leastWidth + gap), shown = max(1, Int(steps - leastPart))
+                let part = min(0.5, max(leastPart, steps - Double(shown))), step = width / (Double(shown) + part)
+                // Several windows need the room more than the numbers beside them do.
+                let most = windows > 1 ? shown : max(min(2, shown), shown - 1)
+                return (shown, part, step, currentIndex == nil ? 1 : min(Int(((Self.leastCurrentForSeveral + gap) / step).rounded(.up)), most))
+            }
+            var fit = fitted(leastPart: 1.0 / 3)
+            // Each side then has only half of that part.
+            if fit.span == fit.shown { fit = fitted(leastPart: 0.5) }
+            (shown, part, step, span) = fit
             other = step - gap
             current = currentIndex == nil ? 0 : Double(span) * step - gap
             scrolls = true
@@ -63,8 +76,7 @@ public struct WorkspaceRowLayout: Sendable, Hashable {
     public func rest(near offset: Double) -> Double {
         guard scrolls, offset > 0, offset < end else { return min(max(0, offset), end) }
         // As much of one at both edges: most of it, or little where the current one needs the room.
-        let part = Double(span) * step < width - step ? 0.25 : 0.75
-        let first = part * step - Self.spacing / 2
+        let first = (span < shown ? (1 - part) / 2 : 1 - part / 2) * step - Self.spacing / 2
         let inside = first + ((offset - first) / step).rounded() * step
         return [0, inside, end].filter { (0...end).contains($0) }.min { abs($0 - offset) < abs($1 - offset) } ?? 0
     }
@@ -77,11 +89,5 @@ public struct WorkspaceRowLayout: Sendable, Hashable {
         // Between an end and the first place inside, the nearest may cut it off.
         return [rest, self.rest(near: rest - step), self.rest(near: rest + step)]
             .first { $0 <= start + 0.01 && start + current <= $0 + width + 0.01 } ?? min(max(0, start + current / 2 - width / 2), end)
-    }
-
-    /// The same as a share of the room beside it: what is before it of what is before and after.
-    public var anchorOfCurrent: Double? {
-        guard let offsetOfCurrent, let currentIndex, width > current else { return nil }
-        return (Double(currentIndex) * step - offsetOfCurrent) / (width - current)
     }
 }

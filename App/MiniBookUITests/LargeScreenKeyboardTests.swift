@@ -129,6 +129,12 @@ final class LargeScreenKeyboardTests: XCTestCase {
         settle()
         let eighth = current(8)
         XCTAssertTrue(eighth.minX > first.maxX && eighth.maxX < last.minX, "\(eighth)")
+        // At each end the button that is cut off there shows by more than its edge.
+        let others = (1...10).filter { $0 != 8 }.map { app.buttons["workspace-\($0)"].frame }
+        for (edge, isStart) in [(first.maxX + 4, true), (last.minX - 4, false)] {
+            guard let cut = others.first(where: { $0.minX < edge - 1 && $0.maxX > edge + 1 }) else { continue }
+            XCTAssertGreaterThan(isStart ? cut.maxX - edge : edge - cut.minX, 8, "\(cut)")
+        }
         app.press(.trackpad)
         app.element("deck-trackpad").waitToExist()
         settle()
@@ -187,6 +193,18 @@ final class LargeScreenKeyboardTests: XCTestCase {
         settle()
         XCTAssertTrue(ours.isSelected)
         XCTAssertEqual(picture.frame, before)
+
+        // Beside the toolbar of a screen on its side as well, and all of it in one piece.
+        try turn(app, upright: false)
+        offer.waitToExist()
+        let sideways = offer.frame
+        theirs.tap()
+        XCTAssertTrue(app.element("mac-keyboard").waitForNonExistence(timeout: 5))
+        // It goes along with the keyboard.
+        offer.waitForFrame("beside the toolbar in one piece") { abs($0.midX - sideways.midX) < 40 && $0.contains(theirs.frame) && $0.contains(ours.frame) }
+        ours.tap()
+        app.element("mac-keyboard").waitToExist()
+        try turn(app, upright: true)
 
         app.press(.trackpad)
         XCTAssertTrue(offer.waitForNonExistence(timeout: 5))

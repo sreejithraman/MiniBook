@@ -33,8 +33,8 @@ import Testing
     /// Wherever the row comes to rest, no button is narrower than a finger, an edge with more behind it cuts one, and
     /// the current one is whole.
     @Test(arguments: [455.0, 300, 233, 179, 160], [10, 13]) func partOfTheNextOneAlwaysShows(width: Double, count: Int) throws {
-        for current in [nil] + (0..<count).map(Optional.some) {
-            let row = WorkspaceRowLayout(width: width, count: count, currentIndex: current, windows: 2)
+        for (current, windows) in ([nil] + (0..<count).map(Optional.some)).flatMap({ [($0, 1), ($0, 2)] }) {
+            let row = WorkspaceRowLayout(width: width, count: count, currentIndex: current, windows: windows)
             #expect(row.scrolls && row.other >= 44)
             var edges: [Range<Double>] = [], x = 0.0
             for index in 0..<count {
@@ -51,10 +51,19 @@ import Testing
                 #expect(rest == row.end || isCut(at: rest + width), "\(rest) of \(row.end)")
             }
             guard let current else { continue }
-            let offset = try #require(row.offsetOfCurrent), anchor = try #require(row.anchorOfCurrent)
+            let offset = try #require(row.offsetOfCurrent)
             #expect(offset <= edges[current].lowerBound + 0.01 && edges[current].upperBound <= offset + width + 0.01)
-            #expect((-0.001...1.001).contains(anchor))
             #expect(abs(row.rest(near: offset) - offset) < 0.01)
+        }
+    }
+
+    /// The trackpad beside the desktop has room for little more than the current one, and still for the numbers next to it.
+    @Test(arguments: [160.0, 179, 233]) func aNarrowRowShowsTheNumbersBesideTheCurrentOne(width: Double) throws {
+        for count in [5, 10] {
+            let row = WorkspaceRowLayout(width: width, count: count, currentIndex: 2), offset = try #require(row.offsetOfCurrent)
+            let start = 2 * (row.other + WorkspaceRowLayout.spacing)
+            let (before, after) = (start - WorkspaceRowLayout.spacing - offset, offset + width - start - row.current - WorkspaceRowLayout.spacing)
+            #expect(row.current >= 92 && min(before, after) >= row.other / 2 + 7, "\(before) \(after)")
         }
     }
 

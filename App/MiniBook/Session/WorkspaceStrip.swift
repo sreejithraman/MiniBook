@@ -13,11 +13,11 @@ struct WorkspaceStrip: View {
     var hasKeys = true
     private var settings = LaptopKeyboardSettings()
     @State private var presses = 0
+    @State private var position = ScrollPosition()
     @Namespace private var places
     @Environment(\.sessionAccent) private var accent
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityDifferentiateWithoutColor) private var marksWithoutColor
-    @Environment(\.layoutDirection) private var layoutDirection
 
     init(session: SessionModel, hasKeys: Bool = true) {
         self.session = session
@@ -67,47 +67,44 @@ struct WorkspaceStrip: View {
             let current = state?.currentWorkspace.flatMap(numbers.firstIndex)
             let layout = WorkspaceRowLayout(width: proxy.size.width, count: numbers.count, currentIndex: current,
                                             windows: current.flatMap { state?.windows[numbers[$0]]?.count } ?? 0)
-            ScrollViewReader { scroller in
-                ScrollView(.horizontal) {
-                    HStack(spacing: Self.spacing) {
-                        ForEach(numbers, id: \.self) { number in
-                            Group {
-                                if let state, number == state.currentWorkspace {
-                                    CurrentWorkspace(number: number, state: state, width: layout.current) { window in
-                                        act { session.focusWindow(window) }
-                                    }
-                                } else {
-                                    workspace(number, windows: state?.windows[number] ?? []).frame(width: layout.other)
+            ScrollView(.horizontal) {
+                HStack(spacing: Self.spacing) {
+                    ForEach(numbers, id: \.self) { number in
+                        Group {
+                            if let state, number == state.currentWorkspace {
+                                CurrentWorkspace(number: number, state: state, width: layout.current) { window in
+                                    act { session.focusWindow(window) }
+                                }
+                            } else {
+                                workspace(number, windows: state?.windows[number] ?? []).frame(width: layout.other)
+                            }
+                        }
+                        .matchedGeometryEffect(id: number, in: places)
+                    }
+                }
+                // One tile, which moves to the workspace on screen.
+                .background {
+                    if let current {
+                        RoundedRectangle(cornerRadius: KeyTone.cornerRadius).fill(accent.fill)
+                            .overlay {
+                                if marksWithoutColor {
+                                    RoundedRectangle(cornerRadius: KeyTone.cornerRadius).strokeBorder(.primary, lineWidth: 2)
                                 }
                             }
-                            .matchedGeometryEffect(id: number, in: places)
-                            .id(number)
-                        }
-                    }
-                    // One tile, which moves to the workspace on screen.
-                    .background {
-                        if let current {
-                            RoundedRectangle(cornerRadius: KeyTone.cornerRadius).fill(accent.fill)
-                                .overlay {
-                                    if marksWithoutColor {
-                                        RoundedRectangle(cornerRadius: KeyTone.cornerRadius).strokeBorder(.primary, lineWidth: 2)
-                                    }
-                                }
-                                .matchedGeometryEffect(id: numbers[current], in: places, isSource: false)
-                                .accessibilityHidden(true)
-                        }
+                            .matchedGeometryEffect(id: numbers[current], in: places, isSource: false)
+                            .accessibilityHidden(true)
                     }
                 }
-                .scrollIndicators(.hidden)
-                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-                .scrollTargetBehavior(RestingPlaces(layout: layout))
-                .clipShape(.rect(cornerRadius: KeyTone.cornerRadius))
-                // In view from the start, and as the row gets narrower.
-                .onChange(of: layout, initial: true) { _, layout in
-                    if let current, let anchor = layout.anchorOfCurrent {
-                        scroller.scrollTo(numbers[current], anchor: UnitPoint(x: layoutDirection == .leftToRight ? anchor : 1 - anchor, y: 0.5))
-                    }
-                }
+            }
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            .scrollTargetBehavior(RestingPlaces(layout: layout))
+            .clipShape(.rect(cornerRadius: KeyTone.cornerRadius))
+            .scrollPosition($position)
+            // In view from the start, and as the row gets narrower.
+            .onChange(of: layout, initial: true) { _, layout in
+                // From the leading edge, also from right to left.
+                if let offset = layout.offsetOfCurrent { position.scrollTo(x: offset) }
             }
             .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: state?.currentWorkspace)
         }
