@@ -248,7 +248,7 @@ private extension UIView {
 
 /// More's second screens.
 private enum MorePage: Hashable {
-    case zoom, connection, displays, quality, passwords, shortcuts
+    case zoom, connection, displays, quality, passwords, keyboards, shortcuts
 
     func title(on desktop: DesktopKind) -> String {
         switch self {
@@ -257,6 +257,7 @@ private enum MorePage: Hashable {
         case .displays: SessionCommand.view.moreTitle(on: desktop)
         case .quality: SessionCommand.quality.title
         case .passwords: String(localized: "Paste Password")
+        case .keyboards: String(localized: "Keyboard Type")
         case .shortcuts: SessionCommand.keyboardShortcuts.moreTitle(on: desktop)
         }
     }
@@ -398,11 +399,14 @@ struct MorePanel: View {
         let context = session.commandContext
         return ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: min(tileWidth, textSize.isAccessibilitySize ? 220 : 120)), spacing: 8, alignment: .top)], spacing: 8) {
-                ForEach(SessionCommandCatalog.moreTiles(session.controls.morePlan, in: context), id: \.self) { item in
+                ForEach(SessionCommandCatalog.moreTiles(session.controls.morePlan, in: context, hasKeyboardChoice: session.offersKeyboardChoice), id: \.self) { item in
                     switch item {
                     case .command(let command): tile(command, in: context)
                     case .passwords:
                         tile(symbol: "key", title: String(localized: "Password"), name: String(localized: "Paste Password"), identifier: "paste-password-menu") { page = .passwords }
+                    case .keyboards:
+                        tile(symbol: "keyboard", title: String(localized: "Keyboard Type"), name: String(localized: "Keyboard Type"),
+                             value: session.uiState.keyboardChoice.title, identifier: "keyboard-types") { page = .keyboards }
                     }
                 }
             }
@@ -536,6 +540,18 @@ private struct MorePageView: View {
         case .connection, .displays: EmptyView()
         case .quality: QualityPicker(session: session).pickerStyle(.inline).labelsHidden()
         case .passwords: passwords
+        case .keyboards:
+            ForEach(KeyboardChoice.allCases, id: \.self) { choice in
+                Button { leave { session.setKeyboardChoice(choice) } } label: {
+                    HStack {
+                        Text(choice.title)
+                        Spacer()
+                        if session.uiState.keyboardChoice == choice { Image(systemName: "checkmark").fontWeight(.semibold) }
+                    }
+                }
+                .accessibilityAddTraits(session.uiState.keyboardChoice == choice ? .isSelected : [])
+                .accessibilityIdentifier(choice.identifier)
+            }
         case .shortcuts: shortcuts
         }
     }

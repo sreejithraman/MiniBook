@@ -35,12 +35,31 @@ private struct Device: Sendable, CustomTestStringConvertible {
     static let shutSideways = Device("shut Duo on its side", 678, 466, safe: ViewInsets(left: 84, bottom: 34), keyboard: 193,
                                      column: .init(edge: .left, width: 84, free: 82..<454, centre: 47.8), covered: [CGRect(x: 0, y: 0, width: 84, height: 82)])
 
+    /// With MiniBook's own keyboard, on the screens that have room for it.
+    var own: Device { own(.keyboard) }
+    func own(_ choice: KeyboardChoice, hasRow: Bool = false) -> Device {
+        guard LargeScreen(size: screen.size, isPad: name.hasPrefix("iPad")) != nil else { return self }
+        var device = self
+        device.screen = SessionLayout.Screen(
+            size: screen.size, safe: screen.safe, fold: screen.fold, column: screen.column,
+            keyboard: DeckLayout.keyboardReach(in: ViewSize(width: screen.size.width, height: screen.size.height), bottomInset: screen.safe.bottom, choice: choice),
+            grip: screen.grip, hasOwnKeyboard: true, keyboardHasRow: hasRow
+        )
+        device.name += ", \(choice.rawValue)"
+        return device
+    }
+
+    static let large: [Device] = [openDuo, sidewaysDuo, book] + all.filter { $0.name.hasPrefix("iPad") }
+
     static let all: [Device] = [
         phone, openDuo, sidewaysDuo, book, shutDuo, shutSideways,
         Device("small iPhone", 375, 667, safe: ViewInsets(top: 72), keyboard: 216),
         Device("iPhone on its side", 874, 402, safe: ViewInsets(left: 62, bottom: 20, right: 62), keyboard: 209),
         Device("iPad mini", 756, 1158, safe: ViewInsets(top: 76, bottom: 20), keyboard: 302),
         Device("iPad on its side", 1376, 1032, safe: ViewInsets(top: 76, bottom: 20), keyboard: 402),
+        Device("iPad 11-inch", 834, 1210, safe: ViewInsets(top: 76, bottom: 20), keyboard: 320),
+        Device("iPad 11-inch on its side", 1210, 834, safe: ViewInsets(top: 76, bottom: 20), keyboard: 402),
+        Device("iPad 13-inch", 1032, 1376, safe: ViewInsets(top: 76, bottom: 20), keyboard: 320),
     ]
 }
 
@@ -49,6 +68,7 @@ private let positions: [ControlStripPosition?] = [nil] + DisplayEdge.allCases.fl
 private let mac = ToolbarContents()
 
 private extension CGRect {
+    init(_ rect: ViewRect) { self.init(x: rect.x, y: rect.y, width: rect.width, height: rect.height) }
     /// Side by side is not on top of each other.
     func covers(_ other: CGRect) -> Bool {
         let shared = intersection(other)
@@ -63,7 +83,7 @@ private extension CGRect {
     }
 
     /// Everything on every screen, at every edge, with every panel, is in sight and clear of all else.
-    @Test(arguments: Device.all)
+    @Test(arguments: Device.all + Device.large.flatMap { [$0.own, $0.own(.keyboardAndTrackpad), $0.own(.keyboard, hasRow: true)] })
     fileprivate func nothingIsCoveredOrCutOff(_ device: Device) {
         let screen = CGRect(origin: .zero, size: device.screen.size), safe = device.screen.safe
         let contents = [mac, ToolbarContents(keyCount: 5, hasPaste: false), ToolbarContents(panelCount: 0), ToolbarContents(keyCount: 24, isTransferring: true)]
@@ -128,7 +148,143 @@ private extension CGRect {
         for device in [Device.sidewaysDuo, .book] { #expect(layout(device).plan.panels == .shown && layout(device).plan.keys == .shown, "\(device.name)") }
     }
 
+    // MARK: MiniBook's own keyboard
+
+    private static let large = Device.large.map(\.own) + Device.large.map { $0.own(.keyboardAndTrackpad) }
+
+    /// Whichever keyboard and panel it is, at every edge.
+    @Test(arguments: Device.large + large)
+    fileprivate func aLargeScreenAlwaysHasAButtonForEachPanel(_ device: Device) {
+        for contents in [ToolbarContents(keyCount: 22, keepsPanels: true), ToolbarContents(keyCount: 22, isTransferring: true, keepsPanels: true)] {
+            for position in positions {
+                for panel in panels {
+                    for apps in [false, true] {
+                        #expect(layout(device, panel, at: position, contents: contents, apps: apps).plan.panels == .shown, "\(String(describing: position)) \(String(describing: panel))")
+                    }
+                }
+            }
+        }
+    }
+
+    /// Upright the keyboard, the trackpad, the apps and More have the same place, so that the toolbar and the desktop stay.
+    @Test(arguments: large, [false, true])
+    fileprivate func uprightNothingMovesAsThePanelsChange(_ device: Device, hasRow: Bool) throws {
+        guard device.screen.isUpright else { return }
+        var device = device
+        device.screen.keyboardHasRow = hasRow
+        for position in positions {
+            for apps in [hasRow, true] {
+                let layouts = panels.dropFirst().map { layout(device, $0, at: position, apps: apps) }
+                #expect(Set(layouts.map(\.slot)).count == 1 && Set(layouts.map(\.desktop)).count == 1 && Set(layouts.map(\.panel)).count == 1)
+                #expect(try #require(layouts.first?.panel).maxY == device.screen.size.height)
+            }
+        }
+    }
+
+    /// The desktop is as wide as the screen above it.
+    @Test func anUprightDesktopKeepsTheFullWidth() {
+        for device in [Device.openDuo] + Device.all.filter({ $0.name.hasPrefix("iPad") && $0.screen.isUpright }) {
+            for hasRow in [false, true] {
+                let layout = layout(device.own(.keyboard, hasRow: hasRow), .keyboard, apps: true)
+                #expect(layout.desktop.height * 1.6 >= device.screen.size.width && layout.desktop.width == device.screen.size.width, "\(device.name)")
+                #expect(layout.showsAppRow)
+            }
+        }
+    }
+
+    /// It stops beside the toolbar in the camera's column, which keeps its place and its length.
+    @Test func sidewaysTheKeyboardStopsBesideTheColumn() throws {
+        for (device, choice) in [(Device.sidewaysDuo, KeyboardChoice.keyboard), (.sidewaysDuo, .keyboardAndTrackpad), (.book, .keyboard)] {
+            let none = layout(device), open = layout(device.own(choice), .keyboard), panel = try #require(open.panel)
+            #expect(open.slot == none.slot && open.plan == none.plan && open.isInColumn && open.keys == nil, "\(device.name)")
+            #expect(panel.minX == 0 && panel.maxX == 951 - 84 && panel.maxY == 669 && !open.isPanelBeside)
+            #expect(open.desktop.maxY == panel.minY - 8 && open.desktop.maxX <= (device.screen.fold == nil ? 867 : 951))
+        }
+        // The trackpad with it is beside the keys there, and costs the desktop nothing.
+        #expect(layout(Device.sidewaysDuo.own(.keyboardAndTrackpad), .keyboard).desktop == layout(Device.sidewaysDuo.own, .keyboard).desktop)
+        // On the camera's other side too.
+        var turned = Device.sidewaysDuo.own.screen
+        (turned.safe, turned.column) = (ViewInsets(top: 82, left: 84, bottom: 34), .init(edge: .left, width: 84, free: 124..<657))
+        #expect(try #require(SessionLayout(turned, panel: .keyboard, contents: mac).panel) == CGRect(x: 84, y: 669 - turned.keyboard, width: 867, height: turned.keyboard))
+    }
+
+    /// Put at a side by the person, the toolbar is never above the keys but beside them.
+    @Test func theKeyboardIsBesideAToolbarAtASide() throws {
+        for device in Device.large.map(\.own) {
+            for edge in [DisplayEdge.left, .right] {
+                let none = layout(device, at: .init(edge: edge)), open = layout(device, .keyboard, at: .init(edge: edge))
+                let panel = try #require(open.panel)
+                #expect(open.slot == none.slot && open.keys == nil && !panel.covers(open.slot), "\(device.name) \(edge)")
+            }
+        }
+    }
+
+    /// On an iPad's side it is below the desktop with the toolbar on it, and the trackpad is beside the desktop.
+    @Test func onAnIPadsSideTheTrackpadIsBesideTheDesktop() throws {
+        for device in Device.all.filter({ $0.name.hasPrefix("iPad") && !$0.screen.isUpright }).map(\.own) {
+            let bottom = ControlStripPosition(edge: .bottom), keyboard = layout(device, .keyboard, at: bottom), trackpad = layout(device, .trackpad, at: bottom)
+            let keys = try #require(keyboard.panel)
+            #expect(keys.width == device.screen.size.width && keyboard.slot.maxY == keys.minY - 8)
+            #expect(trackpad.isPanelBeside && trackpad.slot == layout(device, at: bottom).slot && trackpad.desktop.width > keyboard.desktop.height * 1.6)
+        }
+    }
+
+    /// With a trackpad below its keys it is higher by that alone.
+    @Test func theKeyboardIsAsHighAsItsRows() {
+        for device in Device.large {
+            let size = ViewSize(width: device.screen.size.width, height: device.screen.size.height), inset = Double(device.screen.safe.bottom)
+            let keys = DeckLayout.keyboardReach(in: size, bottomInset: inset, choice: .keyboard), both = DeckLayout.keyboardReach(in: size, bottomInset: inset, choice: .keyboardAndTrackpad)
+            #expect(both - keys == (device.screen.isUpright ? 92 : 0), "\(device.name)")
+            #expect(keys < size.height * 0.45, "\(device.name)")
+        }
+        #expect(DeckLayout.keyboardReach(in: ViewSize(width: 669, height: 951), bottomInset: 34, choice: .keyboard) == 329)
+    }
+
+    @Test(arguments: [KeyboardChoice.keyboard, .keyboardAndTrackpad], [false, true])
+    fileprivate func theKeysAndTheTrackpadShareTheKeyboard(_ choice: KeyboardChoice, functionRow: Bool) throws {
+        for device in Device.large {
+            let window = ViewSize(width: device.screen.size.width, height: device.screen.size.height)
+            let frame = try #require(layout(device.own(choice), .keyboard).panel)
+            let size = ViewSize(width: frame.width - 16, height: frame.height - 16 - DeckLayout.bottomMargin(device.screen.safe.bottom) - (functionRow ? 0 : 50))
+            let deck = DeckLayout(keysIn: size, trackpad: DeckLayout.trackpad(for: choice, in: window), functionRow: functionRow)
+            #expect(deck.keyboard.rows.count == (functionRow ? 6 : 5) && deck.trackpadRegions.count == (choice == .keyboard ? 0 : 1))
+            let whole = CGRect(x: 0, y: 0, width: size.width, height: size.height).insetBy(dx: -0.01, dy: -0.01)
+            for key in deck.keyFrames {
+                #expect(whole.contains(CGRect(key.frame)))
+                if key.key.role == .character { #expect(key.frame.width >= 36 && key.frame.height >= 32, "\(device.name) \(key.key.id) \(key.frame)") }
+                for pad in deck.trackpadRegions { #expect(!CGRect(pad).covers(CGRect(key.frame))) }
+            }
+            for pad in deck.trackpadRegions { #expect(whole.contains(CGRect(pad)) && pad.height >= 80 && pad.width >= DeckLayout.minimumColumn, "\(device.name) \(pad)") }
+        }
+    }
+
+    /// An iPhone and a shut Duo keep iOS's, and so does a window of an iPad that is too small for the keys.
+    @Test func whichScreensHaveRoomForIt() {
+        for device in Device.all {
+            let screen = LargeScreen(size: device.screen.size, isPad: device.name.hasPrefix("iPad"))
+            #expect(screen == (device.name.hasPrefix("iPad") ? .pad : [Device.openDuo, .sidewaysDuo, .book].contains { $0.name == device.name } ? .duo : nil), "\(device.name)")
+        }
+        #expect(LargeScreen(size: CGSize(width: 956, height: 440), isPad: false) == nil)
+        #expect(LargeScreen(size: CGSize(width: 402, height: 1210), isPad: true) == nil && LargeScreen(size: CGSize(width: 1000, height: 400), isPad: true) == nil)
+    }
+
     // MARK: Where it starts
+
+    @Test func uprightItAlwaysStartsAtTheBottom() {
+        for device in Device.all where device.screen.isUpright && device.column == nil {
+            for isFullScreen in [false, true] {
+                var screen = device.screen
+                (screen.isFullScreen, screen.isLeftToRight) = (isFullScreen, !isFullScreen)
+                #expect(SessionLayout.automaticPosition(on: screen, contents: mac).edge == .bottom, "\(device.name)")
+            }
+        }
+        // Whatever the system keeps free at a side of an open Duo that is upright, it is no column for the toolbar.
+        let upright = SessionLayout.Screen(size: CGSize(width: 669, height: 951), safe: ViewInsets(top: 82, left: 84, bottom: 34),
+                                           column: .init(edge: .left, width: 84, free: 124..<900), keyboard: 311)
+        #expect(upright.column == nil && SessionLayout.automaticPosition(on: upright, contents: mac).edge == .bottom)
+        #expect(upright.pose == .upright && Device.sidewaysDuo.screen.pose == .sideways)
+        #expect(Device.shutDuo.screen.pose == .shutUpright && Device.shutSideways.screen.pose == .shutSideways)
+    }
 
     @Test func itStartsWhereItCostsTheDesktopLeast() {
         let edges: [(Device, DisplayEdge)] = [(.phone, .bottom), (.openDuo, .bottom), (.sidewaysDuo, .right), (.book, .right), (.shutDuo, .right), (.shutSideways, .left)]
@@ -136,7 +292,7 @@ private extension CGRect {
             let layout = layout(device)
             #expect(layout.edge == edge && layout.isInColumn == (device.column != nil), "\(device.name)")
         }
-        for device in Device.all.suffix(4) { #expect(layout(device).edge == (device.name == "iPhone on its side" ? .right : .bottom), "\(device.name)") }
+        for device in Device.all.suffix(7) { #expect(layout(device).edge == (["iPhone on its side", "iPad 11-inch on its side"].contains(device.name) ? .right : .bottom), "\(device.name)") }
         // On its side in a right-to-left language the thumb it is for is the other one.
         var arabic = Device.all[7].screen
         arabic.isLeftToRight = false
@@ -301,15 +457,25 @@ private extension CGRect {
 
     // MARK: The panel's width
 
-    @Test func aPanelBesideTheDesktopCanBeDraggedWithinLimits() throws {
-        let widths = try #require(layout(.sidewaysDuo, .trackpad).panelWidths)
-        for wanted in [-50, 10, 260, 5000, CGFloat.nan] {
-            let layout = SessionLayout(Device.sidewaysDuo.screen, panel: .trackpad, contents: mac, panelWidth: wanted)
-            let panel = try #require(layout.panel)
-            #expect(widths.contains(panel.width) && layout.desktop.width >= SessionLayout.minimumDesktop - 0.01)
+    /// At its narrowest its own buttons fit, and at its widest it has half of what the toolbar leaves. An earlier width
+    /// outside of that is brought back in.
+    @Test func aPanelBesideTheDesktopIsNeverTooNarrowForItsButtonsNorWiderThanHalf() throws {
+        for device in Device.all.map(\.own) where device.screen.isWide && device.screen.fold == nil {
+            for position in positions {
+                for panel in [SessionLayout.Panel.trackpad, .page, .more] {
+                    for wanted in [nil, -50, 68, 260, 433, 5000, CGFloat.nan] {
+                        let layout = SessionLayout(device.screen, panel: panel, position: position, contents: mac, panelWidth: wanted)
+                        let frame = try #require(layout.panel), room = layout.desktop.union(frame).width
+                        let half = max(SessionLayout.leastPanelWidth, room / 2)
+                        #expect(frame.width >= SessionLayout.leastPanelWidth && frame.width <= half + 0.01, "\(device.name) \(String(describing: position))")
+                        #expect(layout.isPanelBeside && layout.desktop.width >= 200, "\(device.name)")
+                        if let widths = layout.panelWidths { #expect(widths.lowerBound == SessionLayout.leastPanelWidth && widths.contains(frame.width)) }
+                    }
+                }
+            }
         }
-        // The apps need more than the trackpad does. Below the desktop, and in a book, there is nothing to drag.
-        #expect(try #require(layout(.sidewaysDuo, .page).panelWidths).lowerBound == SessionLayout.pageWidth)
+        #expect(try #require(layout(.sidewaysDuo, .trackpad).panelWidths) == 300...433)
+        // Below the desktop, and in a book, there is nothing to drag.
         #expect(layout(.openDuo, .trackpad).panelWidths == nil && layout(.book, .trackpad).panelWidths == nil)
     }
 

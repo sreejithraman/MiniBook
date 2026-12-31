@@ -22,6 +22,11 @@ struct WorkspaceStrip: View {
         self.hasKeys = hasKeys
     }
 
+    private struct InView: Equatable {
+        let workspace: Int?
+        let width: CGFloat
+    }
+
     static let height: CGFloat = 44
     private static let spacing: CGFloat = 4
     private static let button: CGFloat = 44
@@ -96,8 +101,9 @@ struct WorkspaceStrip: View {
                 }
                 .scrollIndicators(.hidden)
                 .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-                .onChange(of: state?.currentWorkspace) { _, number in
-                    if let number { scroller.scrollTo(number) }
+                // In view from the start, and as the row gets narrower.
+                .onChange(of: InView(workspace: state?.currentWorkspace, width: proxy.size.width), initial: true) { _, now in
+                    if let number = now.workspace { scroller.scrollTo(number) }
                 }
             }
             .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: state?.currentWorkspace)

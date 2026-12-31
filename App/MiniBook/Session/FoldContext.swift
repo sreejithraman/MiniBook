@@ -94,8 +94,6 @@ struct ScreenArrangement {
     let screen: SessionLayout.Screen
     let contents: ToolbarContents
     let layout: SessionLayout
-    /// The outer screen of an iPhone Duo, where the toolbar has a place of its own.
-    let isShut: Bool
     private let panel: SessionLayout.Panel?
     private let hasAppRow: Bool
     private let panelWidth: CGFloat?
@@ -109,25 +107,30 @@ struct ScreenArrangement {
         let column = fold.column(of: size, insets: safe, isFullScreen: isFullScreen)
         // The fold is told in the coordinates of the safe area.
         let division = fold.pose == .book ? fold.division?.offsetBy(dx: safe.left, dy: 0) : nil
+        let hasOwnKeyboard = ui.hasOwnKeyboard
         screen = SessionLayout.Screen(
             size: size, safe: safe, isFullScreen: isFullScreen, isWindowed: ui.isWindowed, fold: division.map { $0.minX..<$0.maxX }, column: column,
-            keyboard: ui.keyboardReaches.reach(in: window, bottomInset: safe.bottom), risen: ui.keyboardHeight(in: window).map { CGFloat($0) },
+            keyboard: hasOwnKeyboard ? DeckLayout.keyboardReach(in: window, bottomInset: safe.bottom, choice: ui.keyboardChoice)
+                : ui.keyboardReaches.reach(in: window, bottomInset: safe.bottom),
+            risen: ui.keyboardHeight(in: window).map { CGFloat($0) },
             aspect: picture.height > 0 ? CGFloat(picture.width) / CGFloat(picture.height) : 1.6, isLeftToRight: isLeftToRight,
-            grip: UIDevice.current.userInterfaceIdiom == .pad ? SessionLayout.grip : 0
+            grip: UIDevice.current.userInterfaceIdiom == .pad ? SessionLayout.grip : 0, hasOwnKeyboard: hasOwnKeyboard,
+            keyboardHasRow: session.showsWorkspaceStrip
         )
         contents = session.toolbarContents()
-        isShut = column != nil && min(size.width, size.height) < 600
-        let place = isShut ? ui.shutToolbarPlace : ui.toolbarPlace
-        panel = ui.isMoreOpen ? .more : ui.isPasswordEntryPresented ? nil : ui.isKeyboardRequested ? .keyboard
+        let place = ui.toolbarPlaces[screen.pose] ?? ToolbarPlace()
+        panel = ui.isMoreOpen ? .more : ui.isPasswordEntryPresented ? nil : ui.isKeyboardRequested || ui.deckSurface == .keyboard ? .keyboard
             : !ui.hasOverlayDeck ? nil : session.trackpadPage.isAboveTrackpad ? .page : .trackpad
         hasAppRow = session.hasAppRow
         panelWidth = ui.sidePanelWidth.map { CGFloat($0) }
         isCollapsed = ui.areControlsCollapsed
         layout = SessionLayout(
-            screen, panel: panel, position: column.flatMap { place.isInColumn ? ControlStripPosition(edge: $0.edge) : nil } ?? place.position,
-            collapsed: isCollapsed, contents: contents, hasAppRow: hasAppRow, panelWidth: panelWidth
+            screen, panel: panel, position: place.position(on: screen), collapsed: isCollapsed, contents: contents, hasAppRow: hasAppRow, panelWidth: panelWidth
         )
     }
+
+    /// Whether this has room for MiniBook's own keyboard.
+    static func largeScreen(_ size: CGSize) -> LargeScreen? { LargeScreen(size: size, isPad: UIDevice.current.userInterfaceIdiom == .pad) }
 
     /// With the toolbar somewhere else.
     func layout(at position: ControlStripPosition) -> SessionLayout {
@@ -142,7 +145,8 @@ extension SessionModel {
             panelCount: offersInput ? panelPages.count : 0, keyCount: SessionCommandCatalog.toolbarKeys(in: commandContext).count,
             hasTouchMode: offersInput, hasPaste: hasPasteMenu, keptButton: keptButton,
             // More shows it itself.
-            isTransferring: marksMoreWithTransfers && keptButton != .more, isLaptopRow: isLaptopRow
+            isTransferring: marksMoreWithTransfers && keptButton != .more, isLaptopRow: isLaptopRow,
+            keepsPanels: uiState.largeScreen != nil
         )
     }
 }

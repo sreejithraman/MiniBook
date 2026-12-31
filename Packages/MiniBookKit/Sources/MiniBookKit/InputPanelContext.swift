@@ -88,6 +88,7 @@ extension SessionModel {
     public func setInputContext(isBook: Bool, accessories: InputAccessories, isDiscovering: Bool = false, isDocked: Bool = false) {
         let ui = uiState
         guard !computer.observeOnly else { return }
+        defer { setHardwareKeyboard(accessories.contains(.keyboard)) }
         let docked = isDocked || ui.isDeckDocked
         // The laptop pane needs no provisional panel. Keep the settled devices for when it unfolds.
         if docked && isDiscovering { return }

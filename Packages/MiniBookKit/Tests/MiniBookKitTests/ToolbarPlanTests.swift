@@ -78,7 +78,7 @@ import Testing
     @Test func theLaptopRowHasNoHandleAndKeepsItsPanels() {
         var row = mac
         row.isLaptopRow = true
-        #expect(ToolbarPlan().length(of: mac) - ToolbarPlan().length(of: row) == ToolbarPlan.handle + ToolbarPlan.divider)
+        #expect(ToolbarPlan().length(of: mac) - ToolbarPlan().length(of: row) == ToolbarPlan.handle)
         for length in stride(from: CGFloat(1000), through: 320, by: -1) {
             let plan = plan(length, row)
             // Its panels each keep a button: a list would lie over the fold.

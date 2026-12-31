@@ -371,7 +371,7 @@ public final class SessionModel: Identifiable {
     /// The input settings read when the session opened (scroll direction, pointer speed).
     @ObservationIgnored private var inputPreferences: SessionPreferences
     /// Demo controls stay in this session. Only a real session can read or change the remembered layout.
-    private var savedDefaults: UserDefaults? { computer.isDemo ? nil : dependencies.defaults }
+    var savedDefaults: UserDefaults? { computer.isDemo ? nil : dependencies.defaults }
     /// Mouse, trackpad and Pencil: an absolute pointer with its own set of held buttons.
     @ObservationIgnored private var pointerInterpreter = PointerInterpreter()
     /// Every key currently held, on screen or on a hardware keyboard.
@@ -3061,25 +3061,20 @@ public final class SessionModel: Identifiable {
     }
 
     /// Only a deliberate move changes the saved position, including when other sessions are open.
-    /// `columnEdge`: the edge with a free column, if there is one now. A move there is
-    /// into the column and leaves the place the toolbar has without it; any other is out of it.
-    /// `isShut`: on the outer screen of an iPhone Duo, which has a place of its own.
-    public func moveControls(to position: ControlStripPosition, columnEdge: DisplayEdge? = nil, isShut: Bool = false) {
+    /// `columnEdge`: the edge with a free column, if there is one now.
+    public func moveControls(to position: ControlStripPosition, columnEdge: DisplayEdge? = nil, pose: ToolbarPose = .upright) {
         guard !uiState.isDeckDocked else { return }
-        func move(_ place: inout ToolbarPlace) {
-            if columnEdge != nil { place.isInColumn = position.edge == columnEdge }
-            if position.edge != columnEdge { place.position = position }
-        }
-        if isShut { move(&uiState.shutToolbarPlace) } else { move(&uiState.toolbarPlace) }
+        uiState.toolbarPlaces[pose, default: ToolbarPlace()].move(to: position, columnEdge: columnEdge)
         guard let savedDefaults else { return }
         var preferences = SessionPreferences(defaults: savedDefaults)
-        if isShut { move(&preferences.shutToolbarPlace) } else { move(&preferences.toolbarPlace) }
+        preferences.toolbarPlaces[pose, default: ToolbarPlace()].move(to: position, columnEdge: columnEdge)
         preferences.save(to: savedDefaults)
     }
 
     /// The edge of the trackpad beside the desktop was dragged. `nil` is the usual width again. Saved once
     /// the finger lifts.
     public func setSidePanelWidth(_ width: Double?, isFinal: Bool = true) {
+        if uiState.isSidePanelDragged == isFinal { uiState.isSidePanelDragged = !isFinal }
         if uiState.sidePanelWidth != width { uiState.sidePanelWidth = width }
         guard isFinal, let savedDefaults else { return }
         var preferences = SessionPreferences(defaults: savedDefaults)
@@ -4272,7 +4267,7 @@ public final class SessionModel: Identifiable {
 
     /// A modifier still under a finger belongs to the next key, after this text.
     @discardableResult
-    private func commitMarkedText() -> Bool {
+    func commitMarkedText() -> Bool {
         guard !deliveringPaste, acceptsInput, let text = takeMarkedText?(), !text.isEmpty else { return false }
         type(text)
         return true

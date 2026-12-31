@@ -102,6 +102,13 @@ public struct DeckLayout: Sendable, Hashable {
         (keyFrames, keyUnit) = Self.frames(of: keyboard, in: keys)
     }
 
+    init(keyboard: MacKeyboardLayout, keys: ViewRect, trackpadRegions: [ViewRect]) {
+        self.keyboard = keyboard
+        self.keys = keys
+        self.trackpadRegions = trackpadRegions
+        (keyFrames, keyUnit) = Self.frames(of: keyboard, in: keys)
+    }
+
     /// The map of workspaces in place of the keys, `mapHeight` tall, with the trackpad below it if that leaves room for one.
     public init(in size: ViewSize, mapHeight: Double) {
         let whole = ViewRect(size: ViewSize(width: max(0, size.width), height: max(0, size.height)))

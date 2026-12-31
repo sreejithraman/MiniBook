@@ -246,7 +246,7 @@ struct RemoteDisplayStage: View {
             .background {
                 // The renderer draws the desktop where it is told to, so each step of the way is told.
                 StageLayout(session: session, size: size, scale: displayScale, goal: picture, insets: picture)
-                    .animation(reduceMotion ? nil : .controls(), value: picture)
+                    .animation(reduceMotion || session.uiState.isSidePanelDragged ? nil : .controls(), value: picture)
                     // Turned or opened, it is another stage, and the one before has no more to say.
                     .id(size)
                     .transition(.identity)
@@ -399,6 +399,8 @@ struct StagePaneProbe: ViewModifier {
                     height: proxy.size.height + insets.top + insets.bottom
                 )
                 Color.clear
+                    // Before the session shows, or iOS's keyboard would start to come up in place of MiniBook's.
+                    .onChange(of: ScreenArrangement.largeScreen(size), initial: true) { _, new in session.setLargeScreen(new) }
                     .onChange(of: size, initial: true) { _, new in
                         session.stageLayoutChanged(size: new, safeArea: ViewInsets(insets, layoutDirection: layoutDirection), deviceScale: displayScale)
                     }

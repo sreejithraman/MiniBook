@@ -624,7 +624,7 @@ private enum StoreBeforeRemoteNames {
         defer { reopened.disconnect() }
         #expect(reopened !== demo)
         #expect(reopened.uiState.inputPanel == .trackpad && !reopened.uiState.isFullScreen)
-        #expect(!reopened.uiState.areControlsCollapsed && reopened.uiState.toolbarPlace == ToolbarPlace())
+        #expect(!reopened.uiState.areControlsCollapsed && reopened.uiState.toolbarPlaces.isEmpty)
     }
 
     @Test(.timeLimit(.minutes(10))) func aFailedSessionCanAskForTheEditor() async {

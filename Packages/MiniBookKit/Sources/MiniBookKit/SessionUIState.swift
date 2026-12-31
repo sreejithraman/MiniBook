@@ -21,7 +21,8 @@ public enum InputPanel: String, Sendable, Hashable, Codable, CaseIterable {
     case trackpad
     /// A Mac-layout keyboard drawn by the app, which sends key codes.
     case deckKeyboard
-    /// The system keyboard.
+    /// The keyboard of a screen that is not folded like a laptop: the system's, or MiniBook's own where
+    /// ``SessionUIState/hasOwnKeyboard``.
     case systemKeyboard
     /// Nothing: the whole screen is the remote display.
     case hidden
@@ -147,6 +148,19 @@ public enum DisplayEdge: String, Sendable, Hashable, Codable, CaseIterable {
     }
 }
 
+/// A way of holding the device that remembers a place of its own for the toolbar.
+public enum ToolbarPose: String, Sendable, Hashable, CaseIterable {
+    case upright, sideways
+    /// The outer screen of an iPhone Duo.
+    case shutUpright, shutSideways
+
+    public init(isShut: Bool, isUpright: Bool) {
+        self = isShut ? (isUpright ? .shutUpright : .shutSideways) : isUpright ? .upright : .sideways
+    }
+
+    var isShut: Bool { self == .shutUpright || self == .shutSideways }
+}
+
 /// Where the person put the toolbar.
 public struct ToolbarPlace: Sendable, Hashable {
     /// `nil` until they move it.
@@ -157,6 +171,19 @@ public struct ToolbarPlace: Sendable, Hashable {
     public init(position: ControlStripPosition? = nil, isInColumn: Bool = true) {
         self.position = position
         self.isInColumn = isInColumn
+    }
+
+    /// `nil`: where it starts on this screen.
+    public func position(on screen: SessionLayout.Screen) -> ControlStripPosition? {
+        if let column = screen.column, isInColumn { return ControlStripPosition(edge: column.edge) }
+        return position
+    }
+
+    /// `columnEdge`: the edge with a free column, if there is one. A move there is into the column and leaves the
+    /// place the toolbar has without it; any other is out of it.
+    mutating func move(to new: ControlStripPosition, columnEdge: DisplayEdge?) {
+        if columnEdge != nil { isInColumn = new.edge == columnEdge }
+        if new.edge != columnEdge { position = new }
     }
 }
 
@@ -175,9 +202,10 @@ public struct SessionPreferences: Sendable, Hashable {
     public var isFullScreen = false
     /// The control strip is folded away into its handle.
     public var areControlsCollapsed = false
-    public var toolbarPlace = ToolbarPlace()
-    /// On an iPhone Duo that is shut, whose screen is another one.
-    public var shutToolbarPlace = ToolbarPlace()
+    /// Those the person has moved the toolbar in.
+    public var toolbarPlaces: [ToolbarPose: ToolbarPlace] = [:]
+    /// What the keyboard button brings up, where the person has chosen.
+    public var keyboardChoices: [LargeScreen: KeyboardChoice] = [:]
     /// Scale to Fit or Actual Size; a free zoom is not kept (it belongs to one desktop's size).
     public var zoomMode: ViewportModel.ZoomMode = .fit
     public var isAudioMuted = false
@@ -228,17 +256,11 @@ public struct SessionPreferences: Sendable, Hashable {
     static let defaultInputPanelKey = "input.defaultPanel"
     private static let dockedInputPanelKey = "session.dockedInputPanel"
     private static let fullScreenKey = "session.fullScreen"
-    private static let controlsEdgeKey = "session.controlsEdge"
-    private static let controlsFractionKey = "session.controlsFraction"
     private static let controlsCollapsedKey = "session.controlsCollapsed"
     static let naturalScrollingKey = "input.naturalScrolling"
     static let pointerSpeedKey = "input.pointerSpeed"
     private static let sidePanelWidthKey = "session.sidePanelWidth"
     static let pointerMomentumKey = "input.pointerMomentum"
-    private static let toolbarInColumnKey = "session.toolbarInColumn"
-    private static let shutEdgeKey = "session.shut.controlsEdge"
-    private static let shutFractionKey = "session.shut.controlsFraction"
-    private static let shutInColumnKey = "session.shut.toolbarInColumn"
     static let clipboardModeKey = "clipboard.mode"
     private static let zoomModeKey = "session.zoomMode"
     private static let audioMutedKey = "session.audioMuted"
@@ -258,20 +280,8 @@ public struct SessionPreferences: Sendable, Hashable {
             dockedInputPanel = panel
         }
         isFullScreen = defaults.bool(forKey: Self.fullScreenKey)
-        func position(edgeKey: String, fractionKey: String) -> ControlStripPosition? {
-            defaults.string(forKey: edgeKey).flatMap(DisplayEdge.init(rawValue:)).map {
-                ControlStripPosition(edge: $0, fraction: defaults.object(forKey: fractionKey) as? Double ?? 0.5)
-            }
-        }
-        toolbarPlace.position = position(edgeKey: Self.controlsEdgeKey, fractionKey: Self.controlsFractionKey)
-        if defaults.object(forKey: Self.toolbarInColumnKey) != nil { toolbarPlace.isInColumn = defaults.bool(forKey: Self.toolbarInColumnKey) }
-        if defaults.object(forKey: Self.shutInColumnKey) != nil {
-            shutToolbarPlace = ToolbarPlace(position: position(edgeKey: Self.shutEdgeKey, fractionKey: Self.shutFractionKey),
-                                            isInColumn: defaults.bool(forKey: Self.shutInColumnKey))
-        } else {
-            // Until this version there was one place for both.
-            shutToolbarPlace = ToolbarPlace(position: toolbarPlace.position, isInColumn: toolbarPlace.position == nil)
-        }
+        for pose in ToolbarPose.allCases { toolbarPlaces[pose] = ToolbarPlace(of: pose, in: defaults) }
+        for screen in LargeScreen.allCases { keyboardChoices[screen] = defaults.string(forKey: screen.preferenceKey).flatMap(KeyboardChoice.init(rawValue:)) }
         areControlsCollapsed = defaults.bool(forKey: Self.controlsCollapsedKey)
         if defaults.object(forKey: Self.naturalScrollingKey) != nil { naturalScrolling = defaults.bool(forKey: Self.naturalScrollingKey) }
         if defaults.object(forKey: Self.pointerSpeedKey) != nil {
@@ -301,17 +311,13 @@ public struct SessionPreferences: Sendable, Hashable {
         defaults.set(defaultInputPanel.rawValue, forKey: Self.defaultInputPanelKey)
         defaults.set(dockedInputPanel?.rawValue, forKey: Self.dockedInputPanelKey)
         defaults.set(isFullScreen, forKey: Self.fullScreenKey)
-        defaults.set(toolbarPlace.position?.edge.rawValue, forKey: Self.controlsEdgeKey)
-        defaults.set(toolbarPlace.position?.fraction, forKey: Self.controlsFractionKey)
-        defaults.set(shutToolbarPlace.position?.edge.rawValue, forKey: Self.shutEdgeKey)
-        defaults.set(shutToolbarPlace.position?.fraction, forKey: Self.shutFractionKey)
-        defaults.set(shutToolbarPlace.isInColumn, forKey: Self.shutInColumnKey)
+        for (pose, place) in toolbarPlaces { place.save(as: pose, in: defaults) }
+        for (screen, choice) in keyboardChoices { defaults.set(choice.rawValue, forKey: screen.preferenceKey) }
         defaults.set(areControlsCollapsed, forKey: Self.controlsCollapsedKey)
         defaults.set(naturalScrolling, forKey: Self.naturalScrollingKey)
         defaults.set(pointerSpeed, forKey: Self.pointerSpeedKey)
         defaults.set(sidePanelWidth, forKey: Self.sidePanelWidthKey)
         defaults.set(pointerMomentum == Self.defaultPointerMomentum ? nil : pointerMomentum, forKey: Self.pointerMomentumKey)
-        defaults.set(toolbarPlace.isInColumn, forKey: Self.toolbarInColumnKey)
         defaults.set(clipboardMode.rawValue, forKey: Self.clipboardModeKey)
         let zoom: String = switch zoomMode {
         case .actualSize: "actualSize"
@@ -330,6 +336,44 @@ public struct SessionPreferences: Sendable, Hashable {
         configuration.pointerSpeed = pointerSpeed
         configuration.pointerMomentum = pointerMomentum
         return configuration
+    }
+}
+
+extension ToolbarPlace {
+    private enum Key {
+        static let edge = "controlsEdge", fraction = "controlsFraction", isInColumn = "toolbarInColumn"
+        static func prefix(_ pose: ToolbarPose) -> String { "session.\(pose.rawValue)." }
+    }
+
+    /// `nil` where the person has not moved it.
+    fileprivate init?(of pose: ToolbarPose, in defaults: UserDefaults) {
+        if let own = Self(prefix: Key.prefix(pose), in: defaults) {
+            self = own
+            return
+        }
+        // Until 1.3.0 Beta 2 upright and sideways shared a place, and before that so did open and shut.
+        let open = Self(prefix: "session.", in: defaults)
+        guard var place = pose.isShut ? Self(prefix: "session.shut.", in: defaults) ?? open.map({ Self(position: $0.position, isInColumn: $0.position == nil) }) : open
+        else { return nil }
+        // Put at a side while the device was held sideways, it came along to the side of an upright one.
+        if pose == .upright, place.position?.edge.isVertical == true { place.position = nil }
+        guard place != Self() else { return nil }
+        self = place
+    }
+
+    private init?(prefix: String, in defaults: UserDefaults) {
+        let edge = defaults.string(forKey: prefix + Key.edge).flatMap(DisplayEdge.init(rawValue:))
+        let isInColumn = defaults.object(forKey: prefix + Key.isInColumn) == nil ? nil : defaults.bool(forKey: prefix + Key.isInColumn)
+        guard edge != nil || isInColumn != nil else { return nil }
+        self.init(position: edge.map { ControlStripPosition(edge: $0, fraction: defaults.object(forKey: prefix + Key.fraction) as? Double ?? 0.5) },
+                  isInColumn: isInColumn ?? true)
+    }
+
+    fileprivate func save(as pose: ToolbarPose, in defaults: UserDefaults) {
+        let prefix = Key.prefix(pose)
+        defaults.set(position?.edge.rawValue, forKey: prefix + Key.edge)
+        defaults.set(position?.fraction, forKey: prefix + Key.fraction)
+        defaults.set(isInColumn, forKey: prefix + Key.isInColumn)
     }
 }
 
@@ -375,7 +419,9 @@ public final class SessionUIState {
                 if !isDeckDocked { panelStore.remember(inputPanel, in: panelContext) }
                 // The choice that iOS had interrupted is no longer the one to keep.
                 if panelContext == .standard { panelStore.hold(nil) }
+                if inputPanel == .systemKeyboard, !isDeckDocked { hasAskedForKeyboard = true }
             }
+            isKeyboardPutAway = false
             // What the last one covered says nothing of the next.
             keyboardHeight = nil
             isMoreGivingWay = false
@@ -445,11 +491,21 @@ public final class SessionUIState {
     public var showsFullScreen: Bool { isDeckDocked || isWindowed || isFullScreen }
     /// The control strip is folded into its handle.
     public internal(set) var areControlsCollapsed: Bool
-    /// See ``SessionPreferences/toolbarPlace`` and ``SessionPreferences/shutToolbarPlace``.
-    public internal(set) var toolbarPlace: ToolbarPlace
-    public internal(set) var shutToolbarPlace: ToolbarPlace
+    /// See ``SessionPreferences/toolbarPlaces``.
+    public internal(set) var toolbarPlaces: [ToolbarPose: ToolbarPlace]
+    /// The screen has room for MiniBook's own keyboard. Reported by the view layer.
+    public internal(set) var largeScreen: LargeScreen?
+    /// See ``SessionPreferences/keyboardChoices``.
+    public internal(set) var keyboardChoices: [LargeScreen: KeyboardChoice]
+    @ObservationIgnored var hasHardwareKeyboard = false
+    /// Since the hardware keyboard was attached.
+    @ObservationIgnored var hasAskedForKeyboard = false
+    /// The hardware keyboard took the place of the one on the screen, which comes back after it.
+    @ObservationIgnored var isKeyboardPutAway = false
     /// See ``SessionPreferences/sidePanelWidth``.
     public internal(set) var sidePanelWidth: Double?
+    /// A finger has the edge of the trackpad beside the desktop, which follows it at once.
+    public internal(set) var isSidePanelDragged = false
     /// The trackpad is beside the desktop with an edge to drag: not where a fold sets its width.
     public internal(set) var isSidePanelResizable = false
     /// What the person pinned to each kind of desktop's toolbar, for those they have chosen it for.
@@ -486,8 +542,8 @@ public final class SessionUIState {
         keyboardReaches = preferences.panelStore.reaches
         isFullScreen = preferences.isFullScreen
         areControlsCollapsed = preferences.areControlsCollapsed
-        toolbarPlace = preferences.toolbarPlace
-        shutToolbarPlace = preferences.shutToolbarPlace
+        toolbarPlaces = preferences.toolbarPlaces
+        keyboardChoices = preferences.keyboardChoices
         sidePanelWidth = preferences.sidePanelWidth
         viewport.setMode(preferences.zoomMode)
         zoomMode = viewport.mode
@@ -500,6 +556,7 @@ public final class SessionUIState {
         if isDeckDocked { return inputPanel.docked == .trackpad ? .trackpad : .keyboard }
         // The password field brings the system keyboard up; the deck makes way and comes back.
         if isPasswordEntryPresented { return nil }
+        if inputPanel == .systemKeyboard, hasOwnKeyboard { return .keyboard }
         return inputPanel == .trackpad ? .trackpad : nil
     }
 
@@ -514,5 +571,5 @@ public final class SessionUIState {
     public var canShowDesktopOnly: Bool { !isDeckDocked && !isPasswordEntryPresented }
 
     /// Whether the system keyboard should be up. Never while the deck has a pane of its own.
-    public var isKeyboardRequested: Bool { !isDeckDocked && inputPanel == .systemKeyboard && !isMoreOpen }
+    public var isKeyboardRequested: Bool { !isDeckDocked && !hasOwnKeyboard && inputPanel == .systemKeyboard && !isMoreOpen }
 }
