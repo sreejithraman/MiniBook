@@ -65,7 +65,9 @@ struct ComputerEditorView: View {
                             }
                         }
                         Toggle("Fit This Device", isOn: $model.fitsTailRemoteDisplay)
-                        Toggle("Play Sound", isOn: $model.configuration.audioEnabled)
+                        if model.showsTailRemoteSound {
+                            Toggle("Play Sound", isOn: $model.configuration.audioEnabled)
+                        }
                         Toggle("Share Clipboard", isOn: model.configuration.observeOnly ? .constant(false) : clipboardBinding)
                             .disabled(model.configuration.observeOnly || clipboardMode == .off)
                         Toggle("Observe Only", isOn: $model.configuration.observeOnly)
@@ -91,7 +93,7 @@ struct ComputerEditorView: View {
             }
             .formLayout()
             .disabled(model.isSaving)
-            .task(id: model.address) { await model.lookUpComputer() }
+            .task(id: model.lookup) { await model.lookUpComputer() }
             .task(id: model.awayAddress) { await model.lookUpTailscaleName(of: model.awayAddress) }
             .navigationTitle(model.title)
             .navigationBarTitleDisplayMode(.inline)
@@ -196,6 +198,9 @@ struct ComputerEditorView: View {
                 if !model.isTailRemote, let problem = model.screenSharingProblem {
                     Text(problem).foregroundStyle(Color.errorText)
                 }
+            } else if model.changedTailRemoteAddress {
+                Text("Screen Sharing is selected. MiniBook couldn’t confirm TailRemote at this address.")
+                    .foregroundStyle(Color.supportingText)
             } else if model.canChooseTailRemote {
                 Toggle("Use TailRemote", isOn: $model.useDetectedTailRemote)
                     .accessibilityIdentifier("use-tailremote")

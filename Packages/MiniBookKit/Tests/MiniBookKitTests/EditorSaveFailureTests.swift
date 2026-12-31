@@ -234,6 +234,50 @@ import Testing
         }
     }
 
+    @Test func interruptedPasswordMoveStaysWithScreenSharingThroughRetryAndDeletion() async throws {
+        let rig = try await Rig()
+        var saved = rig.computer
+        saved.awayHost = "studio-mac.tail1234.ts.net"
+        rig.repository.save(saved, now: Date())
+        rig.repository.setKind(.mac, id: saved.id)
+        let legacy = SecretKey(computerID: saved.id, kind: .remoteDesktopPassword)
+        let sharingKey = SecretKey.remoteDesktopPassword(for: saved)
+        try rig.store.removeSecret(for: sharingKey)
+        try rig.store.setSecret("saved", for: legacy)
+        rig.store.fail([0])
+        let edit = ComputerEditorModel(configuration: saved, kind: .mac, isNew: false,
+            repository: rig.repository, secrets: rig.store, clock: InstantClock(),
+            network: .simulated(tailscale: .connected, tailRemoteMac: true), onSave: {})
+        #expect(rig.password(legacy) == "saved")
+        await edit.lookUpComputer()
+        edit.useDetectedTailRemote = true
+        let direct = try #require(await edit.save())
+        let remoteKey = SecretKey.remoteDesktopPassword(for: direct.connection)
+        var fixture = try Fixture()
+        var success = fastScenario()
+        success.account = nil
+        var offline = success
+        offline.failure = (.reachingHost, .unreachable(host: saved.awayHost, detail: ""))
+        fixture.vnc = RecordingBackend([offline, success], id: BackendID.tailRemote)
+        let session = SessionModel(computer: direct, dependencies: .init(
+            ladder: fixture.ladder, secrets: rig.store, pasteboard: fixture.pasteboard,
+            clock: fixture.clock, repository: rig.repository, defaults: fixture.defaults))
+        session.start()
+        defer { session.disconnect() }
+        try await waitUntil { if case .failed = session.phase { return true }; return false }
+        session.perform(.retry)
+        try await waitUntil { session.phase == .connected }
+        #expect(fixture.backend.attempts == 0 && fixture.vnc?.hosts == [saved.awayHost, saved.awayHost])
+        #expect(session.prompts.pending == nil && rig.password(remoteKey) == nil)
+        #expect(rig.password(legacy) == nil && rig.password(sharingKey) == "saved")
+        let back = try rig.editor()
+        back.useDetectedTailRemote = false
+        #expect(back.password == "saved")
+        _ = try #require(await back.save())
+        rig.library.delete(saved.id)
+        #expect([legacy, sharingKey, remoteKey].allSatisfy { rig.password($0) == nil })
+    }
+
     /// Passwords filed by computer alone that couldn't be filed by address when the editor opened are filed
     /// before Password Security changes, or it doesn't.
     @Test(arguments: protections.flatMap { before in

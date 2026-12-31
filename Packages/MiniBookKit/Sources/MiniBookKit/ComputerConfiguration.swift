@@ -56,7 +56,28 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
     public var prefersTailRemote: Bool?
     /// A direct TailRemote choice has its own endpoint. Without one, a preference uses
     /// discovery on each opening and falls back to the saved Screen Sharing connection.
-    var directTailRemoteHost: String?
+    struct TailRemoteEndpoint: Sendable, Hashable, Codable {
+        let source: String
+        let host: String
+    }
+    var tailRemoteEndpoint: TailRemoteEndpoint?
+    func hasAddress(_ source: String) -> Bool {
+        !source.isEmpty && (source == host || source == awayHost)
+    }
+
+    var directTailRemoteHost: String? {
+        guard let endpoint = tailRemoteEndpoint, hasAddress(endpoint.source) else { return nil }
+        return endpoint.host
+    }
+
+    /// A stale endpoint must never turn a direct choice into a preference with fallback.
+    mutating func discardMovedTailRemote() {
+        if tailRemoteEndpoint != nil && directTailRemoteHost == nil {
+            tailRemoteEndpoint = nil
+            prefersTailRemote = nil
+        }
+    }
+
     var tailRemoteFitsDisplay: Bool?
     var tailRemoteDataSaver: Bool?
     public var username: String
@@ -168,15 +189,17 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
         take(\.passwordProtection.requiresUserPresence)
         take(\.passwordProtection.includedInBackups)
         take(\.awayAddress)
-        if edited.remoteDesktopRoute != opened.remoteDesktopRoute || edited.awayHost != opened.awayHost {
-            // An explicit choice for the new route travels with it. A choice for the old one doesn't.
-            let sameMac = edited.host == opened.host && edited.directTailRemoteHost != nil
-            directTailRemoteHost = sameMac ? edited.directTailRemoteHost : nil
-            prefersTailRemote = sameMac || edited.prefersTailRemote != opened.prefersTailRemote ? edited.prefersTailRemote : nil
-        } else if remoteDesktopRoute == opened.remoteDesktopRoute, awayHost == opened.awayHost {
-            take(\.prefersTailRemote)
-            take(\.directTailRemoteHost)
+        let sameRoute = remoteDesktopRoute == edited.remoteDesktopRoute && awayHost == edited.awayHost
+        if sameRoute {
+            take(\.tailRemoteEndpoint)
+            if edited.prefersTailRemote != opened.prefersTailRemote {
+                prefersTailRemote = edited.prefersTailRemote
+            } else if tailRemoteEndpoint == nil,
+                      edited.remoteDesktopRoute != opened.remoteDesktopRoute || edited.awayHost != opened.awayHost {
+                prefersTailRemote = nil
+            }
         }
+        discardMovedTailRemote()
         take(\.tailRemoteFitsDisplay)
         take(\.tailRemoteDataSaver)
         take(\.wakeOnLAN)
@@ -258,7 +281,7 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
     }
 
     var tailRemoteCandidate: String? {
-        guard backendID == BackendID.appleScreenSharing, !isDemo, !tunnel.isEnabled,
+        guard backendID == BackendID.appleScreenSharing, !isDemo, !tunnel.isEnabled, tailRemoteEndpoint == nil,
               port == nil || port == 5900 else { return nil }
         return tailRemoteAddress
     }

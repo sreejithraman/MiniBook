@@ -33,6 +33,7 @@ public struct NetworkSurroundings: Sendable {
     public var look: @Sendable (Endpoint) async throws -> Void
     /// The full MagicDNS name (`….ts.net`) of the machine at a Tailscale address or short name.
     public var fullTailscaleName: @Sendable (String) async -> String?
+    var tailRemoteClock: any AppClock = SystemClock()
     var tailRemoteKind: @Sendable (String, Bool) async -> ComputerKind?
     /// Sends a Wake-on-LAN packet for the hardware address over each Wi-Fi or Ethernet network this
     /// device is on that a computer at `hosts` can be on, and to the computer itself at any of
@@ -85,7 +86,7 @@ public struct NetworkSurroundings: Sendable {
             sender.yield(TailRemoteLookup(name: name, kind: await tailRemoteKind(name, control)))
         }
         let timeout = Task {
-            try await Task.sleep(for: .seconds(2))
+            try await tailRemoteClock.sleep(for: .seconds(2))
             sender.finish()
         }
         defer { lookup.cancel(); timeout.cancel() }

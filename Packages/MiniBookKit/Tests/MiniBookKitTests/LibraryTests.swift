@@ -287,6 +287,29 @@ private enum StoreBeforeRemoteNames {
         #expect(library.discovered == [second])
     }
 
+    @Test func aMacUsingTailRemoteStillMatchesItsNearbyScreenSharingService() async throws {
+        let mac = DiscoveredComputer(name: "Studio", host: "studio.local", port: 5900, backendID: BackendID.appleScreenSharing)
+        var vm = mac
+        vm.port = 5901
+        let repository = ComputerRepository(container: try ComputerRepository.makeContainer(inMemory: true))
+        let library = LibraryModel(repository: repository, secrets: InMemorySecretStore(),
+            discovery: SimulatedDiscoveryProvider(computers: [mac, vm]), clock: InstantClock(),
+            network: .simulated(tailscale: .connected, tailRemoteMac: true))
+        let saved = library.save(mac)
+        var computer = saved
+        computer.awayHost = "studio-mac.tail1234.ts.net"
+        repository.save(computer, now: Date())
+        repository.setKind(.mac, id: saved.id)
+        let editor = try #require(library.editor(for: saved.id))
+        await editor.lookUpComputer()
+        editor.useDetectedTailRemote = true
+        #expect(await editor.save()?.connection.backendID == BackendID.tailRemote)
+        library.startDiscovery()
+        defer { library.stopDiscovery() }
+        try await waitUntil { !library.discovered.isEmpty }
+        #expect(library.items.first?.isOnline == true && library.discovered == [vm])
+    }
+
     @Test func aMacSavedUnderItsTailscaleNameIsTheOneFoundNearby() async throws {
         let pro = DiscoveredComputer(name: "Jamie’s MacBook Pro", host: "Jamies-MacBook-Pro.local", port: 5900, backendID: BackendID.appleScreenSharing)
         let imac = DiscoveredComputer(name: "kitchen-imac", host: "kitchen-imac.local", port: 5900, backendID: BackendID.appleScreenSharing)

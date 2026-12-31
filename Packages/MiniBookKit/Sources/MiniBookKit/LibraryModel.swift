@@ -110,7 +110,7 @@ public final class LibraryModel {
     /// computer heard it.
     @discardableResult
     public func wake(_ id: UUID) async throws(WakeError) -> Bool {
-        guard let computer = repository.record(id: id)?.configuration.connection, let address = computer.wakeAddress else { return false }
+        guard let computer = repository.record(id: id)?.configuration, let address = computer.wakeAddress else { return false }
         try await network.wake(address, [computer.host, computer.awayHost].filter { !$0.isEmpty })
         return true
     }
@@ -302,7 +302,6 @@ extension DiscoveredComputer {
 
 extension ComputerRecord {
     var matchKeys: Set<DiscoveryMatchKey> {
-        let configuration = configuration.connection
         let endpoint = configuration.endpoint
         // A VNC server's desktop name ("jamie's X desktop (studio:1)") is not what it advertises.
         let ownName = configuration.isKnownVNCServer ? nil : remoteName

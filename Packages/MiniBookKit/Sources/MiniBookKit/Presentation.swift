@@ -225,8 +225,12 @@ extension ConnectionFailure {
         return "\(message)\n\n\(hint)"
     }
 
-    public func tailRemoteDidNotRespond(on computer: ComputerConfiguration) -> Bool {
-        guard computer.connection.backendID == BackendID.tailRemote, computer.directTailRemoteHost != nil else { return false }
+    public func recoveryActions(for computer: ComputerConfiguration) -> [RecoveryAction] {
+        tailRemoteDidNotRespond(on: computer) ? [.retry, .editConnection] : recoveryActions
+    }
+
+    private func tailRemoteDidNotRespond(on computer: ComputerConfiguration) -> Bool {
+        guard computer.backendID == BackendID.tailRemote, computer.tailRemoteEndpoint != nil else { return false }
         switch self {
         case .unreachable, .closed, .refused, .timedOut(phase: .reachingHost): return true
         default: return false

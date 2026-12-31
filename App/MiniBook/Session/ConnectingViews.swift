@@ -156,7 +156,7 @@ struct FailureView: View {
             // The title bar names the computer.
             Text(failure.message(connectingTo: session.computer, tailscale: session.tailscaleStatus, naming: nil))
         } actions: {
-            let actions = failure.tailRemoteDidNotRespond(on: session.computer) ? [.retry, .editConnection] : failure.recoveryActions
+            let actions = failure.recoveryActions(for: session.computer)
             let tailscale = tailscaleApp
             // Nothing else helps while Tailscale is off, so turning it on comes first then.
             let leadsWithTailscale = tailscale != nil && session.tailscaleStatus == .off

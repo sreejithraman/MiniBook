@@ -572,7 +572,8 @@ public final class SessionModel: Identifiable {
         padGestures.forwardsGestures = true
         deckTrackpad = TrackpadInterpreter(configuration: padGestures, zoomAnchor: .pointer)
         pointerInterpreter = PointerInterpreter(configuration: gestures)
-        prompts = PromptBroker(computer: computer, secrets: dependencies.secrets, access: dependencies.owner.makeAccess())
+        prompts = PromptBroker(computer: saved, secrets: dependencies.secrets, access: dependencies.owner.makeAccess())
+        prompts.computer = computer
         ownerCheck = dependencies.owner.availableCheck
         clipboard = ClipboardBridge(
             mode: preferences.clipboardMode,

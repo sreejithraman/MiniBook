@@ -68,7 +68,6 @@
     "Connect Anyway" : {},
     "Connect both devices to the same Tailscale network. Check that HTTPS Certificates are enabled in the Tailscale admin console." : {},
     "Connect in Standard Mode" : {},
-    "Connect to Tailscale so MiniBook can find this Mac’s TailRemote address." : {},
     "Connect Without SSH Tunnel" : {},
     "Connected" : {},
     "Connected in %@ Mode" : {},
