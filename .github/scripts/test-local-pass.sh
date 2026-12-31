@@ -36,11 +36,19 @@ case "$*" in
     "api repos/example/app/commits/"*"/branches-where-head --jq length") cat "$here/heads" ;;
     "api repos/example/app/statuses/"*) printf '%s\n' "$@" > "$here/recorded" ;;
     "api repos/example/app/pulls/5") cat "$here/pull" ;;
+    "api repos/example/app/pulls/5 --jq .head.sha")
+        if [[ -f "$here/pushed" ]]; then cat "$here/pushed"; else jq -r .head.sha "$here/pull"; fi ;;
     "api repos/example/app/actions/workflows/build.yml/runs?event=pull_request&head_sha="*"&per_page=50")
         [[ ! -f "$here/recorded" || ! -f "$here/later" ]] || { cat "$here/later"; exit; }
         cat "$here/runs" ;;
     "api --paginate repos/example/app/actions/runs/7/jobs?filter=all&per_page=100") cat "$here/jobs" ;;
-    "api repos/example/app/actions/runs/7/attempts/2/jobs?per_page=100") cat "$here/jobs" ;;
+    "api --paginate repos/example/app/actions/runs/9/jobs?filter=all&per_page=100") cat "$here/newer" ;;
+    "api repos/example/app/actions/runs/9/attempts/2/jobs?per_page=100") cat "$here/newer" ;;
+    "api repos/example/app/check-runs/20/annotations") cat "$here/newnotes" ;;
+    "api repos/example/app/actions/runs/7/attempts/2/jobs?per_page=100")
+        # A push while the recorder reads this.
+        if [[ -f "$here/pushing" ]]; then mv "$here/pushing" "$here/pushed"; fi
+        cat "$here/jobs" ;;
     "api repos/example/app/actions/workflows/build.yml/runs?event=pull_request&head_sha="*"&per_page=100") cat "$here/builds" ;;
     "api --paginate repos/example/app/actions/runs/6/jobs?filter=all&per_page=100") cat "$here/earlier" ;;
     "api repos/example/app/check-runs/11/annotations") echo '[]' ;;
@@ -127,7 +135,7 @@ record() {
     rm -f "$work/bin/"{recorded,tested,archived,rerun}
     Scripts/record-local-pass.sh "${@:2}" > "$work/log" 2>&1 || actual="$(tail -1 "$work/log")"
     echo "Expected $1: $actual"
-    [[ "$actual" == *"$1"* ]] || { cat "$work/log"; exit 1; }
+    [[ "$actual" == "$1" || ( "$1" != recorded && "$actual" == *"$1"* ) ]] || { cat "$work/log"; exit 1; }
     # What failed can still be looked at.
     if [[ "$actual" == *"not every test passed"* ]]; then
         local kept
@@ -212,14 +220,14 @@ archived() { jq -nc --arg conclusion "$1" --arg runner "$2" '{total_count: 1, jo
 # pull <head> [merge]: what GitHub says of the pull request and its Build
 pull() {
     ready
-    rm -f "$work/bin/"{stale,later,taken,litter}
+    rm -f "$work/bin/"{stale,later,taken,litter,pushed,pushing}
     echo '{"total_count": 2, "workflow_runs": [{"id": 7}, {"id": 6}]}' > "$work/bin/builds"
     archived cancelled ""
     merged="${2:-$(merge "$main" "$1")}"
     git push -q "$github" "$merged:refs/heads/scratch" "$1:refs/heads/topic" "$base:refs/heads/main" --force
     git -C "$github" update-ref -d refs/heads/scratch
     jq -nc --arg sha "$1" '{state: "open", draft: false, head: {$sha, repo: {full_name: "example/app"}}, base: {ref: "main"}}' > "$work/bin/pull"
-    jq -nc --arg sha "$merged" '[{title: "Something else", message: "no"}, {title: "Proposed merge", message: $sha}]' > "$work/bin/notes"
+    jq -nc --arg sha "$merged" '[{title: "Something else", message: "no"}, {title: "Proposed merge (ready)", message: $sha}]' > "$work/bin/notes"
     echo "$base" > "$work/bin/tip"
     builds 7 completed > "$work/bin/runs"
     lost > "$work/bin/jobs"
@@ -247,9 +255,43 @@ pull "$docs"; early "needs no Mac"
 pull "$topic" "$(merge "$base" "$topic")"; record recorded --pull-request 5
 
 # The job test is started again only where it failed, in the newest Build.
-pull "$topic"; builds 7 in_progress > "$work/bin/runs"; record recorded --pull-request 5; again ""
+pull "$topic"; builds 7 in_progress > "$work/bin/runs"
+edit jobs '.jobs |= (map(select(.name != "test") | if .name == "archive" then .status = "queued" | .conclusion = null else . end)) | .total_count = 3'
+record recorded --pull-request 5; again ""
 pull "$topic"; lost success > "$work/bin/jobs"; record recorded --pull-request 5; again ""
-pull "$topic"; builds 9 queued > "$work/bin/later"; record recorded --pull-request 5; again ""
+pull "$topic"; builds 9 queued > "$work/bin/later"; echo '{"total_count": 0, "jobs": []}' > "$work/bin/newer"; record recorded --pull-request 5; again ""
+# A draft's Build skipped the archive. Its test must not run again, only the Build of the ready pull request.
+draft() { pull "$topic"; edit pull '.draft = true'; edit notes 'map(.title |= sub("ready"; "draft"))'; edit jobs '(.jobs[] | select(.name == "archive")).conclusion = "skipped"'; }
+said() { grep -qF "$1" "$work/log" || { cat "$work/log"; fail "It didn't say: $1"; }; }
+draft; record recorded --pull-request 5; again ""; said "Once the pull request is ready"
+grep -qxF "repos/example/app/statuses/$merged" "$work/bin/recorded"
+# Marked ready meanwhile, and that Build has failed for want of a Mac.
+newer() { draft; builds 9 completed > "$work/bin/later"; jq -c 'map(.title |= sub("draft"; "ready"))' "$work/bin/notes" > "$work/bin/newnotes"
+    { job 20 checks success r; job 21 archive "$1"; job 22 "test" "$2" r; } | jq -sc '{total_count: length, jobs: .}' > "$work/bin/newer"; }
+newer cancelled failure; record recorded --pull-request 5; again 22
+newer cancelled success; record recorded --pull-request 5; again ""
+newer cancelled failure; echo '[{"title": "Proposed merge (ready)", "message": "other"}]' > "$work/bin/newnotes"
+record recorded --pull-request 5; again ""; said "which this pass does not cover"
+# A ready Build that skipped the archive for a pass that no longer counted. The new one does.
+newer skipped failure; record recorded --pull-request 5; again 22
+# It has not said yet what it tests.
+newer cancelled failure; builds 9 queued > "$work/bin/later"; echo '[]' > "$work/bin/newnotes"
+record recorded --pull-request 5; again ""; said "Build is still running"
+# Its test may have failed, but GitHub can't start it again yet.
+newer cancelled failure; builds 9 in_progress > "$work/bin/later"
+record recorded --pull-request 5; again ""; said "If its job test fails, re-run that job"
+# unsure: the pass is recorded, but nothing is started again.
+unsure() {
+    rm -f "$work/bin/"{recorded,rerun}
+    if Scripts/record-local-pass.sh --pull-request 5 > "$work/log" 2>&1; then fail "It should have asked for help."; fi
+    said "re-run that by hand"; again ""; [[ -f "$work/bin/recorded" ]] || fail "It should have recorded the pass."
+}
+newer cancelled failure; edit newer '.total_count += 1'; unsure
+# A Build from before drafts were told apart.
+pull "$topic"; edit notes 'map(.title |= sub(" .ready.$"; ""))'; unsure
+# A commit pushed meanwhile has a Build that must not be cancelled.
+pull "$topic"; echo "$app" > "$work/bin/pushed"; record recorded --pull-request 5; again ""; said "a newer commit"
+pull "$topic"; echo "$app" > "$work/bin/pushing"; unsure
 pull "$topic"; builds 9 completed 6 > "$work/bin/runs"; edit runs '.workflow_runs[0].id = 7 | .workflow_runs[0].run_attempt = 2'
 record recorded --pull-request 5; again 13
 
@@ -272,7 +314,6 @@ pull "$topic"; touch "$work/bin/edit"; record "the checkout changed" --pull-requ
 pull "$topic"; echo 41 > "$work/bin/user"; early "only the owner"
 pull "$topic"; edit pull '.head.repo.full_name = "other/app"'; early "from a fork"
 pull "$topic"; edit pull '.head.repo = null'; early "from a fork"
-pull "$topic"; edit pull '.draft = true'; early "is a draft"
 pull "$topic"; edit pull '.state = "closed"'; early "is not open"
 pull "$topic"; echo '{"workflow_runs": []}' > "$work/bin/runs"; early "has no Build"
 pull "$topic"; edit jobs '(.jobs[] | select(.name == "archive")) |= (.runner_name = "r" | .conclusion = "failure")'; early "a Mac in Build 7 and did not pass"

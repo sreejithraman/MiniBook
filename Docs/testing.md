@@ -257,4 +257,4 @@ Test changed commands separately with a safe fixture. A draft starts no Mac job.
 that `main` has already moved past, if the newer commit has a Build of its own.
 Only `main` can deliver a beta. See
 [releases](releases.md) for signing, local iPhone passes and recovery.
-If a pull request gets no Mac, see [the local check](../CONTRIBUTING.md#when-github-has-no-mac).
+To spare or replace a pull request's Mac job, see [the local check](../CONTRIBUTING.md#when-github-has-no-mac).
