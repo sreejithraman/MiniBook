@@ -480,6 +480,36 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “a draft!”"))
     }
 
+    /// Whatever has the keyboard as the sheet opens can be slow to let go of it. Nobody taps the text here.
+    @MainActor
+    func testComposeTextGetsTheKeyboardFromWhatIsSlowToLetGo() {
+        let app = XCUIApplication.minibook(autoConnect: true, extra: ["-MiniBookKeyboardIsHeld", "-toolbar.kept.mac", "more", "-toolbar.pinned.mac", "(\"composeText\")"])
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
+        let draft = app.element("text-draft")
+        for isFromMore in [false, true] {
+            if isFromMore {
+                app.buttons["collapse-controls"].waitToExist().tap()
+                app.buttons["expand-controls"].waitToExist()
+                // The whole toolbar has one of its own until it has gone.
+                XCTAssertTrue(app.wait(5) { app.buttons.matching(identifier: "more-menu").count == 1 })
+                app.buttons["more-menu"].tap()
+                app.buttons["compose-text"].waitToExist().tap()
+            } else {
+                app.tapPinnedKey("composeText")
+            }
+            draft.waitToExist()
+            XCTAssertTrue(app.wait(10) { draft.hasFocus }, "no keyboard, from More: \(isFromMore)")
+            app.typeText("ab")
+            XCTAssertTrue(draft.waitForValue("ab"), "\(draft.value ?? "")")
+            // Asking has stopped: the question has the screen, and the session gets the keyboard back.
+            app.buttons["cancel-text"].tap()
+            app.buttons["Discard Draft"].waitToExist().tap()
+            XCTAssertTrue(draft.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
+            app.expectRemoteDisplay(staysAt: "typed “”, 0 key presses, 0 clicks")
+        }
+    }
+
     @MainActor
     func testSendingMultipleLinesRequiresConfirmationAndAddsNoTrailingReturn() {
         let app = XCUIApplication.minibook(autoConnect: true)

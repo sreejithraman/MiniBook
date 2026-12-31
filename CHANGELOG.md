@@ -64,6 +64,9 @@ made from the section for its version, so write entries as plain text for tester
 - In More → Edit Toolbar, choose which keys to pin and what stays beside the handle when the toolbar is small. It has a
   preview and a searchable list of keys to add.
 - Fixed: a tap on ⌘ in the toolbar could press Escape instead, most often on an iPad or near the right side of ⌘.
+- Fixed: when you recorded a shortcut on an iPad and hid the on-screen keyboard, the keys of a connected keyboard were
+  ignored until you tapped the shortcut.
+- Fixed: Compose Text could open without a keyboard, so you had to tap the text first.
 - Fixed: on an open iPhone Duo held upright, the toolbar could float high above the trackpad with an empty gap below it.
 - Fixed: with the iOS keyboard open, turning an iPhone or iPad sideways and back could leave the toolbar behind the
   keyboard. To try it: open the keyboard, then turn the device sideways and quickly back.

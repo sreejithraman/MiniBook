@@ -115,6 +115,9 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     private var keyboardReloads = 0
     /// Stands in for iOS taking the first keyboard of a UI test away by itself.
     private static var takesKeyboard = ProcessInfo.processInfo.arguments.contains("-MiniBookKeyboardIsTaken")
+    /// For a UI test: this refuses at first to give the keyboard to a sheet.
+    private static let isSlowToLetGo = ProcessInfo.processInfo.arguments.contains("-MiniBookKeyboardIsHeld")
+    private var heldUntil: Date?
     var deckLayout: DeckLayout?
     var deckShowsKeys = false
     var trackpadFrames: [CGRect] = [] {
@@ -555,6 +558,17 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     }
 
     override var canBecomeFirstResponder: Bool { surface == .stage && wantsKeyboardFocus }
+
+    override var canResignFirstResponder: Bool {
+        guard Self.isSlowToLetGo, reportsDiagnostics else { return super.canResignFirstResponder }
+        guard session?.uiState.presentedTool != nil else {
+            heldUntil = nil
+            return true
+        }
+        let end = heldUntil ?? Date(timeIntervalSinceNow: 1.5)
+        heldUntil = end
+        return end < .now
+    }
 
     override func resignFirstResponder() -> Bool {
         let done = super.resignFirstResponder()

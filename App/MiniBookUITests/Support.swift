@@ -407,6 +407,24 @@ extension XCUIApplication {
         try XCTSkipIf(Self.isOnDuo, "The iPhone Duo simulator (iOS 27.1) gives apps no hardware keys from a test. What came before them passed.")
     }
 
+    /// XCTest's `typeKey` sends no Escape, Return or Delete at all, here or on Apple's simulator, and reports nothing.
+    func pressEscape(file: StaticString = #filePath, line: UInt = #line) { pressHardwareKey(0x29, file: file, line: line) }
+
+    /// A key of a hardware keyboard by its HID usage, as XCTest presses a device's buttons. It does not wait for the app to idle.
+    func pressHardwareKey(_ usage: UInt32, file: StaticString = #filePath, line: UInt = #line) {
+        typealias Make = @convention(c) (AnyClass, Selector, UInt32, UInt32, TimeInterval) -> AnyObject
+        typealias Perform = @convention(c) (AnyObject, Selector, AnyObject, UnsafeMutablePointer<NSError?>?) -> Bool
+        let device = XCUIDevice.shared
+        let make = NSSelectorFromString("deviceEventWithPage:usage:duration:"), perform = NSSelectorFromString("performDeviceEvent:error:")
+        guard let event = NSClassFromString("XCDeviceEvent"), let maker = class_getClassMethod(event, make), device.responds(to: perform) else {
+            return XCTFail("This XCTest cannot press a key", file: file, line: line)
+        }
+        let press = unsafeBitCast(method_getImplementation(maker), to: Make.self)(event, make, 0x07, usage, 0.02)
+        var error: NSError?
+        let isDone = unsafeBitCast(device.method(for: perform), to: Perform.self)(device, perform, press, &error)
+        XCTAssertTrue(isDone, "the key was not pressed: \(error?.localizedDescription ?? "")", file: file, line: line)
+    }
+
     /// Types a plain "b" at the remote computer and makes sure it arrived. The simulators lose the
     /// first hardware key after a launch (the first ⌘ combination on iOS 26.1), so the key is pressed
     /// again until one gets through. Afterwards the session has seen exactly one key press.
@@ -634,6 +652,9 @@ extension XCUIElement {
             Thread.sleep(forTimeInterval: 0.1)
         }
     }
+
+    /// Typing goes to it.
+    var hasFocus: Bool { exists && (value(forKey: "hasKeyboardFocus") as? Bool) == true }
 
     /// Waits until the element's accessibility value contains `text`.
     @discardableResult

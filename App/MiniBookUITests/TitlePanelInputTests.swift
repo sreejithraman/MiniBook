@@ -109,7 +109,7 @@ final class TitlePanelInputTests: XCTestCase {
                 app.element(displays.content).waitToExist()
                 title.tap()
                 Thread.sleep(forTimeInterval: delay)
-                app.typeKey(.escape, modifierFlags: [])
+                app.pressEscape()
                 XCTAssertTrue(app.element(displays.content).waitForNonExistence(timeout: 5))
                 XCTAssertTrue(app.element(files.content).waitForNonExistence(timeout: 5))
                 XCTAssertFalse(app.element(files.content).waitForExistence(timeout: 1.5), "it stays closed, Escape after \(delay) s")
@@ -117,7 +117,7 @@ final class TitlePanelInputTests: XCTestCase {
                 expectKeysReachTheDesktop(app, showsKeyboard: showsKeyboard)
                 title.tap()
                 app.element(files.content).waitToExist()
-                app.typeKey(.escape, modifierFlags: [])
+                app.pressEscape()
                 XCTAssertTrue(app.element(files.content).waitForNonExistence(timeout: 5))
             }
             app.terminate()
