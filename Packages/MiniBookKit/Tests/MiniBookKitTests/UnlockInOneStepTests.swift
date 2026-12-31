@@ -79,16 +79,21 @@ import Testing
         @MainActor var saved: ComputerConfiguration? { fixture.repository.record(id: fixture.computer.id)?.configuration }
     }
 
-    private func rig(omarchy: Bool = false, displays: SimulationScenario = .highPerformance, protection: SecretProtection = .standard, owner: CountingOwner = CountingOwner()) async throws -> Rig {
+    private func rig(omarchy: Bool = false, tailRemote: Bool = false, displays: SimulationScenario = .highPerformance, protection: SecretProtection = .standard, owner: CountingOwner = CountingOwner()) async throws -> Rig {
         var scenario = fastScenario(displays)
         scenario.fileTransferCanBrowse = false
         if omarchy { scenario.desktopEnvironment = .hyprland }
+        if tailRemote { scenario.account = nil }
         let computer = Computer(isOmarchy: omarchy)
         computer.set(isLocked: true)
         var server = ScriptedSSHConnector.Server()
         server.shell = { try await computer.run($0) }
         server.shellWithInput = { try await computer.run($0, input: $1) }
         var fixture = try Fixture([scenario, scenario], savePassword: false)
+        if tailRemote {
+            fixture.backend = RecordingBackend([scenario, scenario], id: BackendID.tailRemote)
+            fixture.computer = fixture.computer.usingTailRemote(on: "desk.example.ts.net")
+        }
         fixture.computer.passwordProtection = protection
         fixture.repository.save(fixture.computer, now: Date())
         if !omarchy { fixture.repository.setKind(.macStudio, id: fixture.computer.id) }
@@ -106,7 +111,7 @@ import Testing
         model.setShowsWindows(true)
         try await waitUntil { model.prompts.pending != nil }
         model.prompts.reply(.trustHostKey(remember: true))
-        try await waitUntil { model.unlockOffer?.reason == .lockScreen && !model.isOpeningWindows }
+        try await waitUntil { (tailRemote || model.unlockOffer?.reason == .lockScreen) && !model.isOpeningWindows }
         return rig
     }
 
@@ -339,6 +344,23 @@ import Testing
         try await waitUntil { model.acceptsInput }
         try await wait()
         #expect(rig.typed() == "demo" && rig.returns() == 0)
+    }
+
+    /// TailRemote has no login of its own, and what is asked over SSH is about another viewer's connection. Not
+    /// with a password left at its address either.
+    @Test(arguments: [false, true]) func tailRemoteNeverOffersOrTypesAPassword(omarchy: Bool) async throws {
+        let rig = try await rig(omarchy: omarchy, tailRemote: true), model = rig.model
+        defer { model.disconnect() }
+        #expect(model.computer.backendID == BackendID.tailRemote && model.showsWindows && model.acceptsInput)
+        for notice in [nil, SessionNotice.remoteScreenLocked(true), .remoteSecureInput(true)] {
+            if let notice { rig.session().simulateNotice(notice) }
+            try await wait()
+            #expect(model.unlockOffer == nil && !model.hasLoginPassword)
+            model.answerUnlockOffer()
+            model.pasteLoginPassword()
+            try await wait()
+            #expect(rig.typed().isEmpty && rig.returns() == 0 && model.prompts.pending == nil && !model.isReturnAwaited)
+        }
     }
 
     /// Two windows, each with its own computer. A tap in one is none in the other.

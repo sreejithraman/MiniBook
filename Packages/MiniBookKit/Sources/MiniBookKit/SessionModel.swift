@@ -5072,9 +5072,10 @@ public final class SessionModel: Identifiable {
         }
     }
 
-    /// A Hyprland desktop can be asked over the connection that shows its windows.
+    /// A Hyprland desktop can be asked over the connection that shows its windows. What it says of its lock screen
+    /// is for a viewer over WayShare.
     private var canAskHyprland: Bool {
-        phase == .connected && info?.desktopEnvironment == .hyprland && desktopShell != nil && !computer.observeOnly && !computer.isDemo
+        phase == .connected && computer.backendID != BackendID.tailRemote && info?.desktopEnvironment == .hyprland && desktopShell != nil && !computer.observeOnly && !computer.isDemo
     }
 
     /// Asks a Hyprland desktop whether it is locked for as long as it can be asked: it never says so by itself.
@@ -5147,10 +5148,11 @@ public final class SessionModel: Identifiable {
     /// Whether there is a password for the computer itself to type. See ``pasteLoginPassword()``.
     /// Never on a rung that speaks another protocol than the computer's own: like the sign-in
     /// there, what is typed over it gets nothing from the computer's saved or cached credentials.
+    /// Nor over TailRemote, which has no sign-in.
     public var hasLoginPassword: Bool { acceptsInput && knowsLoginPassword }
 
     /// The same before there is a picture to type it at.
-    private var knowsLoginPassword: Bool { offersInput && !isOnFallbackRung && prompts.hasLoginPassword }
+    private var knowsLoginPassword: Bool { offersInput && !isOnFallbackRung && computer.backendID != BackendID.tailRemote && prompts.hasLoginPassword }
 
     /// Types the computer's own password at the remote machine: the one sent when signing in, else
     /// the saved one. The device owner is asked first if the password requires them. Return is not
