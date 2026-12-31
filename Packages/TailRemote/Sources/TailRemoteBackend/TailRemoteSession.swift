@@ -323,10 +323,17 @@ final class TailRemoteSession: NSObject, RemoteSession, InputSink, RTCDataChanne
 
     private func closeResources() async {
         clipboard?.finish()
-        peer.delegate = nil
-        channel.delegate = nil
-        track.remove(sink)
-        peer.close()
+        // Closing blocks until WebRTC's event log queue has run, and that queue draws on a limited
+        // pool of threads. Waiting on Swift's own limited pool could leave neither able to continue.
+        await withCheckedContinuation { closed in
+            outgoing.async { [self] in
+                peer.delegate = nil
+                channel.delegate = nil
+                track.remove(sink)
+                peer.close()
+                closed.resume()
+            }
+        }
         #if os(iOS)
         output?.finish()
         #endif
