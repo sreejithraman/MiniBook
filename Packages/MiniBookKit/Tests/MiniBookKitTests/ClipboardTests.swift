@@ -99,6 +99,8 @@ import Testing
         #expect(!model.clipboard.hasUnsentChange)
         await copyLocally(fixture, [ClipboardItem(text: "copied here at once")])
         try await waitUntil { model.clipboard.hasUnsentChange }
+        model.sendLocalClipboard()
+        try await waitUntil { session.remoteClipboard.first?.text == "copied here at once" }
         model.disconnect()
     }
 
@@ -788,9 +790,8 @@ import Testing
     }
 
     /// Pressed twice, it is pasted once, and before what was typed meanwhile. With sharing off it is typed.
-    @Test(arguments: [ClipboardMode.explicit, .off], [false, true])
+    @Test(arguments: [(ClipboardMode.explicit, false), (.explicit, true), (.off, false)])
     func aSlowCopyIsPastedOnceBeforeWhatWasTypedAfterIt(mode: ClipboardMode, hardware: Bool) async throws {
-        guard mode != .off || !hardware else { return }
         let fixture = try fixture(mode: mode), model = try await connected(fixture)
         defer { model.disconnect() }
         let session = fixture.backend.sessions[0], (read, answer) = reading()

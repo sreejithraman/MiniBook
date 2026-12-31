@@ -205,9 +205,9 @@ import Testing
     }
 
     /// What it answers between typing and Return.
-    @Test(arguments: ["unlocked", "field", "field closed", "another user", "login window", "garbled", "failed", "silent", "checking", "another desktop"], [false, true])
+    @Test(arguments: ["unlocked", "another user", "garbled", "failed", "silent"].flatMap { [($0, false), ($0, true)] }
+        + [("field", false), ("field closed", false), ("checking", true), ("another desktop", true)])
     func aChangeAfterTypingLeavesReturnToThePerson(_ then: String, omarchy: Bool) async throws {
-        guard omarchy ? !["field", "field closed", "login window"].contains(then) : !["checking", "another desktop"].contains(then) else { return }
         let rig = try await rig(omarchy: omarchy), computer = rig.computer
         defer { rig.model.disconnect() }
         computer.afterTyping.withLock {
@@ -216,7 +216,7 @@ import Testing
                 case "unlocked": computer.set(isLocked: false)
                 case "field": computer.mac.change { ($0.isLocked, $0.asksForPassword) = (false, true) }
                 case "field closed": computer.mac.change { $0.asksForPassword = false }
-                case "another user", "login window":
+                case "another user":
                     computer.mac.change { $0.user = "someone" }
                     computer.desktop.change { $0.user = "someone" }
                 case "garbled": computer.mac.change { $0.user = "" }; computer.desktop.change { $0.user = "" }
