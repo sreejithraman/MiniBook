@@ -186,6 +186,7 @@ struct TailRemoteHost: Sendable {
         let platform: Platform
         let display: Display
         let createdDisplay: MacDisplayOwnership.Claim?
+        var macDisplays: TailRemoteBackend.MacDisplays?
     }
 
     func select(
@@ -204,6 +205,10 @@ struct TailRemoteHost: Sendable {
            platform != .macos || !status.displays.contains(where: { $0.id == id && $0.isVirtual == true }) {
             claim = await history.display.record(nil, on: origin)
         }
+        func selection(_ display: Display) -> Selection {
+            Selection(platform: platform, display: display, createdDisplay: claim,
+                      macDisplays: platform == .macos ? .init(shown: display, available: status.displays) : nil)
+        }
         if case .virtual(let requests) = preference, let first = requests.first, status.virtualDisplays ?? (platform == .macos) {
             let target = DisplayRequest(first, refreshRate: refreshRate, platform: platform)
             do {
@@ -216,7 +221,7 @@ struct TailRemoteHost: Sendable {
                     && !status.displays.contains { $0.isVirtual == true || $0.id == display.id }
                 if created { claim = await history.display.record(display.id, on: origin) }
                 if target.matches(display) {
-                    return Selection(platform: platform, display: display, createdDisplay: claim)
+                    return selection(display)
                 }
                 if let claim { await removeCreatedDisplay(claim, history: history) }
             } catch is VirtualDisplayUnavailable {
@@ -227,7 +232,7 @@ struct TailRemoteHost: Sendable {
         guard let display = physical.first(where: { $0.primary == true }) ?? physical.first else {
             throw ConnectionFailure.unsupportedServer(detail: "TailRemote found no physical display.")
         }
-        return Selection(platform: platform, display: display, createdDisplay: claim)
+        return selection(display)
     }
 
     func offer(sdp: String, display: Display, audio: Bool, stream: TailRemoteStream, hevc: Bool) async throws -> Answer {
@@ -253,8 +258,9 @@ struct TailRemoteHost: Sendable {
         _ = try await request("sessions/\(sessionID)/stream", body: stream)
     }
 
+    @discardableResult
     func resize(_ request: VirtualDisplayRequest, displayID: String, sessionID: String,
-                refreshRate: Int = 60, platform: Platform = .linux) async throws {
+                refreshRate: Int = 60, platform: Platform = .linux) async throws -> Display {
         guard displayID.wholeMatch(of: /[a-zA-Z0-9_-]{1,128}/) != nil else {
             throw ConnectionFailure.protocolViolation(detail: "Invalid TailRemote display identifier.")
         }
@@ -265,6 +271,7 @@ struct TailRemoteHost: Sendable {
         try Task.checkCancellation()
         // The mode changes the output. Rebind capture so the encoder follows it on the same peer.
         _ = try await self.request("sessions/\(sessionID)/display", body: ["displayId": displayID])
+        return display
     }
 
     func removeCreatedDisplay(_ claim: MacDisplayOwnership.Claim, history: TailRemoteHistory) async {

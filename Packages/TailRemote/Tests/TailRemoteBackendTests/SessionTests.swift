@@ -10,6 +10,95 @@ import Testing
 @testable import TailRemoteBackend
 
 @Suite struct TailRemoteSessionTests {
+    @Test(arguments: [1, 2])
+    func macDisplayReportsTheScaleOfTheDeliveredPicture(scale: Int) async throws {
+        let host = try TailRemoteHost(endpoint: .init(host: "desk.example.ts.net", port: 7443)) { _ in (200, Data()) }
+        let session = try TailRemoteSession(host: host, platform: .macos, audio: false, control: false)
+        session.bind(sessionID: "test", display: .init(id: "virtual", isVirtual: true, width: 64, height: 48,
+                                                      pixelWidth: 128, pixelHeight: 96), viewerFPS: 60)
+        try session.render(width: 64 * scale, height: 48 * scale)
+        #expect(session.layout.displays.first?.scale == Double(scale))
+        await session.disconnect()
+    }
+
+    @Test(arguments: [true, false])
+    func onlyTheMacReportsPhysicalRetinaScale(mac: Bool) async throws {
+        let host = try TailRemoteHost(endpoint: .init(host: "desk.example.ts.net", port: 7443)) { _ in (200, Data()) }
+        let session = try TailRemoteSession(host: host, platform: mac ? .macos : .linux, audio: false, control: false)
+        session.bind(sessionID: "test", display: .init(id: UUID().uuidString, width: 64, height: 48,
+                                                      pixelWidth: 128, pixelHeight: 96), viewerFPS: 60)
+        try session.render(width: 128, height: 96)
+        #expect(session.layout.displays.first?.scale == (mac ? 2 : 1))
+        #expect(session.layout.displays.first?.kind == .physical)
+        try session.render(width: 128, height: 72)
+        #expect(session.layout.displays.first?.scale == 1)
+        await session.disconnect()
+    }
+
+    @Test func resumeKeepsAPictureThatFinishedConvertingWhileSuspended() async throws {
+        let host = try TailRemoteHost(endpoint: .init(host: "desk.example.ts.net", port: 7443)) { _ in (200, Data()) }
+        let session = try TailRemoteSession(host: host, platform: .macos, audio: false, control: false)
+        try session.render(width: 32, height: 32)
+        var pixels: CVPixelBuffer?
+        try #require(CVPixelBufferCreate(nil, 64, 32, kCVPixelFormatType_32BGRA, nil, &pixels) == kCVReturnSuccess)
+        // The sink already checked the connection before converting this picture.
+        await session.suspend()
+        let size = PixelSize(width: 64, height: 32)
+        session.publish(.adopting(try #require(pixels)), size: size)
+        await session.resume()
+        let picture = await session.frames(for: DisplayID(1)).next()
+        #expect(picture?.pixelSize == size)
+        #expect(picture?.layoutGeneration == session.layout.generation)
+        #expect(session.layout.displays.first?.pixelSize == size)
+        await session.disconnect()
+    }
+
+    @Test(arguments: [true, false])
+    func resizeRecomputesScaleWhenTheNewFrameBeatsTheModeReply(suspended: Bool) async throws {
+        let delivered = AsyncStream<Void>.makeStream(), release = AsyncStream<Void>.makeStream()
+        let host = try TailRemoteHost(endpoint: .init(host: "desk.example.ts.net", port: 7443)) { request in
+            if request.url?.path.hasSuffix("/mode") == true {
+                delivered.continuation.finish()
+                for await _ in release.stream {}
+                return (200, Data(#"{"id":"virtual","isVirtual":true,"width":800,"height":600,"pixelWidth":1600,"pixelHeight":1200}"#.utf8))
+            }
+            return (200, Data())
+        }
+        let session = try TailRemoteSession(host: host, platform: .macos, audio: false, control: true)
+        session.bind(sessionID: "test", display: .init(id: "virtual", isVirtual: true, width: 1280, height: 720, pixelWidth: 1280, pixelHeight: 720), viewerFPS: 60)
+        let change = Task { try await session.setVirtualDisplays([.init(pointSize: .init(width: 800, height: 600), scale: 2)]) }
+        for await _ in delivered.stream {}
+        try session.render(width: 1600, height: 1200)
+        if suspended { await session.suspend() }
+        release.continuation.finish()
+        try await change.value
+        if suspended { await session.resume() }
+        #expect(session.layout.displays.first?.scale == 2)
+        let picture = await session.frames(for: DisplayID(1)).next()
+        #expect(picture?.layoutGeneration == session.layout.generation)
+        await session.disconnect()
+    }
+
+    @Test(arguments: [true, false])
+    func aResizeKeepsRequestingTheRateFromConnection(reportsSlowerRate: Bool) async throws {
+        let host = try TailRemoteHost(endpoint: .init(host: "desk.example.ts.net", port: 7443)) { request in
+            if request.url?.path.hasSuffix("/mode") == true {
+                let mode = try JSONDecoder().decode(TailRemoteHost.DisplayRequest.self, from: #require(request.httpBody))
+                #expect(mode.refreshRate == 120)
+                let reply = TailRemoteHost.Display(id: "virtual", refreshRate: reportsSlowerRate ? 60 : nil, isVirtual: true,
+                                                   width: mode.width, height: mode.height, pixelWidth: mode.width, pixelHeight: mode.height)
+                return (200, try JSONEncoder().encode(reply))
+            }
+            return (200, Data())
+        }
+        let session = try TailRemoteSession(host: host, platform: .macos, audio: false, control: true)
+        session.bind(sessionID: "test", display: .init(id: "virtual", refreshRate: 120, isVirtual: true), viewerFPS: 120)
+        for width in [800, 1000] {
+            try await session.setVirtualDisplays([.init(pointSize: .init(width: width, height: 600), scale: 1)])
+        }
+        await session.disconnect()
+    }
+
     @Test func resumeShowsTheLastFrameEvenOnAnIdleDesktop() async throws {
         let host = try TailRemoteHost(endpoint: .init(host: "desk.example.ts.net", port: 7443)) { _ in (200, Data()) }
         let session = try TailRemoteSession(host: host, platform: .macos, audio: false, control: false)
@@ -171,5 +260,15 @@ import Testing
         }
         stuck.cancel()
         #expect(sessions.allSatisfy { $0.state.isDisconnected })
+    }
+}
+
+extension TailRemoteSession {
+    func render(width: Int, height: Int) throws {
+        var pixels: CVPixelBuffer?
+        try #require(CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, nil, &pixels) == kCVReturnSuccess)
+        let buffer = RTCCVPixelBuffer(pixelBuffer: try #require(pixels))
+        let frame = RTCVideoFrame(buffer: buffer, rotation: ._0, timeStampNs: 0)
+        sink.renderFrame(frame)
     }
 }

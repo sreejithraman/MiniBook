@@ -46,6 +46,37 @@ import Testing
         }
     }
 
+    @Test func uncertainPhysicalIDsNeverIdentifyAnUnshownDisplay() {
+        let shown = TailRemoteHost.Display(id: "virtual", isVirtual: true)
+        let screen = TailRemoteHost.Display(id: UUID().uuidString, primary: true)
+        #expect(TailRemoteBackend.MacDisplays(shown: shown, available: [screen, screen]) == nil)
+        #expect(TailRemoteBackend.MacDisplays(shown: shown, available: [screen, .init(id: "unknown")]) == nil)
+        #expect(TailRemoteBackend.MacDisplays(shown: .init(id: UUID().uuidString), available: [screen]) == nil)
+        #expect(TailRemoteBackend.MacDisplays(shown: shown, available: [screen])?.physical.count == 1)
+        #expect(TailRemoteBackend.MacDisplays(shown: shown, available: [screen])?.shown == nil)
+    }
+
+    @Test func aFittedMacKeepsBothPhysicalIDsEvenAtTheSameSize() async throws {
+        let host = try displayHost(
+            status: #"{"platform":"macos","displays":[{"id":"aaaaaaaa-0000-0000-0000-000000000001","width":804,"height":1748},{"id":"bbbbbbbb-0000-0000-0000-000000000002","width":804,"height":1748}]}"#,
+            reply: #"{"id":"virtual","isVirtual":true,"width":804,"height":1748,"pixelWidth":804,"pixelHeight":1748}"#
+        )
+        let choice = try await host.select(phone)
+        let screens = try #require(choice.macDisplays)
+        #expect(choice.display.id == "virtual" && screens.shown == nil)
+        #expect(screens.physical.count == 2 && screens.primary == nil)
+    }
+
+    @Test func turningFitOffSelectsThePrimaryPhysicalDisplay() async throws {
+        let host = try displayHost(
+            status: #"{"platform":"macos","displays":[{"id":"bbbbbbbb-0000-0000-0000-000000000002"},{"id":"virtual","isVirtual":true},{"id":"aaaaaaaa-0000-0000-0000-000000000001","primary":true}]}"#
+        )
+        let choice = try await host.select(.physical(.all))
+        #expect(choice.display.id == "aaaaaaaa-0000-0000-0000-000000000001")
+        #expect(choice.macDisplays?.primary == UUID(uuidString: choice.display.id))
+        #expect(choice.macDisplays?.physical.count == 2)
+    }
+
     @Test func macSupportsFractionalRatesAndVirtualDisplaysWithoutLinuxFlag() async throws {
         let host = try displayHost(
             status: #"{"platform":"macos","screenRecording":true,"accessibility":true,"displays":[{"id":"desk","refreshRate":59.94,"primary":true}]}"#,

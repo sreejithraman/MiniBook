@@ -8,6 +8,7 @@ import RemoteDesktopSimulated
 import RemoteDesktopTransport
 import Synchronization
 import Testing
+@testable import TailRemoteBackend
 @testable import MiniBookKit
 
 @Suite struct MacConsoleTests {
@@ -1361,6 +1362,80 @@ import Testing
         try await waitUntil { !model.macDesk.isChangingApps }
         for pin in pins { #expect(model.run(pin) == .done) }
         #expect(keys(session).contains(.q) && keys(session).contains(.h))
+    }
+
+    /// The card foot, window, menu and VoiceOver action all go through goToSpace.
+    @Test(.enabled(if: MacSpacesScript.source != nil), arguments: [false, true])
+    func fittedTailRemoteLeavesAnUnshownSpaceAlone(primary: Bool) async throws {
+        let monitor = "AAAAAAAA-0000-0000-0000-000000000001", fitted = "BBBBBBBB-0000-0000-0000-000000000002"
+        var desktop = ScriptedMac.Mac.twoDisplays
+        desktop.displays[0].id = fitted
+        desktop.displays[1].id = monitor
+        desktop.displays[1].frame.x = primary ? 0 : 1512
+        desktop.displays[1].frame.y = 0
+        desktop.displays[0].frame.x = primary ? -1512 : 0
+        let mac = ScriptedMac(desktop)
+        var fixture = try Self.fixture(ssh: mac)
+        fixture.computer.display = .fitToDevice
+        let model = try await showingApps(fixture)
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        mac.play(on: session)
+        model.macDesk.beginWatching()
+        defer { model.macDesk.endWatching() }
+        try await waitUntil { model.macDesk.map?.showsEverySpace == true }
+        let chosen = TailRemoteHost.Display(id: "virtual", isVirtual: true)
+        let screen = TailRemoteHost.Display(id: monitor.lowercased(), primary: primary, isVirtual: false)
+        model.tailRemoteDisplays = TailRemoteBackend.MacDisplays(shown: chosen, available: [screen])
+        let requests = mac.current.asked.count
+        // Cover both arguments used by the card and varied window, menu and accessibility targets.
+        for (space, app) in [(6, nil), (5, "com.apple.dt.Xcode"), (6, "com.apple.finder"), (8, "com.apple.MobileSMS")] as [(Int, String?)] {
+            model.goToSpace(space, bringing: app)
+            #expect(model.macDesk.destination == nil)
+            #expect(model.banner?.title == "Space on Another Display")
+            #expect(model.banner?.message.contains("Fit This Device") == primary)
+            model.dismissBanner()
+        }
+        try await settle()
+        #expect(mac.current.displays[0].current == 1)
+        #expect(mac.current.displays[1].current == 5 && mac.current.pointer == 0 && mac.current.front == "com.apple.Safari")
+        #expect(!mac.current.asked.dropFirst(requests).contains { $0.contains("CGWarpMouseCursorPosition") || $0.contains("open -b") })
+        #expect(keys(session).isEmpty)
+        model.goToSpace(2)
+        try await waitUntil { mac.current.displays[0].current == 2 && model.macDesk.destination == nil }
+        for app in ["com.apple.Safari", "com.apple.mail", "com.apple.Safari"] {
+            model.goToSpace(1, bringing: app)
+            try await waitUntil { mac.current.front == app && mac.current.displays[0].current == 1 && model.macDesk.destination == nil }
+        }
+        // A newly connected display is not in the session’s inventory.
+        model.tailRemoteDisplays = TailRemoteBackend.MacDisplays(shown: chosen, available: [.init(id: UUID().uuidString)])
+        model.goToSpace(6)
+        try await waitUntil { mac.current.displays[1].current == 6 }
+    }
+
+    @Test(.enabled(if: MacSpacesScript.source != nil), arguments: [false, true])
+    func theSimpleListAndComputersDisplaysKeepTheirAppActions(simple: Bool) async throws {
+        var desktop = ScriptedMac.Mac.twoDisplays
+        desktop.displays[0].id = UUID().uuidString
+        desktop.displays[1].id = UUID().uuidString
+        desktop.tellsEverySpace = !simple
+        let mac = ScriptedMac(desktop)
+        var fixture = try Self.fixture(ssh: mac)
+        fixture.computer.display = simple ? .fitToDevice : .remoteDisplays
+        let model = try await showingApps(fixture)
+        defer { model.disconnect() }
+        model.macDesk.beginWatching()
+        defer { model.macDesk.endWatching() }
+        try await waitUntil { model.macDesk.map?.showsEverySpace == !simple }
+        let shown = TailRemoteHost.Display(id: desktop.displays[0].id, primary: true)
+        let other = TailRemoteHost.Display(id: desktop.displays[1].id)
+        model.tailRemoteDisplays = simple
+            ? .init(shown: .init(id: "virtual", isVirtual: true), available: [other])
+            : .init(shown: shown, available: [shown, other])
+        let target = try #require(model.macDesk.map?.displays.last?.current)
+        model.goToSpace(target, bringing: "com.apple.dt.Xcode")
+        try await waitUntil { mac.current.front == "com.apple.dt.Xcode" }
+        #expect(model.banner?.title != "Space on Another Display")
     }
 
     enum Interruption: CaseIterable { case movedPointer, clicked, typed, sessionLost, switchedApps, steppedByHand }

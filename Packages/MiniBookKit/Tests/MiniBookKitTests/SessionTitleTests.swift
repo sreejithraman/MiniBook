@@ -95,6 +95,11 @@ import Testing
         let model = try await Fixture().connectedModel()
         var info = try #require(model.info)
         model.disconnect()
+        info.backendID = BackendID.tailRemote
+        #expect(SessionModel.protocolName(of: info) == "TailRemote")
+        info.desktopEnvironment = .hyprland
+        #expect(SessionModel.protocolName(of: info) == "TailRemote")
+        info.desktopEnvironment = nil
         info.backendID = BackendID.vnc
         #expect(SessionModel.protocolName(of: info) == "VNC")
         info.backendID = BackendID.appleScreenSharing

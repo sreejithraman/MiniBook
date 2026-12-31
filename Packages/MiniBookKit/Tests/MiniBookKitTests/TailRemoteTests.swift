@@ -114,6 +114,10 @@ import Testing
         model.chooseTailRemote(accept)
         try await waitUntil { model.phase == .connected }
         #expect((model.computer.backendID == BackendID.tailRemote) == accept)
+        if accept && kind.isMac {
+            #expect(model.mainDisplayAdvice.contains("Computer’s Displays under Display"))
+            #expect(!model.mainDisplayAdvice.contains("turn off Fit This Device"))
+        }
         model.disconnect()
         var expected = original
         expected.prefersTailRemote = accept
@@ -440,6 +444,20 @@ import Testing
         #expect(unknown == .adaptive)
     }
 
+    @MainActor @Test func turningOffFitInTheEditorReconnectsToThePhysicalDesktop() async throws {
+        let fixture = try Fixture()
+        var computer = fixture.computer.usingTailRemote(on: "desk.example.ts.net")
+        computer.display = .fitToDevice
+        fixture.repository.save(computer, now: fixture.clock.now)
+        let editor = ComputerEditorModel(configuration: computer, isNew: false, repository: fixture.repository,
+                                         secrets: fixture.secrets, clock: fixture.clock, onSave: {})
+        #expect(editor.fitsTailRemoteDisplay)
+        editor.fitsTailRemoteDisplay = false
+        let saved = try #require(await editor.save())
+        #expect(saved.backendID == BackendID.tailRemote && saved.display == .remoteDisplays)
+        #expect(fixture.repository.record(id: computer.id)?.configuration.display == .remoteDisplays)
+    }
+
     @MainActor @Test func editingATailRemoteNameKeepsTheFilesPassword() async throws {
         let fixture = try Fixture()
         let computer = fixture.computer.usingTailRemote(on: "desk.example.ts.net")
@@ -462,6 +480,32 @@ import Testing
             guard session.state == .connected else { throw .hostInterruption(.locked) }
             return session
         }
+    }
+
+    @MainActor @Test func attachingATailRemoteSessionCarriesTheSelectedMacDisplays() async throws {
+        let fixture = try Fixture()
+        let computer = fixture.computer.usingTailRemote(on: "desk.example.ts.net")
+        let host = try TailRemoteHost(endpoint: computer.endpoint) { request in
+            if request.url?.path == "/api/status" {
+                return (200, Data(#"{"platform":"macos","displays":[{"id":"aaaaaaaa-0000-0000-0000-000000000001","primary":true}]}"#.utf8))
+            }
+            return (200, Data(#"{"id":"virtual","isVirtual":true,"width":800,"height":600,"pixelWidth":800,"pixelHeight":600}"#.utf8))
+        }
+        let choice = try await host.select(.virtual([.init(pointSize: .init(width: 800, height: 600), scale: 1)]))
+        let viewer = try TailRemoteSession(host: host, platform: choice.platform, audio: false, control: false,
+                                           macDisplays: choice.macDisplays)
+        var ladder = fixture.ladder
+        ladder.registry.register(FirstViewer(session: viewer))
+        let dependencies = SessionModel.Dependencies(ladder: ladder, secrets: fixture.secrets, pasteboard: fixture.pasteboard,
+                                                     clock: fixture.clock, repository: fixture.repository, defaults: fixture.defaults)
+        let model = SessionModel(computer: computer, kind: .mac, dependencies: dependencies)
+        model.windowScreenChanged(showsHDR: false)
+        model.start()
+        defer { model.disconnect() }
+        try await waitUntil { model.phase == .connected }
+        let screens = try #require(model.tailRemoteDisplays)
+        #expect(screens.primary == UUID(uuidString: "aaaaaaaa-0000-0000-0000-000000000001"))
+        #expect(screens.shown == nil && screens.physical.count == 1)
     }
 
     @MainActor @Test func backgroundExpiryResumesWithoutReplacingAnotherViewerOrHoldingTheMac() async throws {
