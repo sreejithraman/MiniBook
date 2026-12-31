@@ -240,6 +240,7 @@ final class ToolbarEditorTests: XCTestCase {
         app.buttons["choose-key"].waitToExist().coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 60, dy: 0)).tap()
         app.collectionViews.buttons["Escape"].firstMatch.waitToExist().tap()
         XCTAssertTrue(recorder.waitForValue(containing: "Escape"), "\(recorder.value ?? "")")
+        try app.requireHardwareKeys()
         // Not tapped first, which would take the keyboard again.
         app.pressHardwareKey(0x0D)
         XCTAssertTrue(recorder.waitForValue("J"), "\(recorder.value ?? "")")
@@ -250,7 +251,6 @@ final class ToolbarEditorTests: XCTestCase {
         app.navigationBars["Add to Toolbar"].buttons.firstMatch.tap()
         app.buttons["close-toolbar-editor"].waitToExist().tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
-        try app.requireHardwareKeys()
         app.typeFirstHardwareKey()
         app.expectRemoteDisplay(staysAt: "typed “b”, 1 key presses, 0 clicks")
     }
