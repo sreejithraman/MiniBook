@@ -5465,7 +5465,8 @@ public final class SessionModel: Identifiable {
     /// the saved one. The device owner is asked first if the password requires them. Return is not
     /// pressed: the person sends it.
     ///
-    /// On a Mac the person is asked first, unless it says that it has a password field open or is locked.
+    /// Except on Omarchy the person is asked first, unless the computer says that it has a password field open or is
+    /// locked.
     public func pasteLoginPassword() {
         guard acceptsInput, !uiState.asksBeforeLoginPassword else { return }
         if lockedUser != nil {
@@ -5475,7 +5476,7 @@ public final class SessionModel: Identifiable {
         }
         guard hasLoginPassword, loginPasswordTurn == nil, makeWayForPassword() else { return }
         let target = passwordTarget()
-        guard target.reason != .lockScreen, desktopKind == .mac else { return typeLoginPassword(for: target) }
+        guard target.reason != .lockScreen, desktopKind != .omarchy else { return typeLoginPassword(for: target) }
         guard let place = target.place else {
             return target.reason == nil ? askBeforeLoginPassword(at: nil) : typeLoginPassword(for: target)
         }
