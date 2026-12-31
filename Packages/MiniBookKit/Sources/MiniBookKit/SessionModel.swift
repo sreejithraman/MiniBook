@@ -127,7 +127,7 @@ public final class SessionModel: Identifiable {
     /// The remote machine shows its lock screen or login window.
     public private(set) var isRemoteScreenLocked = false {
         didSet {
-            noteLock(isRemoteScreenLocked)
+            noteLock(isRemoteScreenLocked, isAnswer: false)
             if isRemoteScreenLocked {
                 cancelDictation()
                 closeEntryIfItsFieldIsGone()
@@ -149,13 +149,13 @@ public final class SessionModel: Identifiable {
     }
     /// The Mac's screen was locked with this user's session on it, or the Hyprland desktop was, when last asked
     /// over the connection that shows its apps or windows. Unlike ``isRemoteScreenLocked`` it can be out of
-    /// date: see ``answerUnlockOffer()``.
+    /// date: see ``answerUnlockOffer(as:)``.
     private(set) var isLockedAtItsScreen = false {
         didSet {
             if isLockedAtItsScreen {
                 cancelDictation()
                 closeEntryIfItsFieldIsGone()
-            } else if !isRemoteScreenLocked {
+            } else if oldValue, !isRemoteScreenLocked {
                 isReturnAwaited = false
             }
         }
@@ -171,6 +171,10 @@ public final class SessionModel: Identifiable {
     /// A Mac's password field may hold something that a password typed now would be added to. Kept across a
     /// reconnection, which doesn't empty it.
     @ObservationIgnored private var mayFieldHoldText = false
+    /// When the person last typed or pasted something that no Return has followed, wherever it went.
+    @ObservationIgnored private var lastTyped: Double?
+    /// Whether the Mac has answered since connecting if it is locked. Until then anything may have gone to its lock screen.
+    @ObservationIgnored private var knowsLock = false
     @ObservationIgnored private var stillLockedNotice: UUID?
     /// Unlock worked with a saved password that anyone holding this device can use: the check that could be
     /// required for it. Offered once for each computer. See ``answerOwnerCheckOffer(isAccepted:)``.
@@ -316,7 +320,7 @@ public final class SessionModel: Identifiable {
     /// The last meaningful action during synchronous delivery, independent of the local text cursor.
     private enum PasteDelivery {
         case input
-        case password(login: Bool)
+        case password
     }
     @ObservationIgnored private var pasteDelivery: PasteDelivery?
     private var deliveringPaste: Bool { pasteDelivery != nil }
@@ -4676,8 +4680,8 @@ public final class SessionModel: Identifiable {
         isRequestInDoubt = false
         if isPasteOnItsWay {
             return afterPaste {
-                $0.sendPassword(password, login: login)
-                $0.pasteDelivery = .password(login: login)
+                $0.sendPassword(password, login: false)
+                $0.pasteDelivery = .password
             }
         }
         sendPassword(password, login: login && !holdsReturn)
@@ -4697,7 +4701,7 @@ public final class SessionModel: Identifiable {
     }
 
     /// The remote machine is asking for a password and the session has the computer's own to type:
-    /// ``answerUnlockOffer()`` answers it. Withdrawn once a password has been typed for it, while
+    /// ``answerUnlockOffer(as:)`` answers it. Withdrawn once a password has been typed for it, while
     /// the password field is up, and when the remote machine stops asking or the session drops.
     public var unlockOffer: UnlockOffer? {
         guard acceptsInput, let reason = passwordRequest else { return nil }
@@ -4720,15 +4724,28 @@ public final class SessionModel: Identifiable {
         isRemoteScreenLocked || isLockedAtItsScreen ? .lockScreen : isRemoteSecureInputActive ? .passwordField : nil
     }
 
-    private func noteLock(_ locked: Bool) {
+    /// - Parameter isAnswer: The computer was asked. What it says by itself leaves out an ordinary lock.
+    private func noteLock(_ locked: Bool, isAnswer: Bool = true) {
+        if locked { noteFieldMayHoldText() }
+        if isAnswer { knowsLock = true }
         guard locked != lastLock else { return }
         lastLock = locked
         leaveTextField()
     }
 
+    /// The computer says some tenths of a second late that it is locked.
+    static let typingPatience = 1.0
+
+    private var hasJustTyped: Bool { lastTyped.map { dependencies.clock.uptime - $0 <= Self.typingPatience } ?? false }
+
+    /// A password field has turned up. What was typed before may have gone there.
+    private func noteFieldMayHoldText() {
+        if lastTyped != nil, !knowsLock || hasJustTyped { mayFieldHoldText = true }
+    }
+
     private func remoteSecureInputChanged(_ isActive: Bool) {
         secureInputNotices += 1
-        if !isActive { mayFieldHoldText = false }
+        if isActive { noteFieldMayHoldText() } else { mayFieldHoldText = false }
         if (lastSecureInput ?? false) != isActive { leaveTextField() }
         lastSecureInput = isActive
         secureInputSettling?.cancel()
@@ -4766,6 +4783,8 @@ public final class SessionModel: Identifiable {
 
     /// A new connection reports the remote machine's state afresh.
     private func forgetPasswordRequest() {
+        // Known to have gone elsewhere.
+        if knowsLock, !hasJustTyped { lastTyped = nil }
         cancelLoginPassword()
         isReturnAwaited = false
         secureInputSettling?.cancel()
@@ -4787,6 +4806,7 @@ public final class SessionModel: Identifiable {
         isRemoteSecureInputActive = false
         isPasswordRequestAnswered = false
         isRequestInDoubt = false
+        knowsLock = false
     }
 
     /// The Mac can be asked over the connection that shows its apps.
@@ -4949,6 +4969,19 @@ public final class SessionModel: Identifiable {
         }
     }
 
+    /// A saved password never waits behind a paste, by the end of which something else may have the keyboard. Nor is an
+    /// unfinished word or a paste still on its way meant for the lock screen. Elsewhere both may be wanted, one after
+    /// the other.
+    private func makeWayForPassword() -> Bool {
+        if passwordRequest == .lockScreen {
+            leaveTextField()
+        } else if isPasteOnItsWay {
+            showWaitingForText()
+            return false
+        }
+        return true
+    }
+
     /// Starts typing the computer's own password, unless that is under way. Tapping twice types it once.
     private func beginLoginPassword(from source: PasswordTurn.Source) -> PasswordTurn? {
         guard loginPasswordTurn == nil else { return nil }
@@ -4979,7 +5012,9 @@ public final class SessionModel: Identifiable {
     /// person.
     ///
     /// The user of a Hyprland desktop is asked for the password the first time.
-    public func answerUnlockOffer() {
+    /// - Parameter reason: What the button said. If the offer has changed under the finger, nothing happens.
+    public func answerUnlockOffer(as reason: UnlockOffer.Reason) {
+        guard unlockOffer?.reason == reason else { return }
         fillPassword(from: .unlockOffer)
     }
 
@@ -4987,9 +5022,7 @@ public final class SessionModel: Identifiable {
         // What it says when it is tapped is what the person agreed to, whatever happens while the owner is asked.
         guard let unlockOffer, unlockOffer.hasLoginPassword else { return }
         let offered = unlockOffer.reason
-        // Nor is an unfinished word or a paste still on its way meant for the lock screen.
-        if offered == .lockScreen { leaveTextField() }
-        guard let turn = beginLoginPassword(from: source) else { return }
+        guard makeWayForPassword(), let turn = beginLoginPassword(from: source) else { return }
         // Of a Hyprland desktop, whose password isn't the remote desktop's.
         let desktopUser = lockedUser, user = desktopUser ?? prompts.loginUsername
         unlockAnswer = Task { [weak self] in
@@ -5071,7 +5104,7 @@ public final class SessionModel: Identifiable {
             return
         }
         for event in translator.stroke(.returnOrEnter, modifiers: []) { deliver(event, isByPerson: false) }
-        mayFieldHoldText = false
+        (mayFieldHoldText, lastTyped) = (false, nil)
         loginPasswordsTyped += 1
         watchUnlock(as: user, onHyprland: onHyprland)
     }
@@ -5269,7 +5302,7 @@ public final class SessionModel: Identifiable {
             isPasswordRequestAnswered = false
             return fillPassword(from: .loginPassword)
         }
-        guard hasLoginPassword, let turn = beginLoginPassword(from: .loginPassword) else { return }
+        guard hasLoginPassword, loginPasswordTurn == nil, makeWayForPassword(), let turn = beginLoginPassword(from: .loginPassword) else { return }
         let user = prompts.loginUsername
         Task { [weak self] in
             let password = await self?.prompts.loginPassword()
@@ -5295,7 +5328,7 @@ public final class SessionModel: Identifiable {
                 isGone = !self.isRemoteScreenLocked
             }
             // Typed whatever the answer, since the person chose to, unless it was for a lock screen that has gone.
-            guard self.loginPasswordTurn == turn, self.acceptsInput, !self.isInBackground, !(wasLocked && isGone) else { return }
+            guard self.loginPasswordTurn == turn, self.acceptsInput, !self.isInBackground, !self.isPasteOnItsWay, !(wasLocked && isGone) else { return }
             self.endLoginPassword(turn)
             self.typePassword(password, login: true)
         }
@@ -5445,8 +5478,8 @@ public final class SessionModel: Identifiable {
             }
         }
         for action in paste.inputAfter { action(self) }
-        if case .password(let login) = pasteDelivery, pastesOnTheirWay.isEmpty {
-            offerReturn(afterLogin: login)
+        if pasteDelivery == .password, pastesOnTheirWay.isEmpty {
+            offerReturn(afterLogin: false)
         }
         if !pastesOnTheirWay.isEmpty { finishShortcut() }
         pasteDelivery = nil
@@ -5552,23 +5585,24 @@ public final class SessionModel: Identifiable {
 
     /// What was typed may be left in a password field, and whoever typed it unlocks the computer in their own way.
     private func noteTyping(_ event: InputEvent) {
-        guard remoteAsksForPassword else { return }
+        let isSent: Bool
         switch event {
         case .text(let text):
             guard let last = text.last else { return }
-            mayFieldHoldText = !last.isNewline
+            isSent = last.isNewline
         case .key(let key):
             switch key.key {
-            case .returnOrEnter?, .keypadEnter?:
-                mayFieldHoldText = false
-                return
+            case .returnOrEnter?, .keypadEnter?: isSent = true
             case .escape?, .leftArrow?, .rightArrow?, .upArrow?, .downArrow?: return
             case let pressed? where pressed.modifier != nil: return
-            default: mayFieldHoldText = true
+            default: isSent = false
             }
         default: return
         }
-        if mayFieldHoldText { unlockPasswordKey = nil }
+        lastTyped = isSent ? nil : dependencies.clock.uptime
+        guard remoteAsksForPassword else { return }
+        mayFieldHoldText = !isSent
+        if !isSent { unlockPasswordKey = nil }
     }
 
     /// SSH and keystrokes travel separately. Never replay a command after waiting for text:

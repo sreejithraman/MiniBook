@@ -38,6 +38,8 @@ import Testing
         let afterTyping = Mutex<Change?>(nil)
         /// Runs once, before the first answer after typing arrives. What this says is from before.
         let whileAnswerIsOnItsWay = Mutex<Change?>(nil)
+        /// Runs once, before the next answer arrives.
+        let whileNextAnswerIsOnItsWay = Mutex<Change?>(nil)
         let session = Mutex<SimulatedSession?>(nil)
         /// How many answers about its lock screen have been given, the short ones too.
         let answers = Mutex(0)
@@ -53,6 +55,7 @@ import Testing
             let asks = isOmarchy ? command.contains("omarchy-shell lock") : command == MacCommand.console.commandLine
             if asks, hasTyped, let change = afterTyping.withLock({ $0?.run }) { try await change() }
             let answer = isOmarchy ? desktop.run(command) : mac.run(command)
+            if asks, let change = whileNextAnswerIsOnItsWay.withLock({ change in defer { change = nil }; return change?.run }) { try await change() }
             if asks, hasTyped, let change = whileAnswerIsOnItsWay.withLock({ change in defer { change = nil }; return change?.run }) { try await change() }
             if asks || command.contains("hyprctl locked") { answers.withLock { $0 += 1 } }
             return answer
@@ -79,7 +82,7 @@ import Testing
         @MainActor var saved: ComputerConfiguration? { fixture.repository.record(id: fixture.computer.id)?.configuration }
     }
 
-    private func rig(omarchy: Bool = false, tailRemote: Bool = false, displays: SimulationScenario = .highPerformance, protection: SecretProtection = .standard, owner: CountingOwner = CountingOwner()) async throws -> Rig {
+    private func rig(omarchy: Bool = false, tailRemote: Bool = false, displays: SimulationScenario = .highPerformance, protection: SecretProtection = .standard, owner: CountingOwner = CountingOwner(), beforeItIsAsked: (SessionModel, HurriedClock) -> Void = { _, _ in }) async throws -> Rig {
         var scenario = fastScenario(displays)
         scenario.fileTransferCanBrowse = false
         if omarchy { scenario.desktopEnvironment = .hyprland }
@@ -110,6 +113,7 @@ import Testing
         model.setDeckPage(omarchy ? .workspaces : .apps)
         model.setShowsWindows(true)
         try await waitUntil { model.prompts.pending != nil }
+        beforeItIsAsked(model, clock)
         model.prompts.reply(.trustHostKey(remember: true))
         try await waitUntil { (tailRemote || model.unlockOffer?.reason == .lockScreen) && !model.isOpeningWindows }
         return rig
@@ -160,6 +164,29 @@ import Testing
         try await wait()
         #expect(rig.typed() == "demo" && rig.returns() == 0)
         #expect(rig.model.isReturnAwaited && rig.model.ownerCheckOffer == nil)
+    }
+
+    /// The Mac is asked when its field gets focus, and that answer may come last.
+    @Test func aLateAnswerLeavesTheRequestForReturn() async throws {
+        let rig = try await rig(), computer = rig.computer
+        defer { rig.model.disconnect() }
+        computer.mac.change { ($0.isLocked, $0.asksForPassword) = (false, true) }
+        try await waitUntil { rig.model.unlockOffer == nil }
+        let isHeld = Mutex(false)
+        computer.whileNextAnswerIsOnItsWay.withLock {
+            $0 = .init {
+                isHeld.withLock { $0 = true }
+                while computer.session.withLock({ $0 })?.receivedInput.contains(.text("demo")) != true { try await Task.sleep(for: .milliseconds(5)) }
+                try await Task.sleep(for: .milliseconds(50))
+                isHeld.withLock { $0 = false }
+            }
+        }
+        rig.session().simulateNotice(.remoteSecureInput(true))
+        try await waitUntil { rig.model.unlockOffer?.reason == .passwordField && isHeld.withLock { $0 } }
+        try await answer(rig)
+        try await waitUntil { !isHeld.withLock { $0 } }
+        try await wait()
+        #expect(rig.typed() == "demo" && rig.model.isReturnAwaited)
     }
 
     /// The Mac locks just as the password goes to an app's field: it isn't in the lock screen's.
@@ -506,6 +533,96 @@ import Testing
         rig.model.insertText("x")
         try await answer(rig)
         #expect(rig.typed() == "xdemo" && rig.returns() == 0 && rig.model.isReturnAwaited)
+    }
+
+    /// A Mac that was locked already doesn't say so by itself, and the question may take long.
+    @Test(arguments: ["types", "pastes", "types and presses Return", "presses an arrow"]) func whatWasSentBeforeTheMacWasAskedMayBeInItsField(_ what: String) async throws {
+        let rig = try await rig { model, clock in
+            switch what {
+            case "types": model.insertText("x")
+            case "pastes": model.pressKey(.v)
+            case "types and presses Return": model.insertText("x"); model.pressKey(.returnOrEnter)
+            default: model.pressKey(.leftArrow)
+            }
+            clock.advance(by: .seconds(60))
+        }
+        defer { rig.model.disconnect() }
+        let before = rig.returns(), isEmpty = !["types", "pastes"].contains(what)
+        try await answer(rig)
+        #expect(rig.typed().hasSuffix("demo") && rig.returns() == before + (isEmpty ? 1 : 0) && rig.model.isReturnAwaited == !isEmpty)
+    }
+
+    /// Its word comes some tenths of a second after it has locked. What went to an app long before is not in its field.
+    @Test(arguments: [(500, 0), (1500, 1)], [SessionNotice.remoteScreenLocked(true), .remoteSecureInput(true)])
+    func whatWasTypedAsTheMacLockedMayBeInItsField(_ typed: (milliseconds: Int, returns: Int), notice: SessionNotice) async throws {
+        let rig = try await rig()
+        defer { rig.model.disconnect() }
+        rig.computer.set(isLocked: false)
+        try await waitUntil { rig.model.unlockOffer == nil && !rig.model.isLockedAtItsScreen }
+        rig.model.insertText("x")
+        rig.clock.advance(by: .milliseconds(typed.milliseconds))
+        rig.computer.set(isLocked: true)
+        rig.session().simulateNotice(notice)
+        try await waitUntil { rig.model.unlockOffer != nil }
+        // The answer may take longer.
+        rig.clock.advance(by: .seconds(2))
+        try await waitUntil { rig.model.unlockOffer?.reason == .lockScreen }
+        // As a Mac locks, its field loses focus for a moment.
+        if notice == .remoteScreenLocked(true) {
+            rig.session().simulateNotice(.remoteSecureInput(true))
+            try await settle()
+        }
+        try await answer(rig)
+        #expect(rig.typed() == "xdemo" && rig.returns() == typed.returns && rig.model.isReturnAwaited == (typed.returns == 0))
+    }
+
+    /// The button changes under the finger. What it said when it was touched is what the person meant.
+    @Test func aTapOnAnOfferThatHasChangedDoesNothing() async throws {
+        let rig = try await rig(), model = rig.model
+        defer { model.disconnect() }
+        model.answerUnlockOffer(as: .passwordField)
+        try await wait()
+        #expect(rig.typed().isEmpty && rig.returns() == 0 && model.unlockOffer?.reason == .lockScreen, "Mac Password is not Unlock")
+        rig.computer.mac.change { ($0.isLocked, $0.asksForPassword) = (false, true) }
+        try await waitUntil { model.unlockOffer == nil }
+        rig.session().simulateNotice(.remoteSecureInput(true))
+        try await waitUntil { model.unlockOffer?.reason == .passwordField }
+        model.answerUnlockOffer(as: .lockScreen)
+        try await wait()
+        #expect(rig.typed().isEmpty && rig.returns() == 0 && model.unlockOffer?.reason == .passwordField, "Unlock is not for an app")
+    }
+
+    /// The computer was asked before the wait for the copy, and may be unlocked by the time it is there.
+    @Test(arguments: [false, true]) func theMenusLoginPasswordNeverWaitsBehindAPaste(omarchy: Bool) async throws {
+        let rig = try await rig(omarchy: omarchy), copy = slowCopy(), computer = rig.computer
+        defer { rig.model.disconnect() }
+        rig.model.paste { copy.read }
+        rig.model.pasteLoginPassword()
+        try await waitUntil { !rig.model.isAnsweringUnlockOffer }
+        try await wait()
+        // At the lock screen the paste goes, as with Unlock.
+        #expect(rig.typed() == "demo" && rig.returns() == 0 && !hasPasted(rig))
+        computer.set(isLocked: false)
+        copy.arrive()
+        try await wait()
+        #expect(rig.typed() == "demo" && !hasPasted(rig))
+    }
+
+    /// In an app both may be wanted. The paste goes on, and the password is asked for again.
+    @Test(arguments: [false, true]) func aPasswordForAnAppIsRefusedWhileAPasteIsOnItsWay(fromTheMenu: Bool) async throws {
+        let rig = try await rig(), copy = slowCopy(), model = rig.model
+        defer { model.disconnect() }
+        rig.computer.mac.change { ($0.isLocked, $0.asksForPassword) = (false, true) }
+        try await waitUntil { model.unlockOffer == nil }
+        rig.session().simulateNotice(.remoteSecureInput(true))
+        try await waitUntil { model.unlockOffer?.reason == .passwordField }
+        model.paste { copy.read }
+        if fromTheMenu { model.pasteLoginPassword() } else { model.answerUnlockOffer() }
+        #expect(model.banner?.title == "Waiting for Text" && !model.isAnsweringUnlockOffer)
+        copy.arrive()
+        try await waitUntil { hasPasted(rig) }
+        try await wait()
+        #expect(!rig.typed().contains("demo") && rig.returns() == 0 && model.unlockOffer?.reason == .passwordField)
     }
 
     @Test(arguments: [false, true]) func theMenusLoginPasswordGetsNoReturn(omarchy: Bool) async throws {

@@ -383,6 +383,13 @@ final class StillClock: AppClock {
     }
 }
 
+extension SessionModel {
+    /// A tap on the offer as it is now. The app passes on what its button said.
+    func answerUnlockOffer() {
+        if let reason = unlockOffer?.reason { answerUnlockOffer(as: reason) }
+    }
+}
+
 /// Lets what the app has under way get done, before a test looks for what should not have come of it.
 func settle() async throws { try await TurnClock().sleep(for: .milliseconds(100)) }
 

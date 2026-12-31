@@ -19,11 +19,13 @@ struct UnlockControl: View {
             case .passwordField: PasswordChoices(session: session, offer: offer)
             }
         }
+        // A tap that began on one offer never ends on another.
+        .id(offer.reason)
         .environment(\.colorScheme, .dark)
     }
 
     private var unlock: some View {
-        Button { session.answerUnlockOffer() } label: {
+        Button { session.answerUnlockOffer(as: offer.reason) } label: {
             Label(offer.title, systemImage: offer.ownerCheck?.symbol ?? "lock.open.fill")
                 .font(.subheadline.weight(.semibold))
                 .padding(.horizontal, 8)
@@ -81,7 +83,7 @@ private struct PasswordChoices: View {
 
     private var own: some View {
         // Without the symbol of Face ID, which reads as an emoji this small. VoiceOver says it.
-        button(Text(offer.title), identifier: "unlock-offer") { session.answerUnlockOffer() }
+        button(Text(offer.title), identifier: "unlock-offer") { session.answerUnlockOffer(as: offer.reason) }
             .accessibilityLabel(offer.spokenTitle)
             .accessibilityHint("Types the password for “\(session.title)”.")
     }
