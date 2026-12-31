@@ -236,9 +236,10 @@ import Testing
 
     /// Passwords filed by computer alone that couldn't be filed by address when the editor opened are filed
     /// before Password Security changes, or it doesn't.
-    @Test(arguments: protections, protections)
+    @Test(arguments: protections.flatMap { before in
+        protections.filter { $0 != before }.map { (before, $0) }
+    })
     func passwordsFiledByComputerTakeANewPasswordSecurity(before: SecretProtection, after: SecretProtection) async throws {
-        guard before != after else { return }
         // Once without a failure, to count the changes. Then each fails alone, or the computer isn't saved.
         var runs = [Run()]
         while !runs.isEmpty {

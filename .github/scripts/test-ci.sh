@@ -34,11 +34,14 @@ mkdir Scripts
 cp "$root/Scripts/test.sh" Scripts/
 cat > Scripts/swift <<'FAKE'
 #!/bin/bash
-[[ "$*" == test && -z "${MINIBOOK_TEST_HOST:-}" ]] && echo "all tests"
+[[ "$*" == test && -z "${MINIBOOK_TEST_HOST:-}" ]] || exit 1
+echo "$SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH"
 FAKE
 chmod +x Scripts/swift
-export PATH="$work/Scripts:$PATH" SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=1
-[[ "$(MINIBOOK_TEST_HOST=unused Scripts/test.sh)" == "all tests" ]]
+export PATH="$work/Scripts:$PATH"
+unset SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH
+[[ "$(MINIBOOK_TEST_HOST=unused Scripts/test.sh)" == 10 ]]
+[[ "$(SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=2 Scripts/test.sh)" == 2 ]]
 printf '#!/bin/bash\nexit 1\n' > Scripts/swift
 if Scripts/test.sh; then
     echo "A failed suite must fail the tests." >&2

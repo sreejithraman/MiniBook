@@ -589,14 +589,24 @@ import Testing
     }
 
     @Test func aRemoteCopyClearsTheDot() async throws {
-        let fixture = try fixture(mode: .explicit)
-        let model = try await connected(fixture)
+        var fixture = try fixture(mode: .explicit)
+        let poll = fixture.clipboardPollInterval
+        let clock = StillClock(runs: true) { $0 == poll ? .held : .usual }
+        fixture.clock = clock
+        let model = try await fixture.connectedModel()
         let session = fixture.backend.sessions[0]
         await copyLocally(fixture, [ClipboardItem(text: "local")])
+        try await clock.runOut(poll)
         try await waitUntil { model.clipboard.hasUnsentChange }
         session.simulateRemoteCopy("remote")
         try await waitUntil { !model.clipboard.hasUnsentChange }
         #expect(await fixture.pasteboard.items.first?.text == "remote")
+
+        // Send even before the next poll has put the dot back.
+        await copyLocally(fixture, [ClipboardItem(text: "new")])
+        #expect(!model.clipboard.hasUnsentChange)
+        model.sendLocalClipboard()
+        try await waitUntil { session.remoteClipboard.first?.text == "new" }
         model.disconnect()
     }
 
@@ -788,9 +798,8 @@ import Testing
     }
 
     /// Pressed twice, it is pasted once, and before what was typed meanwhile. With sharing off it is typed.
-    @Test(arguments: [ClipboardMode.explicit, .off], [false, true])
+    @Test(arguments: [(ClipboardMode.explicit, false), (.explicit, true), (.off, false)])
     func aSlowCopyIsPastedOnceBeforeWhatWasTypedAfterIt(mode: ClipboardMode, hardware: Bool) async throws {
-        guard mode != .off || !hardware else { return }
         let fixture = try fixture(mode: mode), model = try await connected(fixture)
         defer { model.disconnect() }
         let session = fixture.backend.sessions[0], (read, answer) = reading()

@@ -43,7 +43,9 @@ import Testing
         /// No answer takes long, on a busy Mac either.
         var uptime: Double { 100 }
         func sleep(for duration: Duration) async throws {
-            try await Task.sleep(for: [2, 5, 8].contains(duration / .seconds(1)) ? duration / 40 : duration)
+            // Keep the full window-list timeout while the shared main actor is busy.
+            let hurry = await [HyprlandDesk.interval, HyprlandDesk.lockPatience].contains(duration)
+            try await TurnClock().sleep(for: hurry ? duration / 40 : duration)
         }
     }
 
