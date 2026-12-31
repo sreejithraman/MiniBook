@@ -811,6 +811,8 @@ final class ScriptedHyprland: Sendable {
         var isLocked = false
         /// Somebody has just entered a password at the lock screen.
         var isChecking = false
+        /// A fingerprint reader is set up, and whether Omarchy has the shell that tells of either.
+        var hasFingerprintReader = false, hasShell = true
         /// How many are connected to its WayShare.
         var viewers = 1
         /// The user's password. `nil` where there is no tool to check it with.
@@ -853,7 +855,7 @@ final class ScriptedHyprland: Sendable {
     func run(_ command: String) -> Data {
         desk.withLock { desk in
             if command.contains("hyprctl locked") {
-                let shell = command.contains("omarchy-shell") ? #"{"authenticating":\#(desk.isChecking),"fingerprint":false}"# : "null"
+                let shell = command.contains("omarchy-shell") && desk.hasShell ? #"{"authenticating":\#(desk.isChecking),"fingerprint":\#(desk.hasFingerprintReader)}"# : "null"
                 return Data(#"{"user":"\#(desk.user)","viewers":\#(desk.viewers),"shell":\#(shell),"desktop":{"locked":\#(desk.isLocked)}}"#.utf8)
             }
             for line in command.replacing("\\\"", with: "\"").split(separator: "\n") { Self.follow(line, on: &desk) }

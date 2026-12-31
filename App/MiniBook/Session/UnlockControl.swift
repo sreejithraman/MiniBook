@@ -6,7 +6,8 @@ import MiniBookKit
 
 /// Offers to type the computer's own password while the computer asks for one: at its lock screen,
 /// or in a Mac's password field. The password is typed, never put on a clipboard, after Face ID when the
-/// password requires it. Return is left to the person, so they see it went where they meant.
+/// password requires it. At a lock screen that is certain to take it Return follows. Anywhere else that is
+/// left to the person, so they see it went where they meant.
 struct UnlockControl: View {
     let session: SessionModel
     let offer: UnlockOffer

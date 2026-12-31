@@ -77,6 +77,9 @@ struct RemoteDisplayStage: View {
                     PasswordWait(isMac: !session.callsCommandSuper).layoutPriority(1).transition(.opacity)
                 } else if awaitsReturn {
                     PasswordTyped().layoutPriority(1).transition(.opacity)
+                } else if let check = session.ownerCheckOffer {
+                    OwnerCheckOffer(session: session, check: check).layoutPriority(1)
+                        .transition(arrival(from: .top))
                 }
             }
         }
@@ -84,6 +87,7 @@ struct RemoteDisplayStage: View {
         .animation(arrivalAnimation, value: unlockOffer)
         .animation(arrivalAnimation, value: session.isWaitingToTypePassword)
         .animation(arrivalAnimation, value: awaitsReturn)
+        .animation(arrivalAnimation, value: session.ownerCheckOffer)
     }
 
     /// From the safe area to the desktop, in reading order.
