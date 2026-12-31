@@ -916,8 +916,9 @@ import Testing
             fixture.backend.sessions[0].simulateNotice(.remoteSecureInput(false))
         }
         try await waitUntil { asked.withLock { $0 } > 0 && !model.isAnsweringUnlockOffer }
-        #expect(offer(model) == nil && model.banner == nil)
-        #expect(typed(fixture.backend.sessions[0]).isEmpty)
+        #expect(offer(model) == nil && typed(fixture.backend.sessions[0]).isEmpty)
+        // A clear answer is told.
+        #expect(model.banner?.title == (["failed", "silent"].contains(then) ? nil : "Password Not Typed"))
     }
 
     /// The field closes after half a minute, and typing is for one that is open.
