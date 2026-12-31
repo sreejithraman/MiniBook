@@ -916,8 +916,9 @@ import Testing
             fixture.backend.sessions[0].simulateNotice(.remoteSecureInput(false))
         }
         try await waitUntil { asked.withLock { $0 } > 0 && !model.isAnsweringUnlockOffer }
-        #expect(offer(model) == nil && model.banner == nil)
-        #expect(typed(fixture.backend.sessions[0]).isEmpty)
+        #expect(offer(model) == nil && typed(fixture.backend.sessions[0]).isEmpty)
+        // A clear answer is told.
+        #expect(model.banner?.title == (["failed", "silent"].contains(then) ? nil : "Password Not Typed"))
     }
 
     /// The field closes after half a minute, and typing is for one that is open.
@@ -1022,7 +1023,8 @@ import Testing
         model.answerUnlockOffer()
         try await waitUntil { !model.isAnsweringUnlockOffer }
         #expect(typed(session) == (isTyped ? "demo" : "") && keys(session) == (answer == "asking" ? [.leftShift, .returnOrEnter] : answer == "locked" ? [.leftShift] : []))
-        #expect(offer(model) == nil && model.banner == nil)
+        let isTold = !isTyped && (said == "field" || !["locked", "silent"].contains(answer))
+        #expect(offer(model) == nil && (model.banner?.title == "Password Not Typed") == isTold)
         guard said == "lock", answer == "silent" else { return }
         scripted.change { ($0.user, $0.isLocked, $0.asksForPassword) = ("demo", true, nil) }
         try await waitUntil { offer(model) == .lockScreen }

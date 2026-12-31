@@ -6,6 +6,11 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.3.0
 
+- When a password field is open on your Mac, MiniBook now offers two choices: Mac Password types the one saved for this
+  Mac, and Other… opens a box where you can pick one from Passwords or your password manager above the keyboard, or type
+  it. If no password is saved for the Mac, there's one button, Enter Password…. You press Return yourself. If the field
+  closes or changes while the box is open, nothing is typed. The box says so and takes no more keys until you tap OK. To
+  try it: click a password field on your Mac, for example on a website, then tap Other….
 - Unlock now unlocks your computer in one step: tap it, pass Face ID or Touch ID if you require it, and MiniBook types
   the password and presses Return. It does that only while your computer confirms over SSH that your own lock screen is
   asking, so turn on Show Apps for a Mac or Show Windows for Omarchy. Otherwise you press Return yourself, as before, and

@@ -129,8 +129,8 @@ import Testing
         #expect(model.unlockOffer == nil, "not straight away")
         clock.advance(by: delay)
         try await waitUntil { model.unlockOffer != nil }
-        #expect(model.unlockOffer == UnlockOffer(reason: .passwordField, ownerCheck: nil))
-        #expect(model.unlockOffer?.title == "Fill Password")
+        #expect(model.unlockOffer?.reason == .passwordField && model.unlockOffer?.ownerCheck == nil)
+        #expect(model.unlockOffer?.title == "Mac Password")
         session.simulateNotice(.remoteSecureInput(false))
         try await waitUntil { model.unlockOffer == nil }
         model.disconnect()
@@ -459,6 +459,14 @@ import Testing
         try await waitUntil { model.isRemoteSecureInputActive }
         #expect(!model.hasLoginPassword)
         #expect(model.unlockOffer == nil)
+        // In an app's field another can be entered.
+        session.simulateNotice(.remoteScreenLocked(false))
+        try await waitUntil { model.unlockOffer?.title == "Enter Password…" }
+        model.answerUnlockOffer()
+        #expect(!model.isAnsweringUnlockOffer, "there is none of its own to type")
+        model.setPasswordEntryPresented(true)
+        model.submitPasswordEntry("another")
+        #expect(text(sentTo: session) == "another" && model.isReturnAwaited)
         model.disconnect()
     }
 
@@ -513,7 +521,10 @@ import Testing
 
     @Test func titlesNameTheOwnerCheck() {
         #expect(UnlockOffer(reason: .lockScreen, ownerCheck: .touchID).title == "Unlock with Touch ID")
-        #expect(UnlockOffer(reason: .passwordField, ownerCheck: .faceID).title == "Fill Password with Face ID")
-        #expect(UnlockOffer(reason: .passwordField, ownerCheck: .passcode).title == "Fill Password with Passcode")
+        let field = UnlockOffer(reason: .passwordField, ownerCheck: .faceID)
+        #expect(field.title == "Mac Password" && field.spokenTitle == "Mac Password with Face ID")
+        #expect(UnlockOffer(reason: .passwordField, ownerCheck: nil, desktop: .omarchy).spokenTitle == "Omarchy Password")
+        #expect(UnlockOffer(reason: .passwordField, ownerCheck: nil, desktop: .other).title == "Login Password")
+        #expect(UnlockOffer(reason: .passwordField, ownerCheck: nil, hasLoginPassword: false).title == "Enter Password…")
     }
 }

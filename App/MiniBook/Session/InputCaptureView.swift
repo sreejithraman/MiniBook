@@ -131,7 +131,7 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     /// A control of this app is open over the session. The iOS keyboard can still be up.
     var keepsKeysHere = false
     /// New keys, text and pastes must not reach the computer. The key-up of what was down before still does.
-    var refusesKeys: Bool { surface == .stage && (session?.controls.hasFocus == true || isCovered) }
+    var refusesKeys: Bool { surface == .stage && (session?.controls.hasFocus == true || session?.holdsKeysBack == true || isCovered) }
     private var closedPanelWithEscape = false
     private var touchIDs: [UITouch: Int] = [:]
     private var nextTouchID = 0

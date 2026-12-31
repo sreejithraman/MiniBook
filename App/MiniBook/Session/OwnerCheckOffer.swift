@@ -15,18 +15,9 @@ struct OwnerCheckOffer: View {
         String(localized: "MiniBook can ask for it before it uses the passwords for “\(session.title)”.")
     }
 
-    private var symbol: String {
-        switch check {
-        case .faceID: "faceid"
-        case .touchID: "touchid"
-        case .opticID: "opticid"
-        case .passcode, .unavailable: "lock.fill"
-        }
-    }
-
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: symbol).font(.title3).accessibilityHidden(true)
+            Image(systemName: check.symbol ?? "lock.fill").font(.title3).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 8) {
                 FloatingWords(id: check) {
                     VStack(alignment: .leading, spacing: 2) {

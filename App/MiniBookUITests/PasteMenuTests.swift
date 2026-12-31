@@ -63,7 +63,7 @@ final class PasteMenuTests: XCTestCase {
         app.expectRemoteDisplay(staysAt: "typed “”", "none of it went to the remote display as keys")
 
         app.openPaste(.other).tap()
-        app.buttons["password-entry-cancel"].waitToExist().tap()
+        app.buttons["password-entry-cancel"].tapAtRest()
         XCTAssertTrue(field.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.buttons["more-menu"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
@@ -83,7 +83,7 @@ final class PasteMenuTests: XCTestCase {
         app.openPasswordsInMore()
         app.pasteItem(.other).tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "no keyboard focus"))
-        app.buttons["password-entry-cancel"].waitToExist().tap()
+        app.buttons["password-entry-cancel"].tapAtRest()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
         XCTAssertTrue(app.wait(5) { app.isOpen(.keyboard) })
     }
