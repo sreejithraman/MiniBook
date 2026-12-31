@@ -12,7 +12,7 @@ made from the section for its version, so write entries as plain text for tester
   closes or changes while the box is open, nothing is typed. The box says so and takes no more keys until you tap OK. To
   try it: click a password field on your Mac, for example on a website, then tap Other….
 - MiniBook makes more checks before it types a saved password. Login Password in the Paste menu now asks first when
-  MiniBook can't tell that a password field is selected on your Mac. Tap Type Password to go on, or Cancel. To try it:
+  MiniBook can't tell that a password field is selected on your computer. Tap Type Password to go on, or Cancel. To try it:
   with no password field selected, hold Paste in the toolbar, choose Login Password, then tap Cancel.
 - Unlock now unlocks your computer in one step: tap it, pass Face ID or Touch ID if you require it, and MiniBook types
   the password and presses Return. It does that only while your computer confirms over SSH that your own lock screen is
