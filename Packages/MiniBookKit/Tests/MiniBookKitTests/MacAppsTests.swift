@@ -258,7 +258,7 @@ import Testing
 
     /// The script is one single-quoted argument, so nothing in it may end the quotes.
     @Test func commandsAreOneArgumentForAnyShell() {
-        let commands: [MacCommand] = [.look, .activate("com.apple.mail"), .hide("com.apple.mail"), .quit("com.apple.mail"), .sleep, .icons(["com.apple.mail", "com.apple.finder"]), .steps, .console]
+        let commands: [MacCommand] = [.look, .activate("com.apple.mail"), .hide("com.apple.mail"), .quit("com.apple.mail"), .sleep, .icons(["com.apple.mail", "com.apple.finder"]), .steps, .console, .consoleAndLook]
         for command in commands {
             #expect(command.commandLine.hasPrefix("exec sh -c '") && command.commandLine.hasSuffix("'"))
             #expect(command.commandLine.count { $0 == "'" } == 2)

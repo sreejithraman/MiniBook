@@ -218,6 +218,10 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var entryTarget: PasswordTarget?
     /// When keys go to the desktop again after the person has put the password field away.
     @ObservationIgnored private var keysReturn = 0.0
+    /// When the desktop takes clicks again after ``SessionUIState/asksBeforeLoginPassword`` ended by itself.
+    @ObservationIgnored private var clicksReturn = 0.0
+    /// The mouse buttons that went down before that, and still are.
+    @ObservationIgnored private var ignoredButtons: PointerButtons = []
     /// Where the keyboard was when ``SessionUIState/asksBeforeLoginPassword`` began, and when that was.
     @ObservationIgnored private var question: (place: FieldPlace?, start: TimeInterval)?
     /// What a password is meant for, as far as it is known when the person asks for it.
@@ -3309,11 +3313,12 @@ public final class SessionModel: Identifiable {
     }
 
     /// Whether the Mac's answer now fits what it said when the person chose Login Password. Without an answer then,
-    /// only a lock screen that has gone counts.
+    /// only a lock screen or a field that has gone counts.
     private func isTheSame(_ place: FieldPlace?, _ reason: UnlockOffer.Reason?, console: MacConsole.Answer?, turn: PasswordTurn) async -> Bool {
         let lock = console?.lock
         guard let before = place?.lock else {
             guard reason != .lockScreen || lock != .unlocked && lock != .field else { return false }
+            guard reason != .passwordField || lock != .unlocked else { return false }
             return await isInFront(place, console: console, turn: turn)
         }
         guard let lock else { return before.isLocked }
@@ -3322,8 +3327,8 @@ public final class SessionModel: Identifiable {
         return await isInFront(place, console: console, turn: turn)
     }
 
-    /// Whether the password field and the app in front are still the same. The Mac is asked at most twice, and for its
-    /// field last.
+    /// Whether the password field and the app in front are still the same. The Mac is asked at most twice, and for both
+    /// at once last.
     private func isInFront(_ place: FieldPlace?, console: MacConsole.Answer?, turn: PasswordTurn) async -> Bool {
         guard let place, let console, !console.lock.isLocked else { return true }
         if place.lock != nil, place.field != console.field { return false }
@@ -3332,7 +3337,7 @@ public final class SessionModel: Identifiable {
         for _ in 0..<2 {
             guard let front = await macDesk.front(within: Self.lockPatience, while: { self.loginPasswordTurn == turn }) else { continue }
             guard front.app == app else { return false }
-            if let last = await macDesk.console(for: user, within: Self.lockPatience) { return last == console }
+            if let last = await macDesk.consoleAndFront(for: user, within: Self.lockPatience) { return last == (console, app) }
         }
         return false
     }
@@ -3961,7 +3966,10 @@ public final class SessionModel: Identifiable {
         interact(relative: false, body)
     }
 
-    private func runTouches(_ samples: [TouchSample], on surface: TouchSurface) {
+    private func runTouches(_ touches: [TouchSample], on surface: TouchSurface) {
+        // The rest of a finger that never came down does nothing.
+        let samples = touches.filter { $0.phase != .began || !ignoresClicks }
+        guard !samples.isEmpty else { return }
         // Touches the system took away let go of a held button, but not by the person's choice.
         if samples.contains(where: { $0.phase == .cancelled }) { fileDrags.inputWillBeReleased(everything: false) }
         // A finger on one trackpad stops the pointer that a flick on the other has sent gliding. The two
@@ -3977,6 +3985,8 @@ public final class SessionModel: Identifiable {
         }
         run(on: surface) { interpreter, context in interpreter.handle(samples, context: &context) }
     }
+
+    private var ignoresClicks: Bool { dependencies.clock.uptime < clicksReturn }
 
     /// What the deck under the finger shows: where its keys or its map of workspaces are and which
     /// parts of its surface beside them are trackpad, or, without either, the trackpad alone.
@@ -4208,7 +4218,9 @@ public final class SessionModel: Identifiable {
 
     /// The complete set of mouse buttons now held.
     public func pointerButtons(_ buttons: PointerButtons, at location: ViewPoint) {
-        point { pointerInterpreter.setButtons(buttons, at: location, context: &$0) }
+        ignoredButtons.formIntersection(buttons)
+        if ignoresClicks { ignoredButtons.formUnion(buttons.subtracting(pointerInterpreter.heldButtons)) }
+        point { pointerInterpreter.setButtons(buttons.subtracting(ignoredButtons), at: location, context: &$0) }
     }
 
     /// A step of a wheel or trackpad scroll. `delta` is in view points.
@@ -4223,6 +4235,7 @@ public final class SessionModel: Identifiable {
 
     /// One Apple Pencil sample: the tip is the pointer, touching is the primary button.
     public func pencil(_ sample: TouchSample) {
+        guard sample.phase != .began || !ignoresClicks else { return }
         point { pointerInterpreter.pencil(sample, context: &$0) }
     }
 
@@ -5459,11 +5472,12 @@ public final class SessionModel: Identifiable {
         uiState.asksBeforeLoginPassword = true
     }
 
-    private func closeLoginPasswordQuestion() {
+    private func closeLoginPasswordQuestion(byItself: Bool = true) {
         guard uiState.asksBeforeLoginPassword else { return }
         uiState.asksBeforeLoginPassword = false
         question = nil
         keysReturn = dependencies.clock.uptime + Self.keysOnTheirWay
+        clicksReturn = byItself ? keysReturn : 0
     }
 
     /// The question isn't about what is there now.
@@ -5480,7 +5494,7 @@ public final class SessionModel: Identifiable {
     public func answerLoginPasswordQuestion(types: Bool) {
         guard uiState.asksBeforeLoginPassword, let question else { return }
         if types, dependencies.clock.uptime - question.start < Self.questionPatience { return }
-        closeLoginPasswordQuestion()
+        closeLoginPasswordQuestion(byItself: false)
         guard types, hasLoginPassword, loginPasswordTurn == nil, makeWayForPassword() else { return }
         var target = passwordTarget()
         target.before = question.place

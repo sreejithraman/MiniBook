@@ -88,6 +88,8 @@ enum MacCommand: Sendable, Hashable {
     case steps
     /// Who is at the Mac's screen, and whether it is locked (``MacConsole``).
     case console
+    /// The answer to ``console`` and right after it the one to ``look``, in one round trip.
+    case consoleAndLook
 
     static let finder = "com.apple.finder"
     /// Big enough for the largest tile on a 3× screen.
@@ -124,7 +126,9 @@ enum MacCommand: Sendable, Hashable {
         case .map(let everySpace):
             return "exec sh -c '\(Self.javaScript(MacMap.script(everySpace: everySpace)))'"
         case .console:
-            return "exec sh -c 'ioreg -n Root -d1 -a 2>/dev/null | plutil -extract IOConsoleUsers xml1 -o - -'"
+            return "exec sh -c '\(Self.consoleUsers)'"
+        case .consoleAndLook:
+            script += Self.consoleUsers + "\n"
         case .point(let display):
             return "exec sh -c '\(Self.javaScript("""
             ObjC.bindFunction("alarm", ["unsigned int", ["unsigned int"]]);
@@ -156,6 +160,8 @@ enum MacCommand: Sendable, Hashable {
         """
         return "exec sh -c '\(script)'"
     }
+
+    private static let consoleUsers = "ioreg -n Root -d1 -a 2>/dev/null | plutil -extract IOConsoleUsers xml1 -o - -"
 
     /// The Mac brings an app forward, hides it or quits it after the command has returned. Looking at
     /// once would see it as it was, and undo on screen what was asked.
@@ -235,6 +241,11 @@ enum MacCommand: Sendable, Hashable {
             state.accent = lines[(accent + 1)..<appsStart].first.flatMap { Int($0) }.flatMap(DesktopColor.init(macAccent:))
         }
         return state
+    }
+
+    /// The console's part of the answer to ``consoleAndLook``.
+    static func consoleUsers(from output: Data) -> Data {
+        output.firstRange(of: Data(accentMarker.utf8)).map { Data(output[..<$0.lowerBound]) } ?? output
     }
 
     /// The answer to ``steps``. `nil` unless it is a clear one.
@@ -612,6 +623,15 @@ public final class MacDesk: Desk {
               line === self.line
         else { return nil }
         return MacConsole.answer(for: user, byAccountName: byAccountName, from: output)
+    }
+
+    /// The same, with the app in front right after it.
+    func consoleAndFront(for user: String, within patience: Duration) async -> (console: MacConsole.Answer, app: MacState.App.ID)? {
+        guard let line, !isGoingToSleep, case .output(let output) = await reply(to: .consoleAndLook, on: line, within: patience),
+              line === self.line, let app = MacCommand.state(from: output)?.frontApp,
+              let console = MacConsole.answer(for: user, from: MacCommand.consoleUsers(from: output))
+        else { return nil }
+        return (console, app)
     }
 
     /// Waits for the changes on their way, and says whether another request would still be sent.
@@ -1209,7 +1229,7 @@ public final class MacDesk: Desk {
         guard line.overdue == 0 else { return .none(.silent) }
         let isIcons = if case .icons = command { true } else { false }
         let holdsUpNothing = switch command {
-        case .icons, .map, .point, .steps, .console: true
+        case .icons, .map, .point, .steps, .console, .consoleAndLook: true
         default: isExtra
         }
         let (replies, reply) = AsyncStream<Reply>.makeStream()
@@ -1381,7 +1401,7 @@ final class ScriptedMac: Sendable {
                 mac.isAsleep = true
                 return Data()
             }
-            if command == MacCommand.console.commandLine {
+            if command == MacCommand.console.commandLine || command == MacCommand.consoleAndLook.commandLine {
                 var session: [String: Any] = ["kCGSSessionOnConsoleKey": true, "kCGSessionLoginDoneKey": true, "kCGSSessionUserNameKey": mac.user]
                 session["kCGSessionLongUserNameKey"] = mac.fullName
                 if mac.isLocked { session["CGSSessionScreenIsLocked"] = true }
@@ -1392,7 +1412,8 @@ final class ScriptedMac: Sendable {
                     other["kCGSSessionSecureInputPID"] = behind.fieldOwner
                     sessions.append(other)
                 }
-                return (try? PropertyListSerialization.data(fromPropertyList: sessions, format: .xml, options: 0)) ?? Data()
+                let console = (try? PropertyListSerialization.data(fromPropertyList: sessions, format: .xml, options: 0)) ?? Data()
+                return command == MacCommand.console.commandLine ? console : console + Data(Self.answer(for: mac).utf8)
             }
             if command.contains("CGWindowListCopyWindowInfo") {
                 let everySpace = MacSpacesScript.source.map(command.contains) ?? false
