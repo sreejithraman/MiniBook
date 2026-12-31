@@ -48,7 +48,7 @@ final class ConnectionQuestionTests: XCTestCase {
                     continue
                 }
                 XCTAssertFalse(app.wait(3) { field.hasFocus || app.keyboards.firstMatch.exists || app.buttons["Sheet Grabber"].exists }, note)
-                for _ in 0..<8 where !field.isHittable { app.swipeUp(velocity: .slow) }
+                for _ in 0..<8 where !app.wait(3, until: { field.isHittable }) { app.swipeUp(velocity: .slow) }
                 field.tap()
                 XCTAssertTrue(app.wait(10) { field.hasFocus }, note)
                 field.typeText("123456")

@@ -135,7 +135,8 @@ final class SessionFlowTests: XCTestCase {
         let username = app.textFields["prompt-username"], password = app.secureTextFields["prompt-password"]
         XCTAssertFalse(app.wait(3) { username.hasFocus || password.hasFocus || app.keyboards.firstMatch.exists || app.buttons["Sheet Grabber"].exists })
         for field in [username, password] {
-            for _ in 0..<6 where !field.isHittable { app.swipeUp(velocity: .slow) }
+            // Typing in the one before may still move it.
+            for _ in 0..<6 where !app.wait(3, until: { field.isHittable }) { app.swipeUp(velocity: .slow) }
             field.tap()
             XCTAssertTrue(app.wait(10) { field.hasFocus })
             field.typeText("demo")

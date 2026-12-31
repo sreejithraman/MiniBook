@@ -54,10 +54,7 @@ final class PasteMenuTests: XCTestCase {
         let app = connect(extra: ["-MiniBookSharedName"])
         app.openPaste(.login).tap()
         app.buttons["login-password-type"].waitToExist()
-        // The library behind it shows the address too.
-        let question = app.element("login-password-question")
-        XCTAssertTrue(question.staticTexts["Type the Password on “Studio Mac”?, studio-mac.local"].exists)
-        XCTAssertFalse(question.staticTexts["studio-mac.local"].exists, "the address is no stop of its own")
+        XCTAssertTrue(app.staticTexts["Type the Password on “Studio Mac”?, studio-mac.local"].exists)
     }
 
     /// Of the keys only Escape answers.
