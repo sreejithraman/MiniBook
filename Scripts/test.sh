@@ -19,6 +19,7 @@ else
     unset MINIBOOK_TEST_HOST
 fi
 
-# An unbounded run creates hundreds of sessions competing for the main actor.
-export SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH="${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-$(sysctl -n hw.activecpu)}"
+# Sessions spend most of their time waiting for replies. Allow those waits to
+# overlap even on small runners, but bound contention on the main actor.
+export SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH="${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-10}"
 exec swift test "$@"

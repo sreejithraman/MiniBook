@@ -242,7 +242,6 @@ final class VNCSessionCore: Sendable, InputSink {
         var scrollRemainder = (x: 0.0, y: 0.0)
         var client: VNCClient?
         var wasCancelled = false
-        var cursorID: UInt64 = 0
         var clipboardChangeCount: UInt64 = 0
         /// Where pictures are made: reused buffers, a few at most, each brought up to date with
         /// what the server changed since it was last used (see ``SnapshotBuffers``).
@@ -322,9 +321,8 @@ final class VNCSessionCore: Sendable, InputSink {
         handlers.updated = { [self] framebuffer, changed in updated(framebuffer, changed) }
         handlers.cursor = { [self] cursor in
             let state: CursorState = shared.withLock { shared in
-                shared.cursorID += 1
                 shared.cursor.image = CursorImage(
-                    id: shared.cursorID, pixelSize: PixelSize(width: cursor.width, height: cursor.height),
+                    pixelSize: PixelSize(width: cursor.width, height: cursor.height),
                     bgraPixels: cursor.pixels, hotspot: PixelPoint(x: Double(cursor.hotspotX), y: Double(cursor.hotspotY))
                 )
                 return shared.cursor

@@ -56,8 +56,8 @@ import Testing
         model.start()
         try await waitUntil { model.prompts.pending != nil }
         model.prompts.cancelPending()
-        try await waitUntil { !model.phase.isConnecting }
-        #expect(model.prompts.pending == nil && model.phase != .connected)
+        try await waitUntil { model.phase == .closed }
+        #expect(model.prompts.pending == nil)
         #expect(fixture.backend.attempts == 1, "cancelling asks for nothing more")
         #expect(fixture.repository.record(id: fixture.computer.id) != nil)
         model.disconnect()

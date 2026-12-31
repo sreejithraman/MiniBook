@@ -112,7 +112,6 @@ func makeFrame(
 
 /// A square pointer image of one premultiplied colour.
 func makeCursor(
-    id: UInt64 = 7,
     side: Int = 8,
     colour: RGB = .magenta,
     alpha: UInt8 = 255,
@@ -128,7 +127,7 @@ func makeCursor(
             alpha,
         ])
     }
-    return CursorImage(id: id, pixelSize: PixelSize(width: side, height: side), bgraPixels: pixels, hotspot: hotspot, scale: scale)
+    return CursorImage(pixelSize: PixelSize(width: side, height: side), bgraPixels: pixels, hotspot: hotspot, scale: scale)
 }
 
 /// Polls until `condition` holds, as many times as fit in `timeout`; returns whether it held.

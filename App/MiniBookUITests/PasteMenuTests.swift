@@ -49,6 +49,14 @@ final class PasteMenuTests: XCTestCase {
         app.expectRemoteDisplay(staysAt: "0 clipboard sends")
     }
 
+    @MainActor
+    func testLoginPasswordSaysTheNameAndAddressTogether() {
+        let app = connect(extra: ["-MiniBookSharedName"])
+        app.openPaste(.login).tap()
+        app.buttons["login-password-type"].waitToExist()
+        XCTAssertTrue(app.staticTexts["Type the Password on “Studio Mac”?, studio-mac.local"].exists)
+    }
+
     /// Of the keys only Escape answers.
     @MainActor
     func testLoginPasswordIsAskedAboutAndReturnDoesNotAnswer() throws {

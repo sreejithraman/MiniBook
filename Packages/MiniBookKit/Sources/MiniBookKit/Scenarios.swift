@@ -113,7 +113,7 @@ public enum ScenarioCatalog {
 
     public static let names = [
         "hp", "controls", "standard", "ssh", "vnc", "two-displays", "tone", "empty", "tailremote", "tailremote-mac", "slow", "credentials", "bad-password",
-        "host-key", "host-key-changed", "session-select", "keyboard-interactive", "unreachable", "refused", "display-off", "waking",
+        "host-key", "host-key-changed", "session-select", "keyboard-interactive", "key-passphrase", "unreachable", "refused", "display-off", "waking",
         "unreachable-tailscale", "hp-unavailable",
         "fallback", "unreliable-network", "fit-to-device", "busy", "tunnel-failed", "local-network-denied", "drop",
         "drop-files", "drop-displays", "slow-files", "reconnect-fails",
@@ -235,6 +235,11 @@ public enum ScenarioCatalog {
                     )
                 ),
             ]
+            var setup = ScenarioSetup(scenario)
+            setup.primaryComputer = { $0.tunnel.isEnabled = true }
+            return setup
+        case "key-passphrase":
+            scenario.tunnelPrompts = [.keyPassphrase(KeyPassphraseRequest(keyName: "Studio Key", attempt: 1))]
             var setup = ScenarioSetup(scenario)
             setup.primaryComputer = { $0.tunnel.isEnabled = true }
             return setup

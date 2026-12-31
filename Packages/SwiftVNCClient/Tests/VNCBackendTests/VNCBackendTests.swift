@@ -97,6 +97,34 @@ private func until(_ what: String, timeout: Duration = .seconds(30), _ condition
         try await suite.run(check)
     }
 
+    @Test func theFirstCursorAfterEachReconnectHasItsOwnIdentity() async throws {
+        let transport = ScriptedTransport()
+        var identities = Set<UInt64>()
+        for (generation, side) in [8, 8, 16, 8].enumerated() {
+            let session = try await connect(transport, options: SessionOptions(quality: .full))
+            let received = Mutex<CursorImage?>(nil)
+            let stream = session.cursor()
+            let listener = Task {
+                for await cursor in stream {
+                    if let image = cursor.image {
+                        received.withLock { $0 = image }
+                        return
+                    }
+                }
+            }
+            defer { listener.cancel() }
+            try await transport.latest.changeCursor(width: side, height: side, generation: generation)
+            await until("the first cursor") { received.withLock { $0 != nil } }
+            await session.disconnect()
+            let image = try #require(received.withLock { $0 })
+            #expect(identities.insert(image.id).inserted)
+            #expect(image.bgraPixels.first == ScriptedServer.pixel(x: 1, y: 1, generation: generation).first)
+            #expect(image.pixelSize == PixelSize(width: side, height: side))
+            #expect(image.hotspot == PixelPoint(x: 1, y: 2))
+            #expect(image.scale == 1)
+        }
+    }
+
     @Test func describesTheSessionAndItsLimits() async throws {
         let session = try await connect()
         #expect(session.info.backendID == "vnc")

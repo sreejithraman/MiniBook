@@ -542,10 +542,15 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored var onClose: ((SessionModel) -> Void)?
 
     /// `kind` is what the computer was seen to be, for one that is not saved. The demo is a Mac.
-    public init(computer: ComputerConfiguration, kind: ComputerKind? = nil, dependencies: Dependencies) {
+    public init(computer: ComputerConfiguration, kind: ComputerKind? = nil, advertisedName: String? = nil, dependencies: Dependencies) {
         id = UUID()
         self.computer = computer
         self.dependencies = dependencies
+        self.advertisedName = advertisedName
+        let learned = dependencies.repository?.learnedName(of: computer) ?? advertisedName
+        title = dependencies.repository?.shownName(of: computer, learned: learned) ?? computer.name(learned: learned)
+        ownName = learned
+        isNameGiven = dependencies.repository?.isNameGiven(by: computer) ?? false
         self.kind = dependencies.repository?.record(id: computer.id)?.kind ?? kind ?? (computer.isDemo ? .mac : nil)
         audio = dependencies.makeAudioPlayer()
         switch computer.quality {
@@ -649,6 +654,7 @@ public final class SessionModel: Identifiable {
             } else {
                 repository.save(self.computer, now: self.dependencies.clock.now)
                 repository.setKind(self.kind, id: self.computer.id)
+                if let name = self.advertisedName { repository.learnName(name, id: self.computer.id) }
                 self.prompts.isComputerSaved = true
             }
         }
@@ -679,7 +685,33 @@ public final class SessionModel: Identifiable {
 
     // MARK: Derived
 
-    public var title: String { computer.displayName }
+    /// What to call the computer. It changes only as a session learns the computer's own name.
+    public private(set) var title: String
+    /// What questions about its passwords and keys call it, next to the computers saved now: another one may have
+    /// started or stopped using the name since ``title`` was set.
+    public var asked: AskedComputer {
+        // An empty name is none. Without one the repository would look for a newer name than the title's.
+        let shown = dependencies.repository?.shownName(of: computer, learned: ownName ?? "") ?? computer.name(learned: ownName)
+        return computer.asked(as: shown, isNameGiven: isNameGiven)
+    }
+    /// The name learned for it, which ``title`` was made from.
+    private var ownName: String?
+    /// The computer gave its name in a connection, now or before, rather than being seen under it nearby.
+    private var isNameGiven: Bool
+
+    /// What a computer that isn't saved was seen under nearby.
+    private let advertisedName: String?
+
+    private func learnName(from outcome: ConnectionLadder.Outcome) -> String? {
+        // A VNC server's desktop name is not the name the computer advertises nearby. TailRemote gives
+        // only its address.
+        guard ![BackendID.vnc, BackendID.tailRemote].contains(outcome.step.backendID),
+              let name = ComputerName.cleaned(outcome.session.info.remoteName) else { return nil }
+        title = dependencies.repository?.shownName(of: computer, learned: name) ?? computer.name(learned: name)
+        (ownName, isNameGiven) = (name, true)
+        return name
+    }
+
     /// What to show the computer as. What the session offers goes by ``kind`` instead.
     public var shownKind: ComputerKind? { computer.chosenKind ?? kind }
     /// What it is, or until that is known, what the person says. For words about the computer itself.
@@ -846,9 +878,7 @@ public final class SessionModel: Identifiable {
 
     private func connectWithTailRemote(on host: String) {
         screenSharingRoute = computer.remoteDesktopRoute
-        let name = computer.displayName
         computer = computer.usingTailRemote(on: host)
-        computer.name = name
         if quality == .full { quality = .adaptive }
         prompts.computer = computer
         beginConnecting(reconnectAttempt: nil)
@@ -876,6 +906,8 @@ public final class SessionModel: Identifiable {
         if reconnectAttempt == nil { setPasswordEntryPresented(false) }
         phase = reconnectAttempt.map { .reconnecting(attempt: max(1, $0)) } ?? .connecting(nil)
         var configuration = computer
+        // For what is said about the attempt.
+        configuration.name = title
         if let mode = modeOverride ?? demotion { configuration.mode = mode }
         let (broker, clock) = (prompts, dependencies.clock)
         let (streams, computerID) = (dependencies.recentStreams, computer.id)
@@ -1147,8 +1179,8 @@ public final class SessionModel: Identifiable {
         demotion = nil
         heldReconnect = nil
         noteDetectedProtocol(outcome)
-        // A VNC server's desktop name is not the name the computer advertises nearby, and plain VNC
-        // reaching a Mac says nothing about which Mac it is.
+        let ownName = learnName(from: outcome)
+        // Plain VNC reaching a Mac says nothing about which Mac it is.
         let shownKind = ComputerKind.shown(by: session.info, over: outcome.step.backendID)
         if let shownKind { kind = shownKind.replacing(kind) }
         var marks: [SecretKey] = []
@@ -1163,7 +1195,7 @@ public final class SessionModel: Identifiable {
         } else if let saved = savedComputer {
             dependencies.repository?.recordConnection(
                 id: computer.id, mode: session.info.mode,
-                remoteName: outcome.step.backendID == BackendID.vnc ? nil : session.info.remoteName,
+                remoteName: ownName,
                 kind: shownKind, at: dependencies.clock.now
             )
             for mark in marks {
@@ -1923,8 +1955,8 @@ public final class SessionModel: Identifiable {
         show(SessionBanner(
             kind: .information, title: String(localized: "Command Copied", bundle: #bundle),
             message: setup.isForFiles
-                ? String(localized: "Run it in a terminal on “\(title)”, then open Files again.", bundle: #bundle)
-                : String(localized: "Run it in a terminal on “\(title)”, then tap Show Windows.", bundle: #bundle)
+                ? String(localized: "Run it in a terminal on “\(asked.text)”, then open Files again.", bundle: #bundle)
+                : String(localized: "Run it in a terminal on “\(asked.text)”, then tap Show Windows.", bundle: #bundle)
         ))
     }
 
@@ -2051,11 +2083,11 @@ public final class SessionModel: Identifiable {
                     other.tunnel.keyName = name
                     repository.save(other, now: dependencies.clock.now)
                 } else if other.tunnel.isEnabled || hasPassword(other.tunnelServer) {
-                    left.append(other.displayName)
+                    left.append(repository.shownName(of: other))
                 }
             } else if !other.tunnelServerIsComputer, computer.sshHosts.contains(other.host.lowercased()),
                       hasPassword(other.fileAccessTarget.server) {
-                left.append(other.displayName)
+                left.append(repository.shownName(of: other))
             }
         }
         guard !left.isEmpty else { return }

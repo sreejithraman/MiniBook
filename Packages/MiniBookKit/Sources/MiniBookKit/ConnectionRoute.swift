@@ -190,7 +190,7 @@ struct RouteConnector: Sendable {
         guard let shown = entered.first(where: { !$0.failure.isFailureToReachHost }) ?? nearby ?? refused ?? entered.first else { return .cancelled }
         if shown.route.kind == .away, case .identityUnverifiable = shown.failure {
             let computer = shown.route.configuration
-            return .identityUnverifiable(detail: String(localized: "What answered at “\(computer.host)” can’t prove that it’s “\(computer.displayName)”. Your password wasn’t sent.", bundle: #bundle))
+            return .identityUnverifiable(detail: String(localized: "What answered at “\(computer.host.shownAsAddress)” can’t prove that it’s “\(computer.displayName)”. Your password wasn’t sent.", bundle: #bundle))
         }
         return shown.failure
     }
