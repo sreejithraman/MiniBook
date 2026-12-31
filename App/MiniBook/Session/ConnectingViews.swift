@@ -34,12 +34,18 @@ struct ConnectingView: View {
                     Text("You can change this later in Edit Computer.")
                         .font(.subheadline)
                         .foregroundStyle(Color.supportingText)
-                    Button("Use TailRemote") { session.chooseTailRemote(true) }
-                        .buttonStyle(.action(.primary))
-                    Button(session.kind == .omarchy ? "Keep Using WayShare" : "Keep Using Screen Sharing") {
-                        session.chooseTailRemote(false)
+                    if session.kind == .omarchy {
+                        Button("Use TailRemote") { session.chooseTailRemote(true) }
+                            .buttonStyle(.action(.primary))
+                        Button("Keep Using WayShare") { session.chooseTailRemote(false) }
+                            .buttonStyle(.action(.secondary))
+                    } else {
+                        Button("Keep Using Screen Sharing") { session.chooseTailRemote(false) }
+                            .buttonStyle(.action(.primary))
+                            .keyboardShortcut(.defaultAction)
+                        Button("Use TailRemote") { session.chooseTailRemote(true) }
+                            .buttonStyle(.action(.secondary))
                     }
-                        .buttonStyle(.action(.secondary))
                 }
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 400)
@@ -150,7 +156,7 @@ struct FailureView: View {
             // The title bar names the computer.
             Text(failure.message(connectingTo: session.computer, tailscale: session.tailscaleStatus, naming: nil))
         } actions: {
-            let actions = failure.recoveryActions
+            let actions = failure.tailRemoteDidNotRespond(on: session.computer) ? [.retry, .editConnection] : failure.recoveryActions
             let tailscale = tailscaleApp
             // Nothing else helps while Tailscale is off, so turning it on comes first then.
             let leadsWithTailscale = tailscale != nil && session.tailscaleStatus == .off

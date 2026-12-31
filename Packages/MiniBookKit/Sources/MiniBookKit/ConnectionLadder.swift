@@ -194,6 +194,7 @@ public struct ConnectionLadder: Sendable {
 
     /// The rungs for a computer, in the order they are tried.
     public func steps(for computer: ComputerConfiguration) -> [Step] {
+        let computer = computer.connection
         // A computer last found to be a VNC server is asked again whether it is a Mac now: the
         // first words of a connection say so, at the cost of one connection that sends nothing.
         let primaryID = computer.speaksDetectedProtocol && registry.backend(id: BackendID.appleScreenSharing) != nil
@@ -261,6 +262,7 @@ public struct ConnectionLadder: Sendable {
         prompts: any PromptHandler,
         progress: @escaping @Sendable (ConnectionPhase) -> Void
     ) async throws(ConnectionFailure) -> Outcome {
+        let computer = computer.connection
         let ownBackendID = registry.resolve(id: computer.backendID)?.descriptor.id
         var steps = steps(for: computer)
         if options.requiresServerAuthentication || options.requiresEncryption {

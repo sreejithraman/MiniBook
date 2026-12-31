@@ -34,7 +34,7 @@ import Testing
         #expect(saved.speaksDetectedProtocol && saved.host == address && saved.port == nil)
     }
 
-    @MainActor @Test func detectedMacKeepsItsModelAndOffersScreenSharing() async throws {
+    @MainActor @Test func detectedMacKeepsItsModelAndDefaultsToScreenSharing() async throws {
         let repository = ComputerRepository(container: try ComputerRepository.makeContainer(inMemory: true))
         let editor = ComputerEditorModel(
             configuration: ComputerConfiguration(host: "desk.example.ts.net"), kind: .macMini, isNew: true,
@@ -42,12 +42,259 @@ import Testing
             network: .init(hasTailscaleAddress: { true }, tailRemoteKind: { _, _ in .mac }), onSave: {}
         )
         await editor.lookUpComputer()
-        #expect(editor.isTailRemote && editor.automaticKind == .macMini)
+        #expect(editor.canChooseTailRemote && !editor.isTailRemote && editor.automaticKind == .macMini)
         editor.useDetectedTailRemote = false
         #expect(editor.resolved().backendID == BackendID.appleScreenSharing)
         editor.useDetectedTailRemote = true
         let saved = try #require(await editor.save())
         #expect(repository.record(id: saved.id)?.kind == .macMini)
+    }
+
+    @MainActor @Test(arguments: [true, false])
+    func addingAMacOnlyAnswersAVisibleChoice(lookUpFirst: Bool) async throws {
+        var fixture = try Fixture(savePassword: false)
+        fixture.network = .simulated(tailscale: .connected, tailRemoteMac: true)
+        let editor = ComputerEditorModel(
+            configuration: ComputerConfiguration(host: "studio-mac"), isNew: true,
+            repository: fixture.repository, secrets: fixture.secrets, clock: InstantClock(), network: fixture.network, onSave: {}
+        )
+        if lookUpFirst {
+            await editor.lookUpComputer()
+            #expect(editor.canChooseTailRemote && !editor.isTailRemote)
+        }
+        let saved = try #require(await editor.save())
+        #expect(saved.backendID == BackendID.appleScreenSharing && saved.host == "studio-mac")
+        #expect(saved.prefersTailRemote == (lookUpFirst ? false : nil))
+        #expect(fixture.repository.record(id: saved.id)?.kind == .mac)
+        fixture.computer = saved
+        fixture.repository.tailRemoteOffers[saved.id] = .init(isMac: true, control: true)
+        let model = fixture.makeModel()
+        model.start()
+        defer { model.disconnect() }
+        #expect((model.tailRemoteOffer == nil) == lookUpFirst)
+        #expect(model.computer.backendID == BackendID.appleScreenSharing)
+    }
+
+    @MainActor @Test func lateMacDetectionKeepsTypingAndOffersBothMethods() async throws {
+        let (started, signal) = AsyncStream<Void>.makeStream()
+        let (answers, reply) = AsyncStream<ComputerKind>.makeStream()
+        let fixture = try Fixture()
+        let editor = ComputerEditorModel(
+            configuration: ComputerConfiguration(host: "desk.example.ts.net"), isNew: true,
+            repository: fixture.repository, secrets: fixture.secrets, clock: InstantClock(),
+            network: .init(hasTailscaleAddress: { true }, tailRemoteKind: { _, _ in
+                signal.finish()
+                return await answers.first(where: { _ in true })
+            }), onSave: {}
+        )
+        let lookup = Task { await editor.lookUpComputer() }
+        for await _ in started {}
+        editor.configuration.username = "alex"
+        reply.yield(.mac)
+        reply.finish()
+        await lookup.value
+        #expect(editor.canChooseTailRemote && !editor.isTailRemote)
+        #expect(editor.configuration.username == "alex")
+        editor.useDetectedTailRemote = true
+        #expect(editor.isTailRemote)
+        editor.useDetectedTailRemote = false
+        #expect(editor.resolved().username == "alex")
+    }
+
+    @MainActor @Test func switchingMethodsKeepsBothSetsOfSettingsAfterReopening() async throws {
+        let fixture = try Fixture()
+        func open(_ saved: ComputerConfiguration? = nil) -> ComputerEditorModel {
+            ComputerEditorModel(
+                configuration: saved ?? ComputerConfiguration(host: "studio-mac"), kind: .macStudio, isNew: saved == nil,
+                repository: fixture.repository, secrets: fixture.secrets, clock: InstantClock(),
+                network: .simulated(tailscale: .connected, tailRemoteMac: true), onSave: {}
+            )
+        }
+        let editor = open()
+        await editor.lookUpComputer()
+        editor.configuration.username = "alex"
+        editor.password = "entered"
+        editor.portText = "5902"
+        editor.wakeAddressText = "3c:22:fb:5d:9a:10"
+        editor.awayAddress = "away.example.ts.net"
+        editor.configuration.tunnel.isEnabled = true
+        editor.configuration.tunnel.host = "jump.local"
+        editor.tunnelPassword = "tunnel"
+        editor.tunnelPortText = "2200"
+        editor.configuration.quality = .full
+        editor.configuration.display = .fitToDevice
+        editor.useDetectedTailRemote = true
+        editor.usesDataSaver = true
+        editor.fitsTailRemoteDisplay = false
+        #expect(editor.isTailRemote && editor.canSave)
+        let saved = try #require(await editor.save())
+        let connection = saved.connection
+        #expect(connection.backendID == BackendID.tailRemote && !connection.tunnel.isEnabled && connection.awayHost.isEmpty)
+        #expect(connection.display == .remoteDisplays && connection.quality == .dataSaver)
+        #expect(connection.wakeAddress == nil && saved.wakeAddress != nil)
+        let ladder = ConnectionLadder(registry: AppEnvironment.liveRegistry(), transports: SimulatedTransportFactory())
+        #expect(ladder.steps(for: saved) == [.init(backendID: BackendID.tailRemote, mode: .highPerformance)])
+        let edit = open(try #require(fixture.repository.record(id: saved.id)?.configuration))
+        #expect(edit.isTailRemote && edit.usesDataSaver && !edit.fitsTailRemoteDisplay)
+        #expect(!edit.hasChanges)
+        edit.useDetectedTailRemote = false
+        #expect(!edit.isTailRemote && edit.address == "studio-mac" && edit.portText == "5902")
+        #expect(edit.configuration.username == "alex" && edit.password == "entered")
+        #expect(edit.awayAddress == "away.example.ts.net" && edit.tunnelPassword == "tunnel")
+        #expect(edit.isTunnelEnabled && edit.configuration.tunnel.host == "jump.local" && edit.tunnelPortText == "2200")
+        #expect(edit.configuration.quality == .full && edit.configuration.display == .fitToDevice)
+        let sharing = try #require(await edit.save())
+        let again = open(sharing)
+        #expect(!again.isTailRemote && again.canChooseTailRemote)
+        again.useDetectedTailRemote = true
+        #expect(again.isTailRemote && again.usesDataSaver && !again.fitsTailRemoteDisplay)
+    }
+
+    @MainActor @Test func aNewTailRemoteMacDoesNotTryScreenSharingWhenUnavailable() async throws {
+        var fixture = try Fixture(savePassword: false)
+        let editor = ComputerEditorModel(
+            configuration: ComputerConfiguration(host: "studio-mac"), isNew: true,
+            repository: fixture.repository, secrets: fixture.secrets, clock: InstantClock(),
+            network: .simulated(tailscale: .connected, tailRemoteMac: true), onSave: {}
+        )
+        await editor.lookUpComputer()
+        editor.useDetectedTailRemote = true
+        fixture.computer = try #require(await editor.save())
+        var offline = tailRemoteScenario()
+        offline.failure = (.reachingHost, .unreachable(host: "studio-mac.tail1234.ts.net", detail: ""))
+        fixture.vnc = RecordingBackend([offline], id: BackendID.tailRemote)
+        let model = fixture.makeModel()
+        model.start()
+        defer { model.disconnect() }
+        try await waitUntil {
+            if case .failed = model.phase { return true }
+            return fixture.backend.attempts > 0
+        }
+        #expect(fixture.backend.attempts == 0 && fixture.vnc?.hosts == ["studio-mac.tail1234.ts.net"])
+        #expect(model.computer.backendID == BackendID.tailRemote)
+        guard case .failed(let failure) = model.phase else {
+            Issue.record("Expected a TailRemote connection failure")
+            return
+        }
+        #expect(failure.message(connectingTo: model.computer, naming: nil).contains("TailRemote didn’t respond"))
+        #expect(failure.recoveryActions.contains(.editConnection))
+        model.perform(.editConnection)
+        #expect(model.wantsEditor)
+    }
+
+    @MainActor @Test(arguments: [nil, false, true] as [Bool?])
+    func editingASavedMacShowsItsMethodWithoutChangingIt(preference: Bool?) async throws {
+        var fixture = try Fixture()
+        fixture.computer.awayHost = "studio-mac.tail1234.ts.net"
+        fixture.computer.prefersTailRemote = preference
+        fixture.repository.save(fixture.computer, now: fixture.clock.now)
+        let editor = ComputerEditorModel(
+            configuration: fixture.computer, kind: .mac, isNew: false, repository: fixture.repository,
+            secrets: fixture.secrets, clock: InstantClock(), network: .simulated(tailscale: .connected, tailRemoteMac: true), onSave: {}
+        )
+        await editor.lookUpComputer()
+        #expect(editor.canChooseTailRemote && editor.isTailRemote == (preference == true))
+        #expect(!editor.hasChanges)
+        #expect(await editor.save() == fixture.computer)
+        editor.useDetectedTailRemote = preference != true
+        let changed = try #require(await editor.save())
+        #expect(changed.prefersTailRemote == (preference != true))
+        #expect(changed.awayHost == fixture.computer.awayHost)
+        if preference != true {
+            #expect(changed.connection.backendID == BackendID.tailRemote)
+            #expect(changed.connection.endpoint == Endpoint(host: "studio-mac.tail1234.ts.net", port: 7443))
+        }
+        #expect(fixture.secrets.hasSecret(for: .remoteDesktopPassword(for: changed)))
+    }
+
+    @MainActor @Test func anOutstandingMacOfferCannotOverrideANewerChoice() throws {
+        var fixture = try Fixture()
+        fixture.computer.host = "studio-mac.tail1234.ts.net"
+        fixture.network = .simulated(tailscale: .connected, tailRemoteMac: true)
+        let id = fixture.computer.id
+        fixture.repository.save(fixture.computer, now: fixture.clock.now)
+        fixture.repository.setKind(.mac, id: id)
+        fixture.repository.tailRemoteOffers[id] = .init(isMac: true, control: true)
+        let model = fixture.makeModel()
+        model.start()
+        defer { model.disconnect() }
+        #expect(model.tailRemoteOffer != nil)
+        fixture.computer.prefersTailRemote = false
+        fixture.repository.save(fixture.computer, now: fixture.clock.now)
+        model.chooseTailRemote(true)
+        #expect(fixture.repository.record(id: id)?.configuration.prefersTailRemote == false)
+    }
+
+    @MainActor @Test func directMacCanSwitchBothWaysWithItsDisplayAndFilesSettings() async throws {
+        let fixture = try Fixture()
+        var direct = fixture.computer.usingTailRemote(on: "desk.example.ts.net")
+        direct.quality = .dataSaver
+        direct.display = .remoteDisplays
+        fixture.repository.save(direct, now: fixture.clock.now)
+        fixture.repository.setKind(.macMini, id: direct.id)
+        let key = SecretKey.sshPassword(for: direct, server: direct.tunnelServer)
+        try fixture.secrets.setSecret("files", for: key)
+        func reopen() throws -> ComputerEditorModel {
+            let record = try #require(fixture.repository.record(id: direct.id))
+            return ComputerEditorModel(
+                configuration: record.configuration, kind: record.kind, isNew: false, repository: fixture.repository,
+                secrets: fixture.secrets, clock: fixture.clock, onSave: {}
+            )
+        }
+        let edit = try reopen()
+        #expect(edit.isTailRemote && !edit.hasChanges)
+        edit.useDetectedTailRemote = false
+        edit.portText = "5901"
+        edit.configuration.quality = .full
+        edit.password = "entered"
+        edit.useDetectedTailRemote = true
+        #expect(edit.usesDataSaver && !edit.fitsTailRemoteDisplay)
+        edit.useDetectedTailRemote = false
+        #expect(edit.portText == "5901")
+        _ = try #require(await edit.save())
+        let sharing = try reopen()
+        #expect(sharing.canChooseTailRemote && !sharing.isTailRemote && sharing.password == "entered")
+        sharing.useDetectedTailRemote = true
+        #expect(sharing.isTailRemote && sharing.usesDataSaver && !sharing.fitsTailRemoteDisplay)
+        _ = try #require(await sharing.save())
+        let remote = try reopen()
+        #expect(remote.isTailRemote)
+        remote.useDetectedTailRemote = false
+        #expect(remote.configuration.quality == .full && remote.password == "entered" && remote.portText == "5901")
+        #expect(try fixture.secrets.secret(for: key) == "files")
+    }
+
+    @MainActor @Test func aFullAddressInEditPointsToTheMacMethod() throws {
+        let edit = try newEditor("desk.example.ts.net", isNew: false, kind: .mac)
+        edit.address = "https://desk.example.ts.net:7443"
+        #expect(!edit.canSave && edit.addressProblem?.contains("Connection Method") == true)
+    }
+
+    @MainActor @Test func anInvalidPortStaysVisibleWhenChoosingTailRemote() async throws {
+        let fixture = try Fixture()
+        let editor = ComputerEditorModel(
+            configuration: ComputerConfiguration(host: "studio-mac"), isNew: true,
+            repository: fixture.repository, secrets: fixture.secrets, clock: InstantClock(),
+            network: .simulated(tailscale: .connected, tailRemoteMac: true), onSave: {}
+        )
+        await editor.lookUpComputer()
+        editor.portText = "70000"
+        editor.useDetectedTailRemote = true
+        #expect(!editor.isTailRemote && editor.portProblem != nil && !editor.canSave)
+        editor.portText = "5901"
+        editor.useDetectedTailRemote = true
+        #expect(editor.isTailRemote && editor.canSave)
+    }
+
+    @Test func macSettingsFromOlderAndNewerVersionsStillOpen() throws {
+        let older = ComputerConfiguration(host: "desk.example.ts.net", username: "alex")
+        let data = try JSONEncoder().encode(older)
+        let restored = try JSONDecoder().decode(ComputerConfiguration.self, from: data)
+        #expect(restored == older && restored.connection == older)
+        var newer = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        newer["futureMethod"] = "future"
+        let future = try JSONSerialization.data(withJSONObject: newer)
+        #expect(try JSONDecoder().decode(ComputerConfiguration.self, from: future) == older)
     }
 
     @MainActor @Test func immediateAddAlsoChecksForTailRemote() async throws {

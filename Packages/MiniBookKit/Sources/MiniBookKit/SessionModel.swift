@@ -542,7 +542,9 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored var onClose: ((SessionModel) -> Void)?
 
     /// `kind` is what the computer was seen to be, for one that is not saved. The demo is a Mac.
-    public init(computer: ComputerConfiguration, kind: ComputerKind? = nil, dependencies: Dependencies) {
+    public init(computer saved: ComputerConfiguration, kind: ComputerKind? = nil, dependencies: Dependencies) {
+        let computer = saved.connection
+        if computer.backendID != saved.backendID { screenSharingRoute = saved.remoteDesktopRoute }
         id = UUID()
         self.computer = computer
         self.dependencies = dependencies
@@ -834,7 +836,7 @@ public final class SessionModel: Identifiable {
     public func chooseTailRemote(_ useTailRemote: Bool) {
         guard tailRemoteOffer != nil else { return }
         tailRemoteOffer = nil
-        guard var saved = savedComputer, saved.tailRemoteCandidate == computer.tailRemoteCandidate else {
+        guard var saved = savedComputer, saved.tailRemoteCandidate == computer.tailRemoteCandidate, saved.prefersTailRemote == nil else {
             return disconnect()
         }
         dependencies.repository?.tailRemoteOffers[saved.id] = nil
@@ -849,7 +851,7 @@ public final class SessionModel: Identifiable {
         let name = computer.displayName
         computer = computer.usingTailRemote(on: host)
         computer.name = name
-        if quality == .full { quality = .adaptive }
+        quality = computer.quality == .dataSaver ? .dataSaver : .adaptive
         prompts.computer = computer
         beginConnecting(reconnectAttempt: nil)
     }

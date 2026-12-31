@@ -58,7 +58,7 @@ struct ComputerEditorView: View {
                 basics
                 if model.isTailRemote {
                     Section {
-                        if !model.password.isEmpty || !model.tunnelPassword.isEmpty {
+                        if !model.showsConnectionMethod && (!model.password.isEmpty || !model.tunnelPassword.isEmpty) {
                             Button("Clear Entered Passwords") {
                                 model.password = ""
                                 model.tunnelPassword = ""
@@ -127,6 +127,11 @@ struct ComputerEditorView: View {
             } message: { problem in
                 Text(problem)
             }
+            .onChange(of: model.showsConnectionMethod) { _, available in
+                if available && !model.isSaving && !model.isTailRemote {
+                    AccessibilityNotification.Announcement(String(localized: "TailRemote is available under Connection Method.")).post()
+                }
+            }
             .onChange(of: focus) { _, field in
                 // A password only the owner can read is shown once they agree to it.
                 if field == .password, model.isPasswordLocked { Task { await model.unlockPasswords() } }
@@ -177,7 +182,21 @@ struct ComputerEditorView: View {
                         .accessibilityIdentifier("address")
                 }
             }
-            if model.canChooseTailRemote {
+            if model.showsConnectionMethod {
+                FieldRow("Connection Method") {
+                    Picker("Connection Method", selection: $model.useDetectedTailRemote) {
+                        Text("Screen Sharing").tag(false)
+                        Text(verbatim: "TailRemote").tag(true)
+                            .disabled(!model.isTailRemote && model.screenSharingProblem != nil)
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .accessibilityIdentifier("connection-method")
+                }
+                if !model.isTailRemote, let problem = model.screenSharingProblem {
+                    Text(problem).foregroundStyle(Color.errorText)
+                }
+            } else if model.canChooseTailRemote {
                 Toggle("Use TailRemote", isOn: $model.useDetectedTailRemote)
                     .accessibilityIdentifier("use-tailremote")
             } else if model.showsSavedTailRemoteChoice {
@@ -189,7 +208,7 @@ struct ComputerEditorView: View {
             }
             if !model.isTailRemote, let name = model.suggestedFullName {
                 tailscaleSuggestion("Use Full Tailscale Name", name: name) { model.useFullName() }
-            } else if let name = model.suggestedAwayName {
+            } else if !model.isTailRemote, let name = model.suggestedAwayName {
                 tailscaleSuggestion("Use Tailscale Away from Home", name: name) { withAnimation { model.useAwayName() } }
             }
             if model.showsAwayAddressBelowAddress { awayAddress }
@@ -205,8 +224,16 @@ struct ComputerEditorView: View {
                 SummaryLabel("Appearance") { appearanceSummary }
             }
         } footer: {
-            if model.isTailRemote {
+            if model.showsConnectionMethod {
+                Text("TailRemote connects over Tailscale without your Mac password.")
+                if model.usesScreenSharingFallback {
+                    Text("If TailRemote is unavailable, MiniBook uses your saved Screen Sharing settings.")
+                }
+            } else if model.isTailRemote {
                 Text("TailRemote uses Tailscale for access. No computer password is needed.")
+                if model.showsTailRemoteAddressWarning {
+                    Text("Adding this full address leaves out your other connection settings. Enter the computer’s name instead to keep them.")
+                }
             } else if model.showsSavedTailRemoteChoice, model.configuration.prefersTailRemote == true {
                 if model.automaticKind == .omarchy {
                     Text("MiniBook uses your WayShare settings below when TailRemote is unavailable.")

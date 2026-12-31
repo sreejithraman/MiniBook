@@ -54,6 +54,11 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
     public var backendID: String
     /// For a saved Screen Sharing or WayShare computer, nil until the user has chosen between it and TailRemote.
     public var prefersTailRemote: Bool?
+    /// A direct TailRemote choice has its own endpoint. Without one, a preference uses
+    /// discovery on each opening and falls back to the saved Screen Sharing connection.
+    var directTailRemoteHost: String?
+    var tailRemoteFitsDisplay: Bool?
+    var tailRemoteDataSaver: Bool?
     public var username: String
     public var mode: Mode
     public var quality: Quality
@@ -164,11 +169,16 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
         take(\.passwordProtection.includedInBackups)
         take(\.awayAddress)
         if edited.remoteDesktopRoute != opened.remoteDesktopRoute || edited.awayHost != opened.awayHost {
-            prefersTailRemote = opened.backendID == BackendID.tailRemote && edited.backendID == BackendID.appleScreenSharing
-                ? false : nil
+            // An explicit choice for the new route travels with it. A choice for the old one doesn't.
+            let sameMac = edited.host == opened.host && edited.directTailRemoteHost != nil
+            directTailRemoteHost = sameMac ? edited.directTailRemoteHost : nil
+            prefersTailRemote = sameMac || edited.prefersTailRemote != opened.prefersTailRemote ? edited.prefersTailRemote : nil
         } else if remoteDesktopRoute == opened.remoteDesktopRoute, awayHost == opened.awayHost {
             take(\.prefersTailRemote)
+            take(\.directTailRemoteHost)
         }
+        take(\.tailRemoteFitsDisplay)
+        take(\.tailRemoteDataSaver)
         take(\.wakeOnLAN)
         take(\.icon)
         take(\.color)
@@ -237,9 +247,23 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
     /// Last found to be a VNC server that is not a Mac: Screen Sharing's modes mean nothing to it.
     public var isKnownVNCServer: Bool { backendID == BackendID.vnc }
 
+    /// Settings for opening the desktop. A saved preference with fallback still needs
+    /// the availability check in SessionModel before it can use TailRemote.
+    public var connection: Self {
+        guard backendID == BackendID.appleScreenSharing, prefersTailRemote == true, let directTailRemoteHost else { return self }
+        var result = usingTailRemote(on: directTailRemoteHost)
+        result.name = displayName
+        result.wakeAddress = nil
+        return result
+    }
+
     var tailRemoteCandidate: String? {
         guard backendID == BackendID.appleScreenSharing, !isDemo, !tunnel.isEnabled,
               port == nil || port == 5900 else { return nil }
+        return tailRemoteAddress
+    }
+
+    var tailRemoteAddress: String? {
         if TailscaleAddress.matches(host) { return host }
         if TailscaleAddress.matches(awayHost) { return awayHost }
         return NetworkSurroundings.canCheckTailRemote(host) ? host : nil
@@ -252,7 +276,7 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
         result.host = name
         result.port = 7443
         if !allowsFittedDisplay { result.display = .remoteDisplays }
-        if !allowsAudio { result.audioEnabled = false }
+        if !allowsAudio && directTailRemoteHost == nil { result.audioEnabled = false }
         if tunnelServerIsComputer {
             result.tunnel.host = ""
             result.tunnel.isEnabled = false
@@ -263,6 +287,8 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
         result.mode = .automatic
         result.hasSecondaryDisplay = false
         if result.quality == .full { result.quality = .adaptive }
+        if let tailRemoteFitsDisplay { result.display = tailRemoteFitsDisplay ? .fitToDevice : .remoteDisplays }
+        if let tailRemoteDataSaver { result.quality = tailRemoteDataSaver ? .dataSaver : .adaptive }
         return result
     }
 

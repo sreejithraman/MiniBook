@@ -418,7 +418,7 @@ struct LibraryView: View {
     /// What else can be done with a saved computer, in its menu and as VoiceOver's actions.
     @ViewBuilder
     private func actions(for item: LibraryModel.Item) -> some View {
-        if item.configuration.wakeAddress != nil {
+        if item.configuration.connection.wakeAddress != nil {
             Button("Wake", systemImage: "power") { wake(item) }
         }
         Button("Edit", systemImage: "pencil") { editor = library.editor(for: item.id) }

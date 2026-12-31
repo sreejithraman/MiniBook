@@ -94,6 +94,7 @@ extension SessionModel {
 
     static func protocolName(of info: SessionInfo) -> String {
         if info.desktopEnvironment == .hyprland, !info.isTunnelled { return "WayShare" }
+        if info.backendID == BackendID.tailRemote { return "TailRemote" }
         return info.backendID == BackendID.vnc ? "VNC" : String(localized: "Screen Sharing", bundle: #bundle)
     }
 

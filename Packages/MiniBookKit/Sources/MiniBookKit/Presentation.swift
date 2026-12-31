@@ -199,6 +199,7 @@ extension ConnectionFailure {
     /// ``message(connectingTo:tailscale:)`` with the computer called `name`, or not named at all.
     public func message(connectingTo computer: ComputerConfiguration, tailscale: TailscaleStatus = .unknown, naming name: String?) -> String {
         let plain = message(connectingTo: computer, tailscale: tailscale)
+        if tailRemoteDidNotRespond(on: computer) { return plain }
         // The hint depends on the address, so it is worked out before that goes.
         return naming(name).message + plain.dropFirst(message.count)
     }
@@ -207,6 +208,9 @@ extension ConnectionFailure {
     /// address often means that Tailscale is off on one side, so that is worth checking too;
     /// `tailscale` says which side when this device can tell.
     public func message(connectingTo computer: ComputerConfiguration, tailscale: TailscaleStatus = .unknown) -> String {
+        if tailRemoteDidNotRespond(on: computer) {
+            return String(localized: "TailRemote didn’t respond. Check that TailRemote is running on your Mac and that both devices are connected to Tailscale.", bundle: #bundle)
+        }
         guard mayInvolveTailscale(connectingTo: computer) else { return message }
         let hint = switch tailscale {
         case .unknown:
@@ -219,6 +223,14 @@ extension ConnectionFailure {
             String(localized: "Tailscale looks connected on this device. Check that it’s connected on the computer too.", bundle: #bundle)
         }
         return "\(message)\n\n\(hint)"
+    }
+
+    public func tailRemoteDidNotRespond(on computer: ComputerConfiguration) -> Bool {
+        guard computer.connection.backendID == BackendID.tailRemote, computer.directTailRemoteHost != nil else { return false }
+        switch self {
+        case .unreachable, .closed, .refused, .timedOut(phase: .reachingHost): return true
+        default: return false
+        }
     }
 
     /// Whether Tailscale being off could explain the failure: nothing answered at an address that
@@ -348,7 +360,7 @@ extension HelpTopic {
             [
                 String(localized: "Connect both devices to the same Tailscale network. Check that HTTPS Certificates are enabled in the Tailscale admin console.", bundle: #bundle),
                 String(localized: "On your Mac, move TailRemote to Applications and open it. In System Settings, go to Privacy & Security and allow Screen Recording and Accessibility for TailRemote.", bundle: #bundle),
-                String(localized: "In Computers, tap + and enter your Mac’s Tailscale name or IP address. Leave Use TailRemote on and tap Add. For a saved Mac using a Tailscale address, MiniBook checks while connecting and can offer TailRemote the next time you open it.", bundle: #bundle),
+                String(localized: "In Computers, tap + and enter your Mac’s Tailscale name or IP address. Screen Sharing is selected by default. Under Connection Method, choose TailRemote and tap Add. You can change the method in Edit Computer.", bundle: #bundle),
                 String(localized: "If MiniBook can’t find TailRemote, copy the HTTPS address ending in .ts.net:7443 from TailRemote on your Mac and paste it into a new computer’s Address field.", bundle: #bundle),
                 String(localized: "If “TailRemote Display” remains after MiniBook closes, wait until everyone disconnects. In Terminal on your Mac, run “/Applications/TailRemote.app/Contents/MacOS/TailRemote display remove”.", bundle: #bundle),
             ]
