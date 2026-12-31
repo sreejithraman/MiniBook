@@ -350,7 +350,7 @@ final class KeyboardSwapTests: XCTestCase {
     func testTurningThereAndBack() throws {
         let app = try launch()
         try XCTSkipUnless(app.windowFrame.height > app.windowFrame.width, "only on a device held upright")
-        app.press(.keyboard)
+        if !app.chooseKeyboard("iOS Keyboard") { app.press(.keyboard) }
         XCTAssertTrue(app.wait(5) { app.isOpen(.keyboard) })
         try requireKeyboard(app, "there-and-back")
         let old = try places(app, of: ["control-strip"])

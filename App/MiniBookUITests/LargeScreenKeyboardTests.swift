@@ -14,8 +14,8 @@ final class LargeScreenKeyboardTests: XCTestCase {
     override func tearDown() { XCUIDevice.shared.orientation = .portrait }
 
     @MainActor
-    private func launch() throws -> XCUIApplication {
-        let app = XCUIApplication.minibook(autoConnect: true)
+    private func launch(_ scenario: String? = nil) throws -> XCUIApplication {
+        let app = XCUIApplication.minibook(scenario: scenario, autoConnect: true)
         app.remoteDisplay.waitToExist(30)
         let screen = app.windowFrame.size
         try XCTSkipUnless(min(screen.width, screen.height) >= 600, "needs an iPad or an open iPhone Duo")
@@ -67,6 +67,60 @@ final class LargeScreenKeyboardTests: XCTestCase {
         keyboard.tap()
         XCTAssertTrue(app.element("mac-keyboard").waitForNonExistence(timeout: 5))
         app.expectRemoteDisplay(staysAt: "2 key presses, 0 clicks")
+    }
+
+    /// Upright the row on top of the trackpad is the keyboard's, Escape first, and stays still as they are switched.
+    @MainActor
+    func testTheRowOnTopStaysStillAndHasEscapeInBothPanels() throws {
+        let app = try launch("omarchy")
+        try turn(app, upright: true)
+        app.press(.keyboard)
+        app.element("mac-keyboard").waitToExist()
+        settle()
+        func row() -> [String: CGRect] {
+            Dictionary(app.element("workspace-strip").buttons.allElementsBoundByIndex.map { ($0.identifier, $0.frame) }) { one, _ in one }
+        }
+        let onKeyboard = row()
+        XCTAssertTrue(onKeyboard["strip-escape"] != nil && onKeyboard["workspace-1"] != nil, "\(onKeyboard)")
+        app.press(.trackpad)
+        app.element("deck-trackpad").waitToExist()
+        settle()
+        XCTAssertEqual(row(), onKeyboard)
+        app.buttons["strip-escape"].tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 1 key presses, 0 clicks"))
+        app.press(.keyboard)
+        app.element("mac-keyboard").waitToExist()
+        settle()
+        XCTAssertEqual(row(), onKeyboard)
+        app.buttons["strip-escape"].tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 2 key presses, 0 clicks"))
+        // Beside the desktop there is no room for it.
+        try turn(app, upright: false)
+        app.press(.trackpad)
+        app.element("deck-trackpad").waitToExist()
+        settle()
+        XCTAssertFalse(app.buttons["strip-escape"].exists)
+    }
+
+    /// A Mac's keyboard has the row of apps over its Escape and function keys, and the trackpad has the same row.
+    @MainActor
+    func testAMacsRowOfAppsStaysStill() throws {
+        let app = try launch("mac-apps")
+        try turn(app, upright: true)
+        app.press(.desktop)
+        app.buttons["apps-show"].tapAtRest()
+        app.buttons["Trust"].firstMatch.waitToExist().tap()
+        app.element("row-app-com.apple.mail").waitToExist()
+        func places() -> [CGRect] { ["row-app-com.apple.mail", "row-app-com.apple.Safari", "control-strip", "remote-picture"].map { app.element($0).waitToExist().frame } }
+        app.press(.keyboard)
+        XCTAssertGreaterThan(app.element("mac-key-escape").waitToExist().frame.minY, app.element("row-app-com.apple.mail").frame.minY)
+        settle()
+        let onKeyboard = places()
+        app.press(.trackpad)
+        app.element("deck-trackpad").waitToExist()
+        settle()
+        XCTAssertEqual(places(), onKeyboard)
+        XCTAssertFalse(app.buttons["strip-escape"].exists)
     }
 
     /// The choice shows at once, and is still there in the next session.

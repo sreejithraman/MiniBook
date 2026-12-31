@@ -369,6 +369,19 @@ public struct SessionLayout: Sendable, Hashable {
         return (nearest, min(max((130 - distances[nearest, default: 0]) / 95, 0), 1))
     }
 
+    /// A finger that ends this near to where it came down has moved nothing: a hold can slip, and a person can think better
+    /// of it. With a panel open the handle is nearer to a side of an upright screen than to its bottom, and a slip would
+    /// take the toolbar there.
+    public static let leastTravel: CGFloat = 24
+
+    /// What a finger at `point` on the handle would do with the toolbar. `position` is `nil` for one that leaves it where it is.
+    public func landing(at point: CGPoint, travel: CGSize, on screen: Screen, arrange: (ControlStripPosition) -> SessionLayout)
+        -> (target: (edge: DisplayEdge, nearness: CGFloat), position: ControlStripPosition?) {
+        guard hypot(travel.width, travel.height) >= Self.leastTravel else { return ((edge, 1), nil) }
+        let target = Self.target(of: point, on: screen, in: bounds)
+        return (target, position(at: target.edge, point: point, travel: travel, arrange: arrange))
+    }
+
     /// Where a toolbar dragged to `edge` and let go of at `point` is along it. On the edge it came from it has moved as far
     /// as the finger has. `arrange` lays the screen out with the toolbar somewhere.
     public func position(at edge: DisplayEdge, point: CGPoint, travel: CGSize, arrange: (ControlStripPosition) -> SessionLayout) -> ControlStripPosition {

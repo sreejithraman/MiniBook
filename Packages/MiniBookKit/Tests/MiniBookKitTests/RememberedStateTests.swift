@@ -505,6 +505,45 @@ import Testing
         #expect(SessionLayout(upright, panel: .trackpad, position: place.position(on: upright), contents: ToolbarContents()).edge == .bottom)
     }
 
+    /// New, or with any place at a side that an earlier version saved, an open iPhone Duo held upright starts with the toolbar
+    /// at the bottom and just above what is open.
+    @Test func anOpenUprightDuoStartsAtTheBottomAfterAnyEarlierSide() throws {
+        var earlier: [[String: Any]] = [[:], ["session.toolbarInColumn": true], ["session.toolbarInColumn": false]]
+        for edge in ["left", "right"] {
+            for fraction in [nil, 0, 0.25, 0.5, 1] as [Double?] {
+                for column in [nil, true, false] as [Bool?] {
+                    var saved: [String: Any] = ["session.controlsEdge": edge]
+                    saved["session.controlsFraction"] = fraction
+                    saved["session.toolbarInColumn"] = column
+                    earlier += [saved, saved.merging(["session.shut.controlsEdge": edge, "session.shut.toolbarInColumn": false]) { $1 }]
+                }
+            }
+        }
+        for saved in earlier {
+            for collapsed in [false, true] {
+                let fixture = try Fixture()
+                for (key, value) in saved { fixture.defaults.set(value, forKey: key) }
+                fixture.defaults.set(collapsed, forKey: "session.controlsCollapsed")
+                // The second one begins after the first has saved everything its own way.
+                fixture.makeModel().setInputMode(.trackpad)
+                for model in [fixture.makeModel(), fixture.makeModel()] {
+                    #expect(model.uiState.areControlsCollapsed == collapsed)
+                    for hasOwnKeyboard in [false, true] {
+                        let screen = SessionLayout.Screen(size: CGSize(width: 669, height: 951), safe: ViewInsets(top: 82, bottom: 34),
+                                                          column: .init(edge: .right, width: 84, free: 124..<939), keyboard: 329, hasOwnKeyboard: hasOwnKeyboard)
+                        let place = model.uiState.toolbarPlaces[screen.pose] ?? ToolbarPlace()
+                        for panel in [nil, .keyboard, .trackpad, .page, .more] as [SessionLayout.Panel?] {
+                            let layout = SessionLayout(screen, panel: panel, position: place.position(on: screen), collapsed: collapsed, contents: ToolbarContents())
+                            #expect(layout.edge == .bottom && !layout.isInColumn, "\(saved)")
+                            let below = layout.panel?.minY ?? (panel == .keyboard ? 951 - 329 : 951 - 34)
+                            #expect(abs(layout.bar.maxY + 8 - below) <= 8, "\(String(describing: panel)): \(layout.bar) above \(below)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// Until now there was one place for upright and sideways. At a side it only stays there sideways.
     @Test(arguments: [DisplayEdge.left, .right, .top, .bottom]) func anEarlierPlaceIsCarriedOver(_ edge: DisplayEdge) throws {
         let fixture = try Fixture()

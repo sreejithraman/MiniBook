@@ -13,7 +13,7 @@
   or narrower, up to half of the room, and double-tap the handle for the usual width.
 - **Choose the keyboard on iPad and an open iPhone Duo.** The keyboard button opens MiniBook's own keyboard, with the
   computer's keys. Hold the button to choose **Keyboard**, **Keyboard and Trackpad** or **iOS Keyboard**. While the
-  toolbar is small, **More → Keyboard Type** has the same choice. The iPad and the iPhone Duo each remember theirs. Choose the iOS
+  toolbar is small, and at the largest text sizes, **More → Keyboard Type** has the same choice. The iPad and the iPhone Duo each remember theirs. Choose the iOS
   keyboard to write in another language or with accents, swipe across the keys, or type emoji. With a hardware
   keyboard attached, MiniBook's own stays out of the way until you tap its button.
   Hold iPhone Duo like a book to put the desktop on one side and the trackpad on the other. The fold is

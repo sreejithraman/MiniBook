@@ -42,6 +42,8 @@ struct ControlStrip: View {
     @State private var isHandlePressed = false
     /// Where the finger came down on the handle.
     @State private var grabbed = CGPoint.zero
+    /// The screen it came down on. `nil` once that has turned, been folded or changed its size: no place on the new one was chosen.
+    @State private var grabbedScreen: CGSize?
     @State private var collapses = 0
     @State private var landings = 0
     /// Only the last of several quick moves ends them.
@@ -111,6 +113,7 @@ struct ControlStrip: View {
         .environment(\.layoutDirection, .leftToRight)
         .environment(\.colorScheme, .dark)
         .leadsToMore(session, plan: layout.isCollapsed ? .collapsed : layout.plan)
+        .onChange(of: arrangement.screen.size) { putBack() }
         .onChange(of: SessionControls.Toolbar(length: layout.edge.isVertical ? layout.slot.height : layout.slot.width, isVertical: layout.edge.isVertical,
                                               plan: layout.plan, contents: contents), initial: true) { _, toolbar in session.controls.toolbar = toolbar }
         .animation(session.uiState.isSidePanelDragged ? nil : motion, value: layout)
@@ -270,32 +273,40 @@ struct ControlStrip: View {
             if previousTarget == nil || previousTarget?.page != nil { collapse() }
         case .opened:
             grabbed = point
+            grabbedScreen = arrangement.screen.size
             HandleTip().invalidate(reason: .actionPerformed)
             isPickedUp = true
         case .moved:
+            guard grabbedScreen == arrangement.screen.size else { return putBack() }
             // A finger held still is never quite still.
             if drag != nil || hypot(travel.width, travel.height) > PressAndSlideRecognizer.slop { follow(point, travel: travel) }
         case .lifted:
+            guard grabbedScreen == arrangement.screen.size, drag != nil,
+                  let place = layout.landing(at: point, travel: travel, on: arrangement.screen, arrange: arrangement.layout).position else { return putBack() }
             isPickedUp = false
-            guard drag != nil else { return }
             landings += 1
-            drop(at: point, travel: travel)
-        case .cancelled:
-            isPickedUp = false
-            guard drag != nil else { return }
-            leaveFace()
-            settle { drag = nil }
+            move(to: place)
+        case .cancelled: putBack()
         }
+    }
+
+    /// Without a move.
+    private func putBack() {
+        isPickedUp = false
+        grabbedScreen = nil
+        guard drag != nil else { return }
+        leaveFace()
+        settle { drag = nil }
     }
 
     private func follow(_ point: CGPoint, travel: CGSize) {
         if drag == nil { session.cancelToolbarKeys() }
-        let target = SessionLayout.target(of: point, on: arrangement.screen, in: layout.bounds)
+        let (target, place) = layout.landing(at: point, travel: travel, on: arrangement.screen, arrange: arrangement.layout)
         var toolbar = drag?.toolbar ?? ToolbarDrag(from: layout.edge, at: point)
         let now = ProcessInfo.processInfo.systemUptime
         // With Reduce Motion it stays small, and the outline alone says where it goes.
         let turns = toolbar.follow(point, to: target, at: now, mayGrow: !reduceMotion) || drag == nil
-        let goal = arrangement.layout(at: layout.position(at: target.edge, point: point, travel: travel, arrange: arrangement.layout))
+        let goal = place.map(arrangement.layout) ?? layout
         if turns { leaveFace() }
         let turned = turns ? now : drag?.turned ?? now
         // It catches up with the finger as it becomes small, and then stays with it. A change without an animation would end the
@@ -312,11 +323,6 @@ struct ControlStrip: View {
             isMoving = false
             formerFaces = []
         }
-    }
-
-    private func drop(at point: CGPoint, travel: CGSize) {
-        let (edge, _) = SessionLayout.target(of: point, on: arrangement.screen, in: layout.bounds)
-        move(to: layout.position(at: edge, point: point, travel: travel, arrange: arrangement.layout))
     }
 
     private func move(to position: ControlStripPosition) {
@@ -414,7 +420,8 @@ struct ControlStrip: View {
                 tip(PasteSettingTip(), beside: pasteFrame)
             } else if hasFolded, let panelFrame, PanelHoldTip().shouldDisplay {
                 tip(PanelHoldTip(), beside: panelFrame)
-            } else if !isPickedUp, HandleTip().shouldDisplay {
+                // With a panel open it would be over the middle of the desktop.
+            } else if !isPickedUp, !isCollapsed, session.shownPage == nil, HandleTip().shouldDisplay {
                 tip(HandleTip(), beside: handleFrame)
             } else if hasZoom, let zoomFrame {
                 tip(ZoomTip(), beside: zoomFrame)

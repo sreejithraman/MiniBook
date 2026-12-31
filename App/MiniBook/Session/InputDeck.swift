@@ -63,7 +63,8 @@ struct InputDeck: View {
                                                        right: max(0, frame.maxX - (screen.width - safe.right))) : .zero
                     ZStack {
                         if let surface {
-                            DeckPanel(session: session, surface: surface, showsRow: isMore ? session.hasAppRow : layout.showsAppRow, isFlush: isFlush, margins: margins,
+                            DeckPanel(session: session, surface: surface, showsRow: isMore ? session.hasAppRow : layout.showsAppRow,
+                                      hasKeyboardsPlace: session.uiState.hasOwnKeyboard && !isBeside, isFlush: isFlush, margins: margins,
                                       keyboardTrackpad: DeckLayout.trackpad(for: session.uiState.keyboardChoice, in: ViewSize(width: screen.width, height: screen.height)))
                                 .accessibilityHidden(isMore)
                                 .allowsHitTesting(!isMore)
@@ -238,6 +239,8 @@ private struct DeckPanel: View {
     var docked = false
     /// The computer's apps or workspaces are at the top.
     var showsRow = false
+    /// It is where MiniBook's own keyboard is as well, and the row on top has the same buttons in both.
+    var hasKeyboardsPlace = false
     /// It goes on to the bottom of the screen, or else it is a card.
     var isFlush = true
     /// What nothing to press may be in.
@@ -260,7 +263,7 @@ private struct DeckPanel: View {
             let cardsHeight = !wantsMap ? nil : !isApps ? workspacesHeight
                 : compactApps ?? spacesHeight(inDeckOf: height) ?? WorkspaceMapLayout.appsHeight(inDeckOf: height)
             VStack(spacing: AppRow.height - WorkspaceStrip.height) {
-                if showsRow { AppRow(session: session, hasKeys: surface == .keyboard || docked) }
+                if showsRow { AppRow(session: session, hasKeys: surface == .keyboard || docked || hasKeyboardsPlace) }
                 touchSurface(cardsHeight: cardsHeight, isCompactApps: compactApps != nil, isShort: wantsMap && cardsHeight == nil && !docked, showsRow: showsRow)
             }
             .animation(reduceMotion ? nil : .controls(), value: workspacesHeight != nil)

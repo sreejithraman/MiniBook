@@ -399,7 +399,8 @@ struct MorePanel: View {
         let context = session.commandContext
         return ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: min(tileWidth, textSize.isAccessibilitySize ? 220 : 120)), spacing: 8, alignment: .top)], spacing: 8) {
-                ForEach(SessionCommandCatalog.moreTiles(session.controls.morePlan, in: context, hasKeyboardChoice: session.offersKeyboardChoice), id: \.self) { item in
+                ForEach(SessionCommandCatalog.moreTiles(session.controls.morePlan, in: context, hasKeyboardChoice: session.offersKeyboardChoice,
+                                                            isLargeText: textSize.isAccessibilitySize), id: \.self) { item in
                     switch item {
                     case .command(let command): tile(command, in: context)
                     case .passwords:

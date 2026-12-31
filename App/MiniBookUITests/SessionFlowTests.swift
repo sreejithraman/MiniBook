@@ -1567,7 +1567,7 @@ final class SessionFlowTests: XCTestCase {
     @MainActor
     func testDesktopOnlyClearsTheInputDeckAndRestoresControlsOnDemand() {
         let app = openSessionForControls()
-        app.press(.keyboard)
+        app.showInputPanel("System Keyboard")
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
         app.buttons["more-menu"].tap()
         app.menuItem("Fit & Hide Controls").tap()

@@ -123,6 +123,7 @@ import Testing
         #expect(SessionCommandCatalog.moreTiles(folded, in: context, hasKeyboardChoice: true).contains(.keyboards))
         #expect(!SessionCommandCatalog.moreTiles(ToolbarPlan(), in: context, hasKeyboardChoice: true).contains(.keyboards))
         #expect(!SessionCommandCatalog.moreTiles(folded, in: context).contains(.keyboards))
+        #expect(SessionCommandCatalog.moreTiles(ToolbarPlan(), in: context, hasKeyboardChoice: true, isLargeText: true).contains(.keyboards), "where a hold shows the button's name")
     }
 
     /// While its edge is dragged, the trackpad follows the finger at once.

@@ -672,7 +672,8 @@ public enum SessionCommandCatalog {
     /// row shows.
     ///
     /// A command that is on the toolbar or in the title bar is left out, and is back as soon as that way to it goes.
-    public static func moreTiles(_ plan: ToolbarPlan, in context: SessionCommandContext, hasKeyboardChoice: Bool = false) -> [MoreTile] {
+    /// The keyboard button's menu is one, but with `isLargeText` holding the button shows its name instead.
+    public static func moreTiles(_ plan: ToolbarPlan, in context: SessionCommandContext, hasKeyboardChoice: Bool = false, isLargeText: Bool = false) -> [MoreTile] {
         var reachable = context.titleCommands.union(context.commandsBelow.filter { $0 == .paste })
         if plan.keys != .absent { reachable.formUnion(toolbarKeys(in: context)) }
         if plan.showsTouchMode { reachable.insert(.toggleInputMode) }
@@ -689,7 +690,7 @@ public enum SessionCommandCatalog {
         return offered([.zoom, .fullScreen, .mute, .toggleInputMode, .paste, .composeText, .dictate])
             // Whatever else pastes this device's clipboard.
             + (context.capabilities.contains(.devicePaste) ? [.passwords] : [])
-            + (hasKeyboardChoice && plan.panels != .shown ? [.keyboards] : [])
+            + (hasKeyboardChoice && (plan.panels != .shown || isLargeText) ? [.keyboards] : [])
             + offered([.files] + displays + moreComputerCommands(in: context) + [.quality, .highDynamicRange, .desktopOnly, .pictureInPicture]
                 + [.showWindows, .showApps, .keyboardShortcuts, .editToolbar, .gestureGuide])
     }

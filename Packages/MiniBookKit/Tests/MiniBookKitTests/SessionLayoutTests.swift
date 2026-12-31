@@ -511,6 +511,48 @@ private extension CGRect {
 
     // MARK: Dragging
 
+    /// A hold that slips, or goes out and comes back, leaves the toolbar where it is, wherever the nearest edge is.
+    @Test(arguments: Device.all + Device.large.map(\.own))
+    fileprivate func aHoldThatSlipsMovesNothing(_ device: Device) {
+        for panel in panels {
+            for position in positions {
+                for collapsed in [false, true] {
+                    let before = layout(device, panel, at: position, collapsed: collapsed)
+                    let handle = before.edge.isVertical ? CGPoint(x: before.bar.midX, y: before.bar.maxY - 20) : CGPoint(x: before.bar.maxX - 20, y: before.bar.midY)
+                    func landing(_ x: CGFloat, _ y: CGFloat) -> ControlStripPosition? {
+                        before.landing(at: CGPoint(x: handle.x + x, y: handle.y + y), travel: CGSize(width: x, height: y), on: device.screen) {
+                            layout(device, panel, at: $0, collapsed: collapsed)
+                        }.position
+                    }
+                    for (x, y) in [(0, 0), (9, 0), (-9, -8), (0, 16), (-16, 16), (0, -23)] as [(CGFloat, CGFloat)] { #expect(landing(x, y) == nil) }
+                    // A real move is one still.
+                    let middle = CGPoint(x: before.bounds.midX - handle.x, y: before.bounds.minY + 10 - handle.y)
+                    if hypot(middle.x, middle.y) > 100 { #expect(landing(middle.x, middle.y)?.edge == .top) }
+                }
+            }
+        }
+    }
+
+    /// The row on top of MiniBook's own keyboard and of the trackpad has one frame upright.
+    /// Workspaces have the place of the keyboard's own top row, and a Mac's apps a row more, over both.
+    @Test(arguments: Device.large.filter(\.screen.isUpright), [false, true])
+    fileprivate func theRowOnTopIsInOnePlaceUpright(_ device: Device, _ hasWorkspaces: Bool) {
+        let device = device.own(.keyboard, hasRow: hasWorkspaces)
+        let keyboard = layout(device, .keyboard, apps: true), trackpad = layout(device, .trackpad, apps: true)
+        #expect(keyboard.showsAppRow && trackpad.showsAppRow && !keyboard.isPanelBeside)
+        #expect(!trackpad.isPanelBeside && keyboard.panel == trackpad.panel && keyboard.bar == trackpad.bar)
+    }
+
+    /// The iOS keyboard, once chosen, has the trackpad's place, so that going from one to the other moves nothing.
+    @Test(arguments: Device.large, [false, true])
+    fileprivate func theIOSKeyboardAndTheTrackpadShareAPlaceUpright(_ device: Device, _ apps: Bool) {
+        guard device.screen.isUpright else { return }
+        for collapsed in [false, true] {
+            let keyboard = layout(device, .keyboard, collapsed: collapsed, apps: apps), trackpad = layout(device, .trackpad, collapsed: collapsed, apps: apps)
+            #expect(keyboard.bar == trackpad.bar && keyboard.desktop == trackpad.desktop, "\(keyboard.bar) \(trackpad.bar)")
+        }
+    }
+
     @Test(arguments: Device.all)
     fileprivate func aFingerNearAnEdgeChoosesIt(_ device: Device) {
         let bounds = layout(device).bounds, middle = CGPoint(x: bounds.midX, y: bounds.midY)

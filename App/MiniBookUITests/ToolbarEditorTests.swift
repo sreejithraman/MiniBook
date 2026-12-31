@@ -149,6 +149,8 @@ final class ToolbarEditorTests: XCTestCase {
     func testHoldingAPinnedKeyEditsTheToolbarAndPressesNothing() {
         let app = connect()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        // Under the editor its Close would still be found.
+        app.closeHandleTip()
         pinnedKey(app).press(forDuration: 1.2)
         app.buttons["close-toolbar-editor"].waitToExist()
 
@@ -361,6 +363,7 @@ final class ToolbarEditorTests: XCTestCase {
     @MainActor
     func testACommandMovedToTheFrontStaysThere() {
         let app = connect()
+        app.closeHandleTip()
         openEditor(app)
         add("files", named: "Files", app)
         let first = app.scrollEditor(to: app.element("edit-key.40"), up: true)
