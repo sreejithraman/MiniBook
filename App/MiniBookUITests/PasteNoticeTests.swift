@@ -40,4 +40,29 @@ final class PasteNoticeTests: XCTestCase {
         app.buttons["paste-menu"].tap()
         app.expectRemoteDisplay(staysAt: "typed “Copied elsewhere”", for: 2)
     }
+
+    /// Over TailRemote a copy that takes its time is pasted once, from the Paste button and with ⌘V.
+    @MainActor
+    func testATailRemoteSessionIsPastedInto() throws {
+        // Omarchy gets Control in place of the ⌘ that is held.
+        for (scenario, name, hardwarePresses) in [("tailremote-mac", "Studio Mac", 2), ("tailremote", "Omarchy", 3)] {
+            let app = XCUIApplication.minibook(scenario: scenario, extra: ["-MiniBookClipboardMode", "explicit", "-MiniBookClipboardRead", "slow"])
+            let computer = app.buttons["computer-\(name)"]
+            computer.waitToExist(30).tap()
+            app.remoteDisplay.waitToExist()
+            app.disconnectSession()
+            computer.waitToExist().tap()
+            app.buttons["Use TailRemote"].waitToExist().tap()
+            app.buttons["paste-menu"].waitToExist(30).tap()
+            app.expectRemoteDisplay(staysAt: "2 key presses")
+            XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clipboard sends"), "\(app.remoteDisplay.value ?? "")")
+            try app.requireHardwareKeys()
+            app.typeFirstHardwareKey()
+            XCTAssertTrue(app.waitForRemoteDisplay(containing: "3 key presses"), "\(app.remoteDisplay.value ?? "")")
+            app.typeKey("v", modifierFlags: .command)
+            XCTAssertTrue(app.waitForRemoteDisplay(containing: "2 clipboard sends"), "\(app.remoteDisplay.value ?? "")")
+            app.expectRemoteDisplay(staysAt: "\(3 + hardwarePresses) key presses")
+            app.terminate()
+        }
+    }
 }
