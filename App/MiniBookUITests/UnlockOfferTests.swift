@@ -36,7 +36,7 @@ final class UnlockOfferTests: XCTestCase {
         let app = XCUIApplication.minibook(scenario: "locked-apps", autoConnect: true)
         app.remoteDisplay.waitToExist()
         app.press(.desktop)
-        app.buttons["apps-show"].waitToExist().tap()
+        app.buttons["apps-show"].tapAtRest()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
         let unlock = app.buttons["unlock-offer"].waitToExist()
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier == 'unlock-offer' AND label == 'Unlock'")).firstMatch.waitForExistence(timeout: 10))
