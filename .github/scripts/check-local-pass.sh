@@ -4,6 +4,8 @@
 #
 #   check-local-pass.sh iphone     lets a Build of main upload
 #   check-local-pass.sh archive    lets a pull request pass; never main, which signs what it archived
+#   check-local-pass.sh recorded   asks the same as archive before GitHub is asked for a Mac. A no is no
+#                                  error, so it doesn't wait to ask again.
 #
 # Decides whether a Mac job of this Build counts as passed. It passed here, as RESULT says; or
 # Scripts/record-local-pass.sh recorded that the same work passed on a Mac of the repository's owner, for
@@ -12,14 +14,16 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 api="repos/$GITHUB_REPOSITORY"
-refuse() { echo "::error::$*"; exit 1; }
+early=""
+if [[ "${1:-}" == recorded ]]; then early=yes; set -- archive; fi
+refuse() { if [[ -n "$early" ]]; then echo "$*"; else echo "::error::$*"; fi; exit 1; }
 
 case "${1:-}" in
     iphone) job="iPhone UI tests" context="iPhone UI tests (local)" record="Scripts/record-local-pass.sh $GITHUB_SHA"
         head="$GITHUB_SHA" event="" ;;
     archive) job=archive context="Archive (local)" record="Scripts/record-local-pass.sh --pull-request ${PULL_REQUEST:-<number>}"
         head="${HEAD_SHA:-}" event=pull_request ;;
-    *) refuse "Expected iphone or archive." ;;
+    *) refuse "Expected iphone, archive or recorded." ;;
 esac
 if [[ "${RESULT:-}" == success ]]; then
     echo "Passed on GitHub: $job."
@@ -44,8 +48,10 @@ describe() {
 
 # Prints the local pass that stands in for the job, or why none does.
 look() {
-    local answer commit parent same sha records="" pass holder
-    "$here/failed-before.sh" "$job" "$head" "$event" "$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" || exit
+    local answer commit parent same sha records="" pass holder own="$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT"
+    # Early, this attempt has no such job yet.
+    if [[ -n "$early" ]]; then own=""; fi
+    "$here/failed-before.sh" "$job" "$head" "$event" "$own" || exit
 
     # The same source is this commit. For the iPhone tests it can also be a parent with the same tree: the
     # head of a pull request that was up to date when it was merged.
@@ -85,11 +91,12 @@ look() {
 for wait in 5 10 15 30 0; do
     status=0
     answer="$(look "$1")" || status=$?
-    if (( status != 2 || wait == 0 )); then break; fi
+    if [[ -n "$early" ]] || (( status != 2 || wait == 0 )); then break; fi
     echo "$answer. Asking again in $wait seconds."
     sleep "$wait"
 done
 (( status == 0 )) || refuse "No local run can stand in for the $job: $answer."
+if [[ -n "$early" ]]; then echo "$answer"; exit 0; fi
 
 echo "::warning title=Not run on GitHub::This build relies on a local run of the $job."
 tee -a "$GITHUB_STEP_SUMMARY" <<EOF
