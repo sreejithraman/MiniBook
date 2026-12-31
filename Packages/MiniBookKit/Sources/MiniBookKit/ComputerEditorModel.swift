@@ -52,6 +52,10 @@ public final class ComputerEditorModel: Identifiable {
     /// The last save left passwords kept more strictly than the computer says.
     private var isUnfinished = false
     private let repository: ComputerRepository
+    /// What the computer at `learnedRoute` calls itself.
+    private let learnedName: String?
+    /// The address the form opened with: ``original`` takes another one once that is saved.
+    private var learnedRoute = ""
     private let secrets: any SecretStore
     private let clock: any AppClock
     /// Confirms the owner before a protected password is read.
@@ -87,6 +91,7 @@ public final class ComputerEditorModel: Identifiable {
     init(
         configuration: ComputerConfiguration,
         kind: ComputerKind? = nil,
+        learnedName: String? = nil,
         isNew: Bool,
         repository: ComputerRepository,
         secrets: any SecretStore,
@@ -100,6 +105,7 @@ public final class ComputerEditorModel: Identifiable {
         self.configuration = configuration
         self.original = configuration
         self.kind = kind
+        self.learnedName = ComputerName.cleaned(learnedName)
         self.repository = repository
         self.secrets = secrets
         self.clock = clock
@@ -128,6 +134,7 @@ public final class ComputerEditorModel: Identifiable {
         originalTunnelPassword = savedTunnelPassword
         hasOtherPassword = configuration.passwordKeys.subtracting([passwordKey, tunnelPasswordKey]).contains { secrets.hasSecret(for: $0) }
         original = resolved()
+        learnedRoute = original.remoteDesktopRoute
     }
 
     /// A key that is gone (deleted, or not restored to this device) is shown, and saved, as none.
@@ -165,12 +172,19 @@ public final class ComputerEditorModel: Identifiable {
 
     public var title: String { isNew ? String(localized: "New Computer", bundle: #bundle) : String(localized: "Edit Computer", bundle: #bundle) }
 
-    /// What the saved computer is called, whatever is typed now: for confirming its deletion.
-    public var savedName: String { original.displayName }
+    /// What the saved computer is called now, whatever is typed: for confirming its deletion. Looks through
+    /// all of them, so ask once for each question.
+    public var savedName: String { repository.shownName(id: original.id) ?? original.displayName }
+
+    private var savedComputer: AskedComputer {
+        let computer = repository.record(id: original.id)?.configuration ?? original
+        return computer.asked(as: savedName, isNameGiven: repository.isNameGiven(by: computer))
+    }
 
     /// The name shown as the placeholder when the Name field is empty.
     public var namePlaceholder: String {
-        tailRemoteHost ?? ParsedAddress(address)?.host ?? String(localized: "Optional", bundle: #bundle)
+        if let learnedName, resolved().remoteDesktopRoute == learnedRoute { return learnedName }
+        return tailRemoteHost ?? ParsedAddress(address)?.host.shownAsAddress ?? String(localized: "Optional", bundle: #bundle)
     }
 
     public var fitsTailRemoteDisplay: Bool {
@@ -415,7 +429,7 @@ public final class ComputerEditorModel: Identifiable {
     public var automaticKind: ComputerKind? {
         if let found = detected?.kind, found.isMac || useDetectedTailRemote { return found.replacing(kind) }
         if showsConnectionMethod, ParsedAddress(address)?.host == original.host { return kind }
-        return resolved().remoteDesktopRoute == original.remoteDesktopRoute ? kind : nil
+        return resolved().remoteDesktopRoute == learnedRoute ? kind : nil
     }
 
     /// The colour Automatic gives the computer in the Computers widget, under the same condition.
@@ -432,7 +446,7 @@ public final class ComputerEditorModel: Identifiable {
     public func unlockPasswords() async -> Bool {
         guard isPasswordLocked || isTunnelPasswordLocked else { return true }
         let access = owner.makeAccess()
-        let reason = String(localized: "Show the saved passwords of “\(original.displayName)”.", bundle: #bundle)
+        let reason = String(localized: "Show the saved passwords of “\(savedComputer.text)”.", bundle: #bundle)
         guard await access.authenticate(reason: reason) else { return false }
         func unlock(_ key: SecretKey) -> String? { (try? secrets.secret(for: key, access: access)) ?? nil }
         if isPasswordLocked {
@@ -600,6 +614,9 @@ public final class ComputerEditorModel: Identifiable {
         if let automaticKind, isNew || (identified && (kind == nil || result.remoteDesktopRoute != original.remoteDesktopRoute)) {
             repository.setKind(automaticKind, id: result.id)
         }
+        if isNew, result.remoteDesktopRoute == learnedRoute, let learnedName {
+            repository.learnName(learnedName, id: result.id)
+        }
         let isLoosened = loosen(changes)
         var failed = update(changes)
         // Another address may be another machine: it has proved nothing yet, what it encrypts is its
@@ -719,7 +736,7 @@ public final class ComputerEditorModel: Identifiable {
         do {
             return try changes(access: access, form: form)
         } catch SecretStoreError.authenticationRequired {
-            let reason = String(localized: "Change how the saved passwords of “\(original.displayName)” are protected.", bundle: #bundle)
+            let reason = String(localized: "Change how the saved passwords of “\(savedComputer.text)” are protected.", bundle: #bundle)
             guard await access.authenticate(reason: reason) else { throw SecretStoreError.authenticationRequired }
             // Not those from before: something else may have been saved while the owner was asked.
             return try changes(access: access, form: form)

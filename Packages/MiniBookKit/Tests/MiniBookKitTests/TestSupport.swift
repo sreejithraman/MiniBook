@@ -87,6 +87,7 @@ struct Fixture {
     var computer: ComputerConfiguration
     /// What the computer was seen to be nearby, for one that is not saved.
     var kind: ComputerKind?
+    var advertisedName: String?
     /// A plain VNC back end, registered as the last rung under the Mac's.
     var vnc: RecordingBackend?
     var reconnection = ReconnectionPolicy(attempts: 2, initialDelay: .milliseconds(5), maximumDelay: .milliseconds(5), jitter: 0)
@@ -155,7 +156,7 @@ struct Fixture {
         if let downloadsDirectory { dependencies.downloadsDirectory = { downloadsDirectory } }
         dependencies.dictation = dictation
         dependencies.dictationMicrophone = dictationMicrophone
-        let model = SessionModel(computer: computer, kind: kind, dependencies: dependencies)
+        let model = SessionModel(computer: computer, kind: kind, advertisedName: advertisedName, dependencies: dependencies)
         if screenReported { model.windowScreenChanged(showsHDR: false) }
         return model
     }
@@ -184,24 +185,25 @@ struct TimedOut: Error {}
 
 /// Counts how often the device owner is asked, and answers for them.
 final class CountingOwner: Sendable {
-    private let state: Mutex<(check: OwnerCheck, asked: Int, agrees: Bool)>
+    private let state: Mutex<(check: OwnerCheck, reasons: [String], agrees: Bool)>
 
-    init(check: OwnerCheck = .faceID) { state = Mutex((check, 0, true)) }
+    init(check: OwnerCheck = .faceID) { state = Mutex((check, [], true)) }
 
     var check: OwnerCheck {
         get { state.withLock { $0.check } }
         set { state.withLock { $0.check = newValue } }
     }
-    var asked: Int { state.withLock { $0.asked } }
+    var asked: Int { reasons.count }
+    var reasons: [String] { state.withLock { $0.reasons } }
     var agrees: Bool {
         get { state.withLock { $0.agrees } }
         set { state.withLock { $0.agrees = newValue } }
     }
     var authentication: OwnerAuthentication {
         OwnerAuthentication(check: { self.check }, makeAccess: {
-            SecretAccess { _ in
+            SecretAccess { reason in
                 self.state.withLock { state in
-                    state.asked += 1
+                    state.reasons.append(reason)
                     return state.agrees
                 }
             }

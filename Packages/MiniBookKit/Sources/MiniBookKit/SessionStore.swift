@@ -84,9 +84,9 @@ public final class SessionStore {
     /// asleep if it is still on its way there.
     /// One with another computer ends: nothing would show it any more, and it would go on sharing
     /// the clipboard.
-    /// `kind` is what an unsaved computer was seen to be nearby; a saved one's is remembered.
+    /// `kind` and `advertisedName` are what an unsaved computer was seen to be nearby; a saved one's are remembered.
     @discardableResult
-    public func open(_ computer: ComputerConfiguration, kind: ComputerKind? = nil) -> SessionModel {
+    public func open(_ computer: ComputerConfiguration, kind: ComputerKind? = nil, advertisedName: String? = nil) -> SessionModel {
         let computer = Self.opened(computer)
         requested = nil
         editRequest = nil
@@ -100,7 +100,9 @@ public final class SessionStore {
         }
         for other in sessions { other.disconnect() }
         let dependencies = makeDependencies()
-        let session = SessionModel(computer: computer, kind: kind, dependencies: computer.isDemo ? dependencies.forPractice() : dependencies)
+        let session = SessionModel(
+            computer: computer, kind: kind, advertisedName: advertisedName, dependencies: computer.isDemo ? dependencies.forPractice() : dependencies
+        )
         session.onClose = { [weak self] closed in self?.didClose(closed) }
         session.onDormancyChanged = { [weak self, weak session] in
             if let self, let session { self.onDormancyChanged?(session) }
@@ -123,7 +125,7 @@ public final class SessionStore {
         let id = computer.map { Self.opened($0).id }
         guard let session = sessions.first(where: { id == nil || $0.computer.id == id }) else { return nil }
         session.disconnect()
-        return session.computer.displayName
+        return session.title
     }
 
     /// What a session with `computer` is really with: the original “demo” address keeps working

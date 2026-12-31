@@ -27,6 +27,8 @@ struct ComputerEditorView: View {
     @State private var ownerCheck = OwnerCheck.unavailable
     @State private var confirmsDiscard = false
     @State private var confirmsDelete = false
+    /// The computer's name as the question came up.
+    @State private var deletedName = ""
     @FocusState private var focus: Field?
     /// Someone types in the away address, also while an alert has the focus. It stays where it is as long.
     @State private var isTypingAwayAddress = false
@@ -87,7 +89,7 @@ struct ComputerEditorView: View {
                 }
                 if !model.isNew {
                     Section {
-                        Button("Delete Computer", role: .destructive) { confirmsDelete = true }
+                        Button("Delete Computer", role: .destructive) { (deletedName, confirmsDelete) = (model.savedName, true) }
                     }
                 }
             }
@@ -118,7 +120,7 @@ struct ComputerEditorView: View {
             } message: {
                 Text("Your edits to this computer will be lost.")
             }
-            .alert("Delete “\(model.savedName)”?", isPresented: $confirmsDelete) {
+            .alert("Delete “\(deletedName)”?", isPresented: $confirmsDelete) {
                 Button("Delete Computer", role: .destructive) { onDelete() }
                 Button("Cancel", role: .cancel) {}
             } message: {
@@ -231,7 +233,7 @@ struct ComputerEditorView: View {
             }
         } footer: {
             if let destination = model.tailRemoteDestination {
-                Text("TailRemote connects to \(destination) over Tailscale without your Mac password.")
+                Text("TailRemote connects to \(destination.shownAsAddress) over Tailscale without your Mac password.")
                 if model.usesScreenSharingFallback {
                     Text("If TailRemote is unavailable, MiniBook uses your saved Screen Sharing settings.")
                 }

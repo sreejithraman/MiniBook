@@ -422,8 +422,25 @@ import Testing
         #expect(await editor.save() == nil)
         let once = try #require(rig.saved)
         #expect(once.wakeAddress != nil && once.name == "Renamed")
+        #expect(editor.savedName == "Renamed", "deleting it now asks about the name it was saved with")
         #expect(await editor.save() == once)
         #expect(rig.password(rig.keys[0]) == "typed")
+    }
+
+    /// What was seen nearby is about the address it was seen at, not the one typed instead.
+    @Test func tryingAgainGivesAnotherAddressNothingSeenNearby() async throws {
+        let rig = try await Rig()
+        let nearby = DiscoveredComputer(name: "Attic Mac", host: "attic.local", port: 5900, backendID: BackendID.appleScreenSharing, kind: .macMini)
+        let editor = rig.library.editor(for: nearby)
+        editor.address = "10.0.0.6"
+        editor.password = "typed"
+        rig.store.fail([0])
+        #expect(await editor.save() == nil)
+        #expect(editor.savedName == "10.0.0.6" && editor.namePlaceholder == "10.0.0.6")
+        #expect(editor.automaticKind == nil)
+        let saved = try #require(await editor.save())
+        #expect(rig.library.items.map(\.name) == ["Studio", "10.0.0.6"])
+        #expect(rig.repository.record(id: saved.id)?.kind == nil)
     }
 
     /// One that can't be read is not taken for one that was deleted, and saved again as it was.

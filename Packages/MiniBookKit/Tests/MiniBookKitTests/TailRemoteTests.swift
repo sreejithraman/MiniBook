@@ -229,6 +229,40 @@ import Testing
         #expect(fixture.repository.record(id: id)?.configuration.prefersTailRemote == false)
     }
 
+    @MainActor @Test func aBlankNameFollowsTheMacAcrossMethodsButNotToAnotherAddress() async throws {
+        var fixture = try savedMac("studio-mac")
+        let id = fixture.computer.id
+        fixture.computer.name = ""
+        fixture.repository.save(fixture.computer, now: fixture.clock.now)
+        fixture.repository.recordConnection(id: id, mode: .standard, remoteName: "Studio Mac", at: fixture.clock.now)
+        let library = macLibrary(fixture)
+        fixture.computer = try await chooseDirect(library, id)
+        #expect(fixture.computer.name.isEmpty && library.items.first?.name == "Studio Mac")
+        let session = try await fixture.connectedModel()
+        #expect(session.computer.host == "studio-mac.tail1234.ts.net")
+        #expect(session.title == "Studio Mac" && session.computer.displayName == "Studio Mac")
+        #expect(session.prompts.computerName == "Studio Mac")
+        session.disconnect()
+
+        let sharing = try #require(library.editor(for: id))
+        #expect(sharing.namePlaceholder == "Studio Mac")
+        sharing.useDetectedTailRemote = false
+        fixture.computer = try #require(await sharing.save())
+        #expect(fixture.computer.name.isEmpty && library.items.first?.name == "Studio Mac")
+        #expect(fixture.makeModel().title == "Studio Mac")
+
+        let moved = try #require(library.editor(for: id))
+        moved.address = "office-mac"
+        #expect(moved.namePlaceholder == "office-mac")
+        await moved.lookUpComputer()
+        moved.useDetectedTailRemote = true
+        fixture.computer = try #require(await moved.save())
+        let office = fixture.makeModel()
+        #expect(office.computer.host == "office-mac.tail1234.ts.net")
+        #expect(office.title == "office-mac" && office.computer.displayName == "office-mac")
+        #expect(fixture.computer.name.isEmpty && library.items.first?.name == "office-mac")
+    }
+
     @MainActor @Test func filesUseTheSSHAccountAtTheFullMacName() async throws {
         var fixture = try savedMac("studio-mac")
         let library = macLibrary(fixture)

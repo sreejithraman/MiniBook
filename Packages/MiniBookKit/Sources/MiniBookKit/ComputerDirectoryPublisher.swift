@@ -5,16 +5,18 @@ public import Foundation
 
 extension ComputerRepository {
     /// The saved computers as the system sees them, in the library's order: each by the name the
-    /// library shows, which for a computer without one is its address.
+    /// library shows (``ComputerName``).
     public func directory() throws -> ComputerDirectory {
         // From the stored models, as a record would load the thumbnail from disk too.
-        try ComputerDirectory(fetchAll().compactMap { computer in
-            computer.configuration.map {
-                ComputerSummary(
-                    id: $0.id, name: $0.displayName, kind: $0.chosenKind ?? computer.kindRaw.flatMap(ComputerKind.init(rawValue:)),
-                    color: $0.chosenColor?.color ?? accent($0.id), lastConnected: computer.lastConnected
-                )
-            }
+        let saved = try fetchAll().compactMap { computer in computer.configuration.map { (computer: computer, configuration: $0) } }
+        let names = ComputerName.shown(for: saved.map { ($0.configuration, $0.computer.learnedName) })
+        return ComputerDirectory(zip(saved, names).map { saved, name in
+            let (computer, configuration) = saved
+            return ComputerSummary(
+                id: configuration.id, name: name,
+                kind: configuration.chosenKind ?? computer.kindRaw.flatMap(ComputerKind.init(rawValue:)),
+                color: configuration.chosenColor?.color ?? accent(configuration.id), lastConnected: computer.lastConnected
+            )
         })
     }
 }

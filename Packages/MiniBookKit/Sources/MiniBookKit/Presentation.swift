@@ -140,17 +140,17 @@ extension ConnectionFailure {
         case .unreachable(let host, let detail) where host.isEmpty:
             String(localized: "The computer didn’t respond. Check that it’s awake, on the network, and has Screen Sharing turned on.\(Self.suffix(detail))", bundle: #bundle)
         case .unreachable(let host, let detail):
-            String(localized: "“\(host)” didn’t respond. Check that it’s awake, on the network, and has Screen Sharing turned on.\(Self.suffix(detail))", bundle: #bundle)
+            String(localized: "“\(host.shownAsAddress)” didn’t respond. Check that it’s awake, on the network, and has Screen Sharing turned on.\(Self.suffix(detail))", bundle: #bundle)
         case .closed(let host):
             ConnectionFailure.unreachable(host: host, detail: String(localized: "The Mac closed the connection.", bundle: #bundle)).message
         case .refused(let host) where host.isEmpty:
             String(localized: "The computer refused the connection. Check that Screen Sharing is turned on.", bundle: #bundle)
         case .refused(let host):
-            String(localized: "“\(host)” refused the connection. Check that Screen Sharing is turned on.", bundle: #bundle)
+            String(localized: "“\(host.shownAsAddress)” refused the connection. Check that Screen Sharing is turned on.", bundle: #bundle)
         case .closedUnanswered(let host) where host.isEmpty:
             String(localized: "The computer closed the connection without showing its screen. Its display may be off. Press a key on the computer, then try again.", bundle: #bundle)
         case .closedUnanswered(let host):
-            String(localized: "“\(host)” closed the connection without showing its screen. Its display may be off. Press a key on the computer, then try again.", bundle: #bundle)
+            String(localized: "“\(host.shownAsAddress)” closed the connection without showing its screen. Its display may be off. Press a key on the computer, then try again.", bundle: #bundle)
         case .timedOut(let phase):
             phase.timedOutMessage
         case .authenticationFailed(let detail):
@@ -158,7 +158,7 @@ extension ConnectionFailure {
         case .permissionDenied(let detail):
             detail ?? String(localized: "This account isn’t allowed to share the computer’s screen.", bundle: #bundle)
         case .hostKeyRejected(let host):
-            String(localized: "The connection was stopped because the identity of “\(host)” wasn’t trusted.", bundle: #bundle)
+            String(localized: "The connection was stopped because the identity of “\(host.shownAsAddress)” wasn’t trusted.", bundle: #bundle)
         case .localNetworkDenied:
             Self.localNetworkMessage
         case .tunnelFailed(let detail) where detail.isEmpty, .tunnelServerUnreachable(let detail) where detail.isEmpty:

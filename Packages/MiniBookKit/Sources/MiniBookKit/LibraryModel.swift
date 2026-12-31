@@ -21,6 +21,8 @@ public final class LibraryModel {
     /// A saved computer as the grid shows it.
     public struct Item: Identifiable, Sendable, Hashable {
         public var record: ComputerRecord
+        /// What to call it; see ``ComputerRepository/shownName(of:learned:)``.
+        public var name: String
         /// Seen on the network by the current discovery pass.
         public var isOnline: Bool
         /// A session with this computer is open.
@@ -30,6 +32,8 @@ public final class LibraryModel {
 
         public var id: UUID { record.id }
         public var configuration: ComputerConfiguration { record.configuration }
+        /// ``name`` ends in the address, as another computer goes by the same name.
+        public var hasAddressInName: Bool { name != configuration.name(learned: record.learnedName) }
     }
 
     public private(set) var records: [ComputerRecord] = []
@@ -67,10 +71,11 @@ public final class LibraryModel {
 
     public var items: [Item] {
         let nearby = Set(found.flatMap(\.matchKeys))
-        return records.map {
+        let names = ComputerName.shown(for: records.map { ($0.configuration, $0.learnedName) })
+        return zip(records, names).map { record, name in
             Item(
-                record: $0, isOnline: !nearby.isDisjoint(with: $0.matchKeys), isActive: activeComputerIDs.contains($0.id),
-                color: $0.configuration.chosenColor?.color ?? accents[$0.id]
+                record: record, name: name, isOnline: !nearby.isDisjoint(with: record.matchKeys), isActive: activeComputerIDs.contains(record.id),
+                color: record.configuration.chosenColor?.color ?? accents[record.id]
             )
         }
     }
@@ -82,7 +87,7 @@ public final class LibraryModel {
     public func reload() {
         records = repository.records()
         accents = records.reduce(into: [:]) { $0[$1.id] = repository.accent($1.id) }
-        learnKinds()
+        learnFromNearby()
     }
 
     public func delete(_ id: UUID) {
@@ -98,7 +103,7 @@ public final class LibraryModel {
         guard let record = repository.record(id: id) else { return }
         var copy = record.configuration
         copy.id = UUID()
-        copy.name = String(localized: "\(copy.displayName) Copy", bundle: #bundle)
+        copy.name = String(localized: "\(repository.shownName(of: record.configuration)) Copy", bundle: #bundle)
         repository.save(copy, now: clock.now)
         repository.setKind(record.kind, id: copy.id)
         reload()
@@ -117,7 +122,7 @@ public final class LibraryModel {
 
     public func editor(for id: UUID) -> ComputerEditorModel? {
         guard let record = repository.record(id: id) else { return nil }
-        return makeEditor(record.configuration, kind: record.kind, isNew: false)
+        return makeEditor(record.configuration, kind: record.kind, learnedName: record.learnedName, isNew: false)
     }
 
     public func editorForNewComputer() -> ComputerEditorModel {
@@ -126,7 +131,7 @@ public final class LibraryModel {
 
     /// An editor pre-filled from a machine found on the network.
     public func editor(for discovered: DiscoveredComputer) -> ComputerEditorModel {
-        makeEditor(Self.configuration(for: discovered), kind: discovered.kind, isNew: true)
+        makeEditor(Self.configuration(for: discovered), kind: discovered.kind, learnedName: discovered.advertisedName, isNew: true)
     }
 
     /// Saves a discovered machine as it is and returns its configuration, for "connect now".
@@ -135,28 +140,28 @@ public final class LibraryModel {
         let configuration = Self.configuration(for: discovered)
         repository.save(configuration, now: clock.now)
         repository.setKind(discovered.kind, id: configuration.id)
+        if let name = discovered.advertisedName { repository.learnName(name, id: configuration.id) }
         reload()
         return configuration
     }
 
     /// A configuration for connecting to a found machine without saving it first. The sign-in sheet
-    /// offers to save it; until then it stays out of the library.
+    /// offers to save it; until then it stays out of the library. The name it advertises isn't part of it.
     public func unsavedConfiguration(for discovered: DiscoveredComputer) -> ComputerConfiguration {
         Self.configuration(for: discovered)
     }
 
     private static func configuration(for discovered: DiscoveredComputer) -> ComputerConfiguration {
         ComputerConfiguration(
-            name: discovered.name,
             host: discovered.host,
             port: discovered.port == 5900 ? nil : discovered.port,
             backendID: discovered.backendID
         )
     }
 
-    private func makeEditor(_ configuration: ComputerConfiguration, kind: ComputerKind? = nil, isNew: Bool) -> ComputerEditorModel {
+    private func makeEditor(_ configuration: ComputerConfiguration, kind: ComputerKind? = nil, learnedName: String? = nil, isNew: Bool) -> ComputerEditorModel {
         ComputerEditorModel(
-            configuration: configuration, kind: kind, isNew: isNew, repository: repository, secrets: secrets, clock: clock, owner: owner, network: network
+            configuration: configuration, kind: kind, learnedName: learnedName, isNew: isNew, repository: repository, secrets: secrets, clock: clock, owner: owner, network: network
         ) { [weak self] in
             self?.reload()
             self?.onEdited?()
@@ -190,7 +195,7 @@ public final class LibraryModel {
                 switch event {
                 case .results(let computers):
                     self.found = computers
-                    self.learnKinds()
+                    self.learnFromNearby()
                 case .permissionDenied:
                     self.found = []
                     self.discoveryState = .denied
@@ -223,8 +228,9 @@ public final class LibraryModel {
     }
 
     /// What the Macs nearby say about saved computers. The machine at a computer's address speaks
-    /// for it over one that only goes by its name; the repository decides what either may change.
-    private func learnKinds() {
+    /// for it over one that only goes by its name; the repository decides what either may change. Only the
+    /// one at its address says what it is called.
+    private func learnFromNearby() {
         for index in records.indices {
             let keys = records[index].matchKeys
             let matches = found.filter { !$0.matchKeys.isDisjoint(with: keys) }
@@ -234,6 +240,10 @@ public final class LibraryModel {
                 }
             }
             let (match, isAtItsAddress) = atItsAddress.isEmpty ? (Self.only(matches), false) : (Self.only(atItsAddress), true)
+            if isAtItsAddress, let name = match?.advertisedName {
+                repository.learnName(name, id: records[index].id)
+                records[index].advertisedName = name
+            }
             guard let seen = match?.kind else { continue }
             let kind = repository.learnKind(seen, id: records[index].id, atItsAddress: isAtItsAddress)
             if kind != records[index].kind { records[index].kind = kind }

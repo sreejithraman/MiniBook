@@ -18,8 +18,8 @@ final class ComputerKindTests: XCTestCase {
         assertValue(of: app.buttons["computer-Mac mini"], startsWith: "Mac mini, Connected 1 day ago")
         // A plain VNC server says nothing about the machine behind it.
         assertValue(of: app.buttons["computer-Build Server"], startsWith: "Connected 6 days ago")
-        // A Mac seen nearby says which Mac it is, also for one never connected to.
-        let laptop = app.buttons["computer-jamies-macbook-air.local"]
+        // A Mac seen nearby says which Mac it is, also for one never connected to, and what it is called.
+        let laptop = app.buttons["computer-Jamie’s MacBook Air"].waitToExist()
         XCTAssertTrue(laptop.waitForValue(containing: "MacBook", timeout: 10), "got “\(laptop.value as? String ?? "")”")
         XCTAssertEqual(app.buttons["discovered-Kitchen iMac"].waitToExist().value as? String, "iMac")
     }

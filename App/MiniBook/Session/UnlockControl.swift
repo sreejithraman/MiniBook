@@ -32,7 +32,8 @@ struct UnlockControl: View {
                 .padding(.vertical, 6)
         }
         .buttonStyle(.glass)
-        .accessibilityHint("Types the password for “\(session.title)”.")
+        .accessibilityLabel(session.asked.label(offer.spokenTitle))
+        .accessibilityHint("Types the password for “\(session.asked.name)”.")
         .accessibilityIdentifier("unlock-offer")
     }
 }
@@ -84,8 +85,8 @@ private struct PasswordChoices: View {
     private var own: some View {
         // Without the symbol of Face ID, which reads as an emoji this small. VoiceOver says it.
         button(Text(offer.title), identifier: "unlock-offer") { session.answerUnlockOffer(offer) }
-            .accessibilityLabel(offer.spokenTitle)
-            .accessibilityHint("Types the password for “\(session.title)”.")
+            .accessibilityLabel(session.asked.label(offer.spokenTitle))
+            .accessibilityHint("Types the password for “\(session.asked.name)”.")
     }
 
     private func other(_ title: Text) -> some View {
