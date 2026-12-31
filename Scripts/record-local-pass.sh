@@ -183,4 +183,4 @@ restart_test() {
         fi
     fi
 }
-restart_test || fail "the pass is recorded, but it is unclear how Build is doing. If its job test failed, re-run that by hand"
+restart_test || fail "the pass is recorded, but it is unclear how Build is doing. If the pull request is ready and the job test failed in its newest Build, re-run that by hand"
