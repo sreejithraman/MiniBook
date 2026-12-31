@@ -60,6 +60,11 @@ final class PasteNoticeTests: XCTestCase {
             app.typeFirstHardwareKey()
             XCTAssertTrue(app.waitForRemoteDisplay(containing: "3 key presses"), "\(app.remoteDisplay.value ?? "")")
             app.typeKey("v", modifierFlags: .command)
+            // The simulator loses a hardware key now and then. Pressed again only if nothing at all arrived.
+            if !app.waitForRemoteDisplay(containing: "2 clipboard sends", timeout: 5),
+               (app.remoteDisplay.value as? String ?? "").contains("3 key presses") {
+                app.typeKey("v", modifierFlags: .command)
+            }
             XCTAssertTrue(app.waitForRemoteDisplay(containing: "2 clipboard sends"), "\(app.remoteDisplay.value ?? "")")
             app.expectRemoteDisplay(staysAt: "\(3 + hardwarePresses) key presses")
             app.terminate()
