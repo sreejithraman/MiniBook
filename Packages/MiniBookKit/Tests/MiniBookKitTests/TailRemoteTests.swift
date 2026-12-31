@@ -113,12 +113,12 @@ import Testing
             )
         }
         let editor = open()
+        editor.awayAddress = "studio-mac.tail1234.ts.net"
         await editor.lookUpComputer()
         editor.configuration.username = "alex"
         editor.password = "entered"
         editor.portText = "5902"
         editor.wakeAddressText = "3c:22:fb:5d:9a:10"
-        editor.awayAddress = "away.example.ts.net"
         editor.configuration.tunnel.isEnabled = true
         editor.configuration.tunnel.host = "jump.local"
         editor.tunnelPassword = "tunnel"
@@ -142,7 +142,7 @@ import Testing
         edit.useDetectedTailRemote = false
         #expect(!edit.isTailRemote && edit.address == "studio-mac" && edit.portText == "5902")
         #expect(edit.configuration.username == "alex" && edit.password == "entered")
-        #expect(edit.awayAddress == "away.example.ts.net" && edit.tunnelPassword == "tunnel")
+        #expect(edit.awayAddress == "studio-mac.tail1234.ts.net" && edit.tunnelPassword == "tunnel")
         #expect(edit.isTunnelEnabled && edit.configuration.tunnel.host == "jump.local" && edit.tunnelPortText == "2200")
         #expect(edit.configuration.quality == .full && edit.configuration.display == .fitToDevice)
         let sharing = try #require(await edit.save())
@@ -323,6 +323,12 @@ import Testing
         let oldKey = SecretKey.sshPassword(for: fixture.computer, server: Endpoint(host: a, port: 22))
         try fixture.secrets.setSecret("previous", for: oldKey)
         let edit = try #require(library.editor(for: id))
+        if away {
+            edit.address = b
+            #expect(!edit.isTailRemote && edit.resolved().connection.host == b)
+            edit.address = "studio.local"
+            #expect(edit.isTailRemote && edit.resolved().connection.host == a)
+        }
         edit.useDetectedTailRemote = false
         if away { edit.awayAddress = b } else { edit.address = b }
         await edit.lookUpComputer()
@@ -354,6 +360,213 @@ import Testing
             return model.files.isSignedIn
         }
         #expect(connector.logins.map { ($0.address ?? $0.server).host } == [b])
+    }
+
+    @MainActor private func chooseDirect(_ library: LibraryModel, _ id: UUID) async throws -> ComputerConfiguration {
+        let editor = try #require(library.editor(for: id))
+        await editor.lookUpComputer()
+        editor.useDetectedTailRemote = true
+        return try #require(await editor.save())
+    }
+
+    @MainActor @Test(arguments: ["kitchen.local", "second.tail1234.ts.net"])
+    func changingThePrimaryInvalidatesAnAwayChoice(_ replacement: String) async throws {
+        let a = "first.tail1234.ts.net"
+        var fixture = try savedMac("studio.local", away: a)
+        let library = macLibrary(fixture)
+        let id = fixture.computer.id
+        #expect(try await chooseDirect(library, id).connection.host == a)
+        let edit = try #require(library.editor(for: id))
+        let stale = try #require(library.editor(for: id))
+        edit.address = replacement
+        #expect(!edit.isTailRemote && edit.changedTailRemoteAddress)
+        #expect(edit.resolved().connection.host == replacement)
+        _ = try #require(await edit.save())
+        stale.configuration.username = "other"
+        _ = try #require(await stale.save())
+        fixture.computer = try #require(fixture.repository.record(id: id)?.configuration)
+        #expect(fixture.computer.directTailRemoteHost == nil && fixture.computer.prefersTailRemote == nil)
+        #expect(fixture.computer.connection.host == replacement)
+        fixture.backend = RecordingBackend([tailRemoteScenario()])
+        let session = try await fixture.connectedModel()
+        defer { session.disconnect() }
+        #expect(fixture.backend.hosts == [replacement] && fixture.vnc?.hosts.isEmpty == true)
+    }
+
+    @MainActor @Test func aNewPrimaryCanReplaceTheAwayDestination() async throws {
+        var fixture = try savedMac("studio.local", away: "first.tail1234.ts.net")
+        let library = macLibrary(fixture)
+        let id = fixture.computer.id
+        _ = try await chooseDirect(library, id)
+        let edit = try #require(library.editor(for: id))
+        let b = "second.tail1234.ts.net"
+        edit.address = b
+        await edit.lookUpComputer()
+        #expect(edit.showsConnectionMethod && !edit.isTailRemote)
+        edit.useDetectedTailRemote = true
+        fixture.computer = try #require(await edit.save())
+        #expect(fixture.computer.connection.host == b)
+        let session = try await fixture.connectedModel()
+        defer { session.disconnect() }
+        #expect(fixture.vnc?.hosts == [b])
+    }
+
+    @MainActor @Test(arguments: ["direct", "fallback", "omarchy"], [true, false])
+    func undoingAddressTypingRestoresThePendingChoice(method: String, change: Bool) async throws {
+        var fixture = try savedMac("studio-mac")
+        let library = macLibrary(fixture)
+        let id = fixture.computer.id
+        if method == "direct" {
+            _ = try await chooseDirect(library, id)
+        } else {
+            fixture.computer.prefersTailRemote = true
+            fixture.repository.save(fixture.computer, now: fixture.clock.now)
+            if method == "omarchy" { fixture.repository.setKind(.omarchy, id: id) }
+        }
+        let edit = try #require(library.editor(for: id))
+        if change {
+            if method == "omarchy" { edit.configuration.prefersTailRemote = false }
+            else { edit.useDetectedTailRemote = false }
+        }
+        edit.address += "x"
+        #expect(!edit.isTailRemote)
+        edit.address.removeLast()
+        if method != "omarchy" { #expect(edit.isTailRemote == !change) }
+        #expect(edit.resolved().prefersTailRemote == !change)
+        #expect(await edit.save()?.prefersTailRemote == !change)
+    }
+
+    @MainActor @Test(arguments: [true, false], [true, false])
+    func choosingTailRemoteAndEditingThePortOrTunnelMergeInEitherOrder(port: Bool, methodFirst: Bool) async throws {
+        var fixture = try savedMac("studio-mac")
+        let library = macLibrary(fixture)
+        let id = fixture.computer.id
+        let choice = try #require(library.editor(for: id))
+        let settings = try #require(library.editor(for: id))
+        await choice.lookUpComputer()
+        await settings.lookUpComputer()
+        choice.useDetectedTailRemote = true
+        if port { settings.portText = "5901" } else { settings.configuration.tunnel.isEnabled = true }
+        for form in methodFirst ? [choice, settings] : [settings, choice] { _ = try #require(await form.save()) }
+        fixture.computer = try #require(fixture.repository.record(id: id)?.configuration)
+        #expect(port ? fixture.computer.port == 5901 : fixture.computer.tunnel.isEnabled)
+        try #require(fixture.computer.connection.backendID == BackendID.tailRemote)
+        let session = try await fixture.connectedModel()
+        defer { session.disconnect() }
+        #expect(fixture.vnc?.hosts == ["studio-mac.tail1234.ts.net"])
+    }
+
+    @MainActor @Test(arguments: ["port", "tunnel", "away"])
+    func aFallbackMacKeepsItsMethodUntilAnAddressChanges(_ setting: String) async throws {
+        let newPair = setting == "away"
+        var fixture = try savedMac("studio-mac.tail1234.ts.net")
+        fixture.computer.prefersTailRemote = true
+        fixture.repository.save(fixture.computer, now: fixture.clock.now)
+        let library = macLibrary(fixture)
+        let edit = try #require(library.editor(for: fixture.computer.id))
+        await edit.lookUpComputer()
+        if newPair {
+            edit.useDetectedTailRemote = false
+            edit.awayAddress = "office.local"
+            await edit.lookUpComputer()
+            edit.useDetectedTailRemote = true
+        } else if setting == "port" {
+            edit.address += ":5901"
+        } else {
+            edit.configuration.tunnel.isEnabled = true
+            edit.configuration.tunnel.host = "jump.local"
+        }
+        #expect(edit.isTailRemote && edit.usesScreenSharingFallback == !newPair)
+        let shown = edit.resolved()
+        fixture.computer = try #require(await edit.save())
+        #expect(fixture.computer == shown && fixture.computer.prefersTailRemote == true)
+        let reopened = try #require(library.editor(for: fixture.computer.id))
+        #expect(reopened.isTailRemote && reopened.usesScreenSharingFallback == !newPair)
+        if newPair { fixture.network = .quiet }
+        let session = try await fixture.connectedModel()
+        defer { session.disconnect() }
+        #expect(fixture.vnc?.hosts == ["studio-mac.tail1234.ts.net"])
+    }
+
+    @MainActor @Test func leavingScreenSharingSelectedForANewPairAnswersForThatPair() async throws {
+        var fixture = try savedMac("studio-mac")
+        fixture.computer.prefersTailRemote = false
+        fixture.repository.save(fixture.computer, now: fixture.clock.now)
+        let editor = try #require(macLibrary(fixture).editor(for: fixture.computer.id))
+        editor.address = "second.tail1234.ts.net"
+        await editor.lookUpComputer()
+        #expect(editor.showsConnectionMethod && !editor.isTailRemote)
+        let shown = editor.resolved()
+        #expect(shown.prefersTailRemote == false)
+        #expect(await editor.save() == shown)
+    }
+
+    @MainActor @Test func aPastedTailRemoteAddressStartsWithNoLogin() async throws {
+        let fixture = try savedMac("studio.local")
+        let add = macLibrary(fixture).editorForNewComputer()
+        add.address = "studio.local"
+        add.awayAddress = "first.tail1234.ts.net"
+        await add.lookUpComputer()
+        add.useDetectedTailRemote = true
+        add.useDetectedTailRemote = false
+        add.configuration.username = "demo"
+        add.configuration.tunnel.host = "jump.local"
+        add.configuration.tunnel.username = "alex"
+        add.password = "desktop"
+        add.tunnelPassword = "entered"
+        add.address = "https://second.tail1234.ts.net:7443"
+        #expect(add.isTailRemote && !add.showsConnectionMethod && add.showsTailRemoteAddressWarning)
+        #expect(!add.canSave && add.addressProblem != nil)
+        #expect(await add.save() == nil)
+        add.password = ""
+        #expect(!add.canSave && add.addressProblem != nil)
+        add.tunnelPassword = ""
+        let url = try #require(await add.save())
+        #expect(url.backendID == BackendID.tailRemote && url.host == "second.tail1234.ts.net")
+        #expect(url.username.isEmpty && url.tunnel == .init() && url.awayHost.isEmpty)
+        #expect(url.prefersTailRemote == nil && url.directTailRemoteHost == nil)
+        #expect(url.passwordKeys.allSatisfy { !fixture.secrets.hasSecret(for: $0) })
+    }
+
+    @MainActor @Test(arguments: [true, false]) func anOmarchyPortStaysExplicit(commit: Bool) async throws {
+        let edit = try newEditor("desk:5900")
+        if commit { edit.commitAddress() }
+        await edit.lookUpComputer()
+        #expect(!edit.canChooseTailRemote)
+        let saved = try #require(await edit.save())
+        #expect(saved.backendID == BackendID.appleScreenSharing && saved.port == 5900)
+    }
+
+    @MainActor @Test func observingOmarchyKeepsTheFoundMethod() async throws {
+        let edit = try newEditor("desk")
+        await edit.lookUpComputer()
+        edit.configuration.observeOnly = true
+        #expect(edit.isTailRemote)
+        #expect(await edit.save()?.backendID == BackendID.tailRemote)
+    }
+
+    @MainActor @Test func aVNCRecordCannotOfferAnInactiveMacMethod() async throws {
+        let fixture = try savedMac("studio-mac")
+        let library = macLibrary(fixture)
+        let id = fixture.computer.id
+        var saved = try await chooseDirect(library, id)
+        saved.prefersTailRemote = false
+        saved.backendID = BackendID.vnc
+        fixture.repository.save(saved, now: fixture.clock.now)
+        let edit = try #require(library.editor(for: id))
+        #expect(!edit.showsConnectionMethod && !edit.canChooseTailRemote)
+        edit.useDetectedTailRemote = true
+        #expect(!edit.isTailRemote && edit.resolved().connection.backendID == BackendID.vnc)
+    }
+
+    @MainActor @Test(arguments: [5900, 5901]) func anAwayPortIsNeverChecked(_ port: Int) async throws {
+        let edit = try newEditor("studio.local") { _ in
+            Issue.record("Checked an away address with an explicit port")
+            return true
+        }
+        edit.awayAddress = "desk.example.ts.net:\(port)"
+        await edit.lookUpComputer()
+        #expect(!edit.canChooseTailRemote)
     }
 
     @MainActor @Test func anotherWindowCannotRestoreThePreviousMac() async throws {
@@ -524,14 +737,23 @@ import Testing
         #expect(restored.host == "desk.example.ts.net" && restored.username == "alex" && restored.quality == .full)
     }
 
-    @MainActor @Test func anOlderBetaReadsTheSameMacAndItsOwnLogin() async throws {
-        struct OlderMac: Codable {
+    @MainActor @Test func theOlderRequiredFieldsDescribeTheSameScreenSharingLogin() async throws {
+        struct OlderMac: Decodable {
+            struct Tunnel: Decodable {
+                let isEnabled: Bool
+                let host: String
+                let port: UInt16
+                let username: String
+            }
             let id: UUID
+            let name: String
+            let mode, quality, display: String
+            let audioEnabled, clipboardEnabled, observeOnly, isDemo: Bool
             let host: String
             let port: UInt16?
             let username: String
             let backendID: String
-            let tunnel: ComputerConfiguration.Tunnel
+            let tunnel: Tunnel
         }
         let fixture = try savedMac("studio-mac")
         let editor = try #require(macLibrary(fixture).editor(for: fixture.computer.id))
@@ -547,7 +769,8 @@ import Testing
         var sharing = ComputerConfiguration(host: older.host, username: older.username)
         sharing.id = older.id
         sharing.port = older.port
-        sharing.tunnel = older.tunnel
+        #expect(!older.tunnel.isEnabled && older.tunnel.host.isEmpty && older.port == nil)
+        #expect(older.id == fixture.computer.id)
         #expect(try fixture.secrets.secret(for: .remoteDesktopPassword(for: sharing)) == "desktop")
         let reopened = try JSONDecoder().decode(ComputerConfiguration.self, from: data)
         #expect(reopened == saved && reopened.connection.host == "studio-mac.tail1234.ts.net")

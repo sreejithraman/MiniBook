@@ -794,8 +794,8 @@ public final class SessionModel: Identifiable {
         guard connectTask == nil, session == nil, tailRemoteOffer == nil else { return }
         owesConnectionFeedback = true
         let network = dependencies.network
-        guard let kind, let candidate = computer.tailRemoteCandidate,
-              let saved = savedComputer, saved.tailRemoteCandidate == candidate,
+        guard let kind, let candidate = computer.tailRemoteCandidate(for: kind),
+              let saved = savedComputer, saved.addresses == computer.addresses, saved.tailRemoteCandidate(for: kind) == candidate,
               saved.prefersTailRemote != false, network.hasTailscaleAddress() else {
             return beginConnecting(reconnectAttempt: nil)
         }
@@ -812,7 +812,7 @@ public final class SessionModel: Identifiable {
                 guard let result = await network.checkTailRemote(candidate, control: control),
                       result.kind?.isMac == kind.isMac, let repository,
                       let current = repository.record(id: id)?.configuration,
-                      current.tailRemoteCandidate == candidate, current.prefersTailRemote == nil,
+                      current.addresses == saved.addresses, current.tailRemoteCandidate == candidate, current.prefersTailRemote == nil,
                       current.observeOnly == !control else { return }
                 repository.tailRemoteOffers[id] = .init(isMac: kind.isMac, control: control)
             }
@@ -823,7 +823,7 @@ public final class SessionModel: Identifiable {
             guard let self, !Task.isCancelled else { return }
             connectTask = nil
             guard let result, result.kind?.isMac == kind.isMac, let current = savedComputer,
-                  current.tailRemoteCandidate == candidate, current.prefersTailRemote != false else {
+                  current.addresses == saved.addresses, current.tailRemoteCandidate(for: kind) == candidate, current.prefersTailRemote != false else {
                 return beginConnecting(reconnectAttempt: nil)
             }
             if current.prefersTailRemote == true {
@@ -837,7 +837,7 @@ public final class SessionModel: Identifiable {
     public func chooseTailRemote(_ useTailRemote: Bool) {
         guard tailRemoteOffer != nil else { return }
         tailRemoteOffer = nil
-        guard var saved = savedComputer, saved.tailRemoteCandidate == computer.tailRemoteCandidate, saved.prefersTailRemote == nil else {
+        guard var saved = savedComputer, saved.addresses == computer.addresses, saved.tailRemoteCandidate == computer.tailRemoteCandidate, saved.prefersTailRemote == nil else {
             return disconnect()
         }
         dependencies.repository?.tailRemoteOffers[saved.id] = nil

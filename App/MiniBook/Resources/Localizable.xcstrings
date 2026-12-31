@@ -608,7 +608,7 @@
     "Switch Apps" : {},
     "Switch Workspaces" : {},
     "Switches between touching the screen directly and using it as a trackpad" : {},
-    "Screen Sharing is selected. MiniBook couldn’t confirm TailRemote at this address." : {},
+    "Screen Sharing is selected. MiniBook needs to check TailRemote for the new address." : {},
     "TailRemote connects over Tailscale without your Mac password." : {},
     "TailRemote for Mac" : {},
     "TailRemote for Omarchy" : {},

@@ -54,28 +54,33 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
     public var backendID: String
     /// For a saved Screen Sharing or WayShare computer, nil until the user has chosen between it and TailRemote.
     public var prefersTailRemote: Bool?
-    /// A direct TailRemote choice has its own endpoint. Without one, a preference uses
-    /// discovery on each opening and falls back to the saved Screen Sharing connection.
+    struct Addresses: Sendable, Hashable, Codable {
+        let host, away: String
+    }
+    var addresses: Addresses { Addresses(host: host, away: awayHost) }
+
     struct TailRemoteEndpoint: Sendable, Hashable, Codable {
-        let source: String
+        let addresses: Addresses
         let host: String
     }
     var tailRemoteEndpoint: TailRemoteEndpoint?
-    func hasAddress(_ source: String) -> Bool {
-        !source.isEmpty && (source == host || source == awayHost)
+    private var choice: (Bool?, TailRemoteEndpoint?) {
+        get { (prefersTailRemote, tailRemoteEndpoint) }
+        set { (prefersTailRemote, tailRemoteEndpoint) = newValue }
     }
 
     var directTailRemoteHost: String? {
-        guard let endpoint = tailRemoteEndpoint, hasAddress(endpoint.source) else { return nil }
-        return endpoint.host
+        guard backendID == BackendID.appleScreenSharing, tailRemoteEndpoint?.addresses == addresses else { return nil }
+        return tailRemoteEndpoint?.host
     }
 
-    /// A stale endpoint must never turn a direct choice into a preference with fallback.
-    mutating func discardMovedTailRemote() {
-        if tailRemoteEndpoint != nil && directTailRemoteHost == nil {
-            tailRemoteEndpoint = nil
-            prefersTailRemote = nil
-        }
+    /// Project the choice onto the form's addresses without changing it while someone types.
+    func at(_ pair: Addresses) -> Self {
+        guard pair != addresses else { return self }
+        var copy = self
+        (copy.host, copy.awayHost) = (pair.host, pair.away)
+        copy.choice = (nil, nil)
+        return copy
     }
 
     var tailRemoteFitsDisplay: Bool?
@@ -168,6 +173,7 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
         func take<Value: Equatable>(_ setting: WritableKeyPath<ComputerConfiguration, Value>) {
             if edited[keyPath: setting] != opened[keyPath: setting] { self[keyPath: setting] = edited[keyPath: setting] }
         }
+        let latest = self
         take(\.name)
         if (edited.host, edited.port) != (opened.host, opened.port) { (host, port) = (edited.host, edited.port) }
         take(\.backendID)
@@ -189,17 +195,11 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
         take(\.passwordProtection.requiresUserPresence)
         take(\.passwordProtection.includedInBackups)
         take(\.awayAddress)
-        let sameRoute = remoteDesktopRoute == edited.remoteDesktopRoute && awayHost == edited.awayHost
-        if sameRoute {
-            take(\.tailRemoteEndpoint)
-            if edited.prefersTailRemote != opened.prefersTailRemote {
-                prefersTailRemote = edited.prefersTailRemote
-            } else if tailRemoteEndpoint == nil,
-                      edited.remoteDesktopRoute != opened.remoteDesktopRoute || edited.awayHost != opened.awayHost {
-                prefersTailRemote = nil
-            }
-        }
-        discardMovedTailRemote()
+        let saved = latest.at(addresses)
+        // Leaving the default selected answers only a question that's still open.
+        let defaultOnly = opened.at(addresses).prefersTailRemote == nil && edited.prefersTailRemote == false && edited.tailRemoteEndpoint == nil
+        let accept = defaultOnly ? saved.prefersTailRemote == nil : edited.choice != opened.choice
+        choice = addresses == edited.addresses && accept ? edited.choice : saved.choice
         take(\.tailRemoteFitsDisplay)
         take(\.tailRemoteDataSaver)
         take(\.wakeOnLAN)
@@ -273,16 +273,18 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
     /// Settings for opening the desktop. A saved preference with fallback still needs
     /// the availability check in SessionModel before it can use TailRemote.
     public var connection: Self {
-        guard backendID == BackendID.appleScreenSharing, prefersTailRemote == true, let directTailRemoteHost else { return self }
+        guard prefersTailRemote == true, let directTailRemoteHost else { return self }
         var result = usingTailRemote(on: directTailRemoteHost)
         result.name = displayName
         result.wakeAddress = nil
         return result
     }
 
-    var tailRemoteCandidate: String? {
-        guard backendID == BackendID.appleScreenSharing, !isDemo, !tunnel.isEnabled, tailRemoteEndpoint == nil,
-              port == nil || port == 5900 else { return nil }
+    var tailRemoteCandidate: String? { tailRemoteCandidate(for: nil) }
+
+    func tailRemoteCandidate(for kind: ComputerKind?) -> String? {
+        guard backendID == BackendID.appleScreenSharing, !isDemo, tailRemoteEndpoint == nil,
+              (kind?.isMac == true && prefersTailRemote == true) || (!tunnel.isEnabled && (port == nil || port == 5900)) else { return nil }
         return tailRemoteAddress
     }
 

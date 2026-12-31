@@ -193,13 +193,14 @@ struct ComputerEditorView: View {
                     }
                     .pickerStyle(.menu)
                     .labelsHidden()
+                    .accessibilityValue(model.isTailRemote ? Text(verbatim: "TailRemote") : Text("Screen Sharing"))
                     .accessibilityIdentifier("connection-method")
                 }
                 if !model.isTailRemote, let problem = model.screenSharingProblem {
                     Text(problem).foregroundStyle(Color.errorText)
                 }
             } else if model.changedTailRemoteAddress {
-                Text("Screen Sharing is selected. MiniBook couldn’t confirm TailRemote at this address.")
+                Text("Screen Sharing is selected. MiniBook needs to check TailRemote for the new address.")
                     .foregroundStyle(Color.supportingText)
             } else if model.canChooseTailRemote {
                 Toggle("Use TailRemote", isOn: $model.useDetectedTailRemote)

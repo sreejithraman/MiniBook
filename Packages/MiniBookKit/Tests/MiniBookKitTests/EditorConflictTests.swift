@@ -324,7 +324,7 @@ import Testing
             { $0.clipboardEnabled = false }, { $0.observeOnly = true }, { $0.prefersRetina = false }, { $0.hasSecondaryDisplay = true },
             { $0.passwordProtection.requiresUserPresence = true }, { $0.passwordProtection.includedInBackups = false }, { $0.awayHost = "away.local" }, { $0.removeWakeAddress() }, { $0.chosenKind = .iMac }, { $0.chosenColor = .pink },
             { $0.tunnel.isEnabled = true }, { $0.tunnel.host = "edited" }, { $0.tunnel.port = 2222 }, { $0.tunnel.username = "edited" },
-            { $0.tailRemoteEndpoint = .init(source: $0.host, host: "desk.example.ts.net") }, { $0.tailRemoteFitsDisplay = true }, { $0.tailRemoteDataSaver = true },
+            { $0.tailRemoteEndpoint = .init(addresses: $0.addresses, host: "desk.example.ts.net") }, { $0.tailRemoteFitsDisplay = true }, { $0.tailRemoteDataSaver = true },
             { $0.tunnel.keyName = "Edited" }, { $0.wasOfferedOwnerCheck = true }, { $0.prefersTailRemote = true },
         ]
         let opened = ComputerConfiguration(name: "Studio", host: "studio-mac.local")
@@ -359,7 +359,7 @@ import Testing
                 expected.prefersTailRemote = all.prefersTailRemote
                 expected.tailRemoteEndpoint = all.tailRemoteEndpoint
             }
-            if edited.host != opened.host || edited.port != opened.port {
+            if edited.addresses != opened.addresses || edited.port != opened.port {
                 expected.prefersTailRemote = nil
                 expected.tailRemoteEndpoint = nil
             }
