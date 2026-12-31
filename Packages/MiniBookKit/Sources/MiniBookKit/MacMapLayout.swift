@@ -20,7 +20,7 @@ public struct MacMapLayout: Sendable, Hashable {
     /// The least size of anything to tap.
     public static let target = 44.0
     /// The least that shows which windows are on a Space.
-    public static let minimumCard = ViewSize(width: 104, height: 66)
+    public static let minimumCard = ViewSize(width: 104, height: 64)
     /// The least of a card with a window's target above its foot.
     static let tappableHeight = 2 * target
     /// The least in view of the page beside this one.

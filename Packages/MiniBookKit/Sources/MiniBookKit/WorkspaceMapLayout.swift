@@ -200,7 +200,9 @@ public struct WorkspaceMapLayout: Sendable, Hashable {
         )
         func fitting(_ length: Double, _ minimum: Double) -> Int { max(1, Int((length + tileSpacing) / (minimum + tileSpacing))) }
         let mostRows = fitting(area.height, minimumTile.height)
-        let mostColumns = isCurrent ? fitting(area.width, minimumTile.width) : 1
+        // The others' are above each other, by name, for as long as they all fit that way.
+        let fittingColumns = fitting(area.width, minimumTile.width)
+        let mostColumns = isCurrent ? fittingColumns : min(fittingColumns, max(1, (count + mostRows - 1) / mostRows))
         let places = min(count, mostRows * mostColumns)
         guard places > 0 else { return Tiles(frames: []) }
         // Side by side first, as Hyprland tiles them.
