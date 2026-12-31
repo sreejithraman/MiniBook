@@ -228,9 +228,6 @@ enum Imaging {
         return context.makeImage()
     }
 
-    /// Identity reserved for the built-in pointer so it shares the cursor texture cache.
-    static let stockArrowID = UInt64.max
-
     /// The arrow drawn when the remote machine has not sent a pointer shape.
     static let stockArrow: CursorImage? = {
         let scale = 2.0
@@ -268,7 +265,6 @@ enum Imaging {
         context.strokePath()
         guard let data = context.data else { return nil }
         return CursorImage(
-            id: stockArrowID,
             pixelSize: PixelSize(width: side, height: side),
             bgraPixels: Data(bytes: data, count: side * side * 4),
             hotspot: PixelPoint(x: 2 * scale, y: 1.5 * scale),

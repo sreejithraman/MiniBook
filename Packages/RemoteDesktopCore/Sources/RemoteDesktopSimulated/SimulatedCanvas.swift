@@ -750,7 +750,6 @@ enum SimulatedCursor {
         context.strokePath()
         guard let data = context.data else { return nil }
         return CursorImage(
-            id: UInt64(side),
             pixelSize: PixelSize(width: side, height: side),
             bgraPixels: Data(bytes: data, count: side * side * 4),
             hotspot: PixelPoint(x: 2 * scale, y: 1 * scale),

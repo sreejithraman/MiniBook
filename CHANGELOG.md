@@ -6,6 +6,7 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.3.0
 
+- Fixed a pointer that could look large, blurry or the wrong shape after reconnecting. Try reconnecting and moving over text, a link and the desktop.
 - When a password field is open on your Mac, MiniBook now offers two choices: Mac Password types the one saved for this
   Mac, and Other… opens a box where you can pick one from Passwords or your password manager above the keyboard, or type
   it. If no password is saved for the Mac, there's one button, Enter Password…. You press Return yourself. If the field
