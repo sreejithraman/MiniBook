@@ -386,7 +386,7 @@ final class StillClock: AppClock {
 extension SessionModel {
     /// A tap on the offer as it is now. The app passes on what its button said.
     func answerUnlockOffer() {
-        if let reason = unlockOffer?.reason { answerUnlockOffer(as: reason) }
+        if let unlockOffer { answerUnlockOffer(unlockOffer) }
     }
 }
 

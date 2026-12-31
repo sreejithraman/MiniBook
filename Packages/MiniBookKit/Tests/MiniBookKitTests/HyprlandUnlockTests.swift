@@ -194,7 +194,8 @@ import Testing
         if then == "silent" { rig.computer.onQuestion.withLock { $0 = { try await Task.sleep(for: .seconds(600)) } } }
         rig.model.answerUnlockOffer()
         try await waitUntil { !rig.model.isAnsweringUnlockOffer }
-        #expect(rig.typed().isEmpty && rig.saved == "tux" && rig.model.banner == nil)
+        #expect(rig.typed().isEmpty && rig.saved == "tux")
+        #expect(rig.model.banner?.title == (["unlocked", "another desktop"].contains(then) ? "Password Not Typed" : nil), "a clear answer is told")
     }
 
     /// Hyprland says that it is locked until the end of the check.

@@ -290,8 +290,8 @@ import Testing
         if then == "unlocked" { #expect(!rig.model.isReturnAwaited) }
     }
 
-    /// It said Fill Password, and that isn't Unlock. The owner is asked meanwhile.
-    @Test func aMacThatLocksAfterFillPasswordWasTappedGetsNoReturn() async throws {
+    /// Mac Password isn't Unlock. That is offered next.
+    @Test func aMacFoundLockedWhenMacPasswordIsTappedOffersUnlock() async throws {
         let rig = try await rig()
         defer { rig.model.disconnect() }
         let mac = rig.computer.mac
@@ -301,9 +301,11 @@ import Testing
         try await waitUntil { rig.model.unlockOffer?.reason == .passwordField }
         mac.change { $0.isLocked = true }
         #expect(rig.model.unlockOffer?.reason == .passwordField, "it hasn't said so yet")
+        rig.model.answerUnlockOffer()
+        try await waitUntil { rig.model.unlockOffer?.reason == .lockScreen }
+        #expect(rig.typed().isEmpty && rig.returns() == 0 && rig.model.banner?.title == "Password Not Typed")
         try await answer(rig)
-        try await wait()
-        #expect(rig.typed() == "demo" && rig.returns() == 0 && rig.model.isReturnAwaited)
+        #expect(rig.typed() == "demo" && rig.returns() == 1)
     }
 
     /// Nobody means it for the lock screen, where it would make the password another one.
@@ -580,14 +582,18 @@ import Testing
     @Test func aTapOnAnOfferThatHasChangedDoesNothing() async throws {
         let rig = try await rig(), model = rig.model
         defer { model.disconnect() }
-        model.answerUnlockOffer(as: .passwordField)
+        var shown = try #require(model.unlockOffer)
+        shown.reason = .passwordField
+        model.answerUnlockOffer(shown)
         try await wait()
         #expect(rig.typed().isEmpty && rig.returns() == 0 && model.unlockOffer?.reason == .lockScreen, "Mac Password is not Unlock")
         rig.computer.mac.change { ($0.isLocked, $0.asksForPassword) = (false, true) }
         try await waitUntil { model.unlockOffer == nil }
         rig.session().simulateNotice(.remoteSecureInput(true))
         try await waitUntil { model.unlockOffer?.reason == .passwordField }
-        model.answerUnlockOffer(as: .lockScreen)
+        shown = try #require(model.unlockOffer)
+        shown.reason = .lockScreen
+        model.answerUnlockOffer(shown)
         try await wait()
         #expect(rig.typed().isEmpty && rig.returns() == 0 && model.unlockOffer?.reason == .passwordField, "Unlock is not for an app")
     }

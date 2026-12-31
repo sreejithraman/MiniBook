@@ -4,7 +4,7 @@
 import Foundation
 
 /// The session's offer to type a password while the remote machine asks for one: the computer's own, or in a
-/// password field also another. See ``SessionModel/setPasswordEntryPresented(_:)`` for that.
+/// password field also another. See ``SessionModel/enterPassword(for:)`` for that.
 /// See ``SessionModel/unlockOffer``.
 public struct UnlockOffer: Sendable, Hashable {
     public enum Reason: Sendable, Hashable {
@@ -21,12 +21,19 @@ public struct UnlockOffer: Sendable, Hashable {
     public var hasLoginPassword: Bool
     /// Names the computer's own password.
     public var desktop: DesktopKind
+    /// Tells one password field's request from the next one's.
+    var request: Int
 
     public init(reason: Reason, ownerCheck: OwnerCheck?, hasLoginPassword: Bool = true, desktop: DesktopKind = .mac) {
+        self.init(reason: reason, ownerCheck: ownerCheck, hasLoginPassword: hasLoginPassword, desktop: desktop, request: 0)
+    }
+
+    init(reason: Reason, ownerCheck: OwnerCheck?, hasLoginPassword: Bool = true, desktop: DesktopKind = .mac, request: Int) {
         self.reason = reason
         self.ownerCheck = ownerCheck
         self.hasLoginPassword = hasLoginPassword
         self.desktop = desktop
+        self.request = request
     }
 
     /// "Unlock with Face ID", "Mac Password" and so on.

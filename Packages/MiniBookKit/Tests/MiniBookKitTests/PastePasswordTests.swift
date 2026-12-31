@@ -341,14 +341,18 @@ import Testing
         model.disconnect()
     }
 
-    @Test func thePasswordFieldGoesWithTheConnection() async throws {
+    /// It keeps the keyboard until it is put away. See `PasswordChoiceTests`.
+    @Test func thePasswordFieldTakesNothingMoreOnceTheConnectionIsLost() async throws {
         let fixture = try Fixture()
         let model = try await fixture.connectedModel()
         model.setPasswordEntryPresented(true)
         fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
-        try await waitUntil { !model.uiState.isPasswordEntryPresented }
-        try await waitUntil { model.phase == .connected }
-        #expect(!model.uiState.isPasswordEntryPresented, "it does not come back with the connection")
+        try await waitUntil { model.uiState.passwordEntryStop == .disconnected }
+        try await waitUntil { fixture.backend.sessions.count == 2 && model.acceptsInput }
+        model.submitPasswordEntry("another")
+        #expect(fixture.backend.sessions.allSatisfy { text(sentTo: $0).isEmpty })
+        model.setPasswordEntryPresented(false)
+        #expect(model.uiState.passwordEntryStop == nil)
         model.disconnect()
         model.setPasswordEntryPresented(true)
         #expect(!model.uiState.isPasswordEntryPresented)

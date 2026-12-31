@@ -25,7 +25,7 @@ struct UnlockControl: View {
     }
 
     private var unlock: some View {
-        Button { session.answerUnlockOffer(as: offer.reason) } label: {
+        Button { session.answerUnlockOffer(offer) } label: {
             Label(offer.title, systemImage: offer.ownerCheck?.symbol ?? "lock.open.fill")
                 .font(.subheadline.weight(.semibold))
                 .padding(.horizontal, 8)
@@ -58,7 +58,7 @@ private struct PasswordChoices: View {
                     .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22))
                 }
             } else {
-                button(Label(offer.title, systemImage: "key.fill"), identifier: "enter-password") { session.setPasswordEntryPresented(true) }
+                button(Label(offer.title, systemImage: "key.fill"), identifier: "enter-password") { session.enterPassword(for: offer) }
                     .accessibilityHint(Self.otherHint)
                     .fixedSize()
                     .glassEffect(.regular.interactive(), in: .capsule)
@@ -83,13 +83,13 @@ private struct PasswordChoices: View {
 
     private var own: some View {
         // Without the symbol of Face ID, which reads as an emoji this small. VoiceOver says it.
-        button(Text(offer.title), identifier: "unlock-offer") { session.answerUnlockOffer(as: offer.reason) }
+        button(Text(offer.title), identifier: "unlock-offer") { session.answerUnlockOffer(offer) }
             .accessibilityLabel(offer.spokenTitle)
             .accessibilityHint("Types the password for “\(session.title)”.")
     }
 
     private func other(_ title: Text) -> some View {
-        button(title, identifier: "other-password") { session.setPasswordEntryPresented(true) }
+        button(title, identifier: "other-password") { session.enterPassword(for: offer) }
             .accessibilityLabel("Other Password…")
             .accessibilityHint(Self.otherHint)
     }

@@ -129,7 +129,7 @@ import Testing
         #expect(model.unlockOffer == nil, "not straight away")
         clock.advance(by: delay)
         try await waitUntil { model.unlockOffer != nil }
-        #expect(model.unlockOffer == UnlockOffer(reason: .passwordField, ownerCheck: nil))
+        #expect(model.unlockOffer?.reason == .passwordField && model.unlockOffer?.ownerCheck == nil)
         #expect(model.unlockOffer?.title == "Mac Password")
         session.simulateNotice(.remoteSecureInput(false))
         try await waitUntil { model.unlockOffer == nil }

@@ -11,6 +11,9 @@ import MiniBookKit
 /// above the keyboard, or AutoFill in the field's menu. A password chosen there, or pasted, is sent
 /// as it arrives; one typed by hand is sent with Return. The field is emptied before it goes away,
 /// so that iOS is not left a filled password field to offer to save.
+///
+/// One that can't go on (``PasswordEntryStop``) says so and keeps the keyboard until it is put away: whoever is
+/// still typing would otherwise type the rest at the desktop.
 struct PasswordEntryBar: View {
     let session: SessionModel
     /// The system's own reserve at the bottom of the screen (the home indicator's strip).
@@ -39,6 +42,52 @@ struct PasswordEntryBar: View {
 
     var body: some View {
         let bottom = Self.bottomPadding(session.uiState, inset: bottomInset)
+        Group {
+            if let stop = session.uiState.passwordEntryStop { stopped(stop.message(for: session.title)) } else { field }
+        }
+        .frame(maxWidth: 420)
+        .padding(.leading, sidePadding(.leading))
+        .padding(.trailing, sidePadding(.trailing))
+        .padding(.bottom, bottom)
+        // The whole stage, so that the caller's `ignoresSafeArea` measures from the screen's edge.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .animation(reduceMotion ? nil : .snappy, value: bottom)
+        .environment(\.colorScheme, .dark)
+        .onChange(of: session.uiState.passwordEntryStop) { password = "" }
+        .onDisappear {
+            // Made anew, as when the device is folded, it has lost what was in it. The rest is no password.
+            if !password.isEmpty { session.stopPasswordEntry(.interrupted) }
+            password = ""
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("password-entry")
+    }
+
+    private func stopped(_ message: String) -> some View {
+        HStack(spacing: 12) {
+            Text(message)
+                .font(.subheadline)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("password-entry-stopped")
+            Button("OK", action: cancel)
+                .font(.subheadline.weight(.semibold))
+                .buttonStyle(.plain)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(.rect)
+                .accessibilityIdentifier("password-entry-close")
+        }
+        .foregroundStyle(.white)
+        .padding(.leading, 20)
+        .padding(.trailing, 12)
+        .padding(.vertical, 6)
+        .background { KeySink(onEscape: cancel).accessibilityHidden(true) }
+        .glassEffect(.regular, in: .rect(cornerRadius: 24))
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+        .onAppear { AccessibilityNotification.Announcement(message).post() }
+    }
+
+    private var field: some View {
         HStack(spacing: 4) {
             Button(action: cancel) {
                 ControlStripGlyph(systemImage: "xmark")
@@ -62,19 +111,7 @@ struct PasswordEntryBar: View {
         }
         .padding(.leading, 6)
         .glassEffect(.regular, in: .capsule)
-        .frame(maxWidth: 420)
-        .padding(.leading, sidePadding(.leading))
-        .padding(.trailing, sidePadding(.trailing))
-        .padding(.bottom, bottom)
-        // The whole stage, so that the caller's `ignoresSafeArea` measures from the screen's edge.
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-        .animation(reduceMotion ? nil : .snappy, value: bottom)
-        .environment(\.colorScheme, .dark)
         .task { isFocused = true }
-        // The session can take the field away itself, when the connection goes.
-        .onDisappear { password = "" }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("password-entry")
     }
 
     /// Each edit is judged as the field makes it. Seen once a view update instead, two keys typed
@@ -83,6 +120,7 @@ struct PasswordEntryBar: View {
         Binding {
             password
         } set: { new in
+            guard session.uiState.passwordEntryStop == nil else { return password = "" }
             let old = password
             password = new
             if PasswordEntry.isWholePassword(from: old, to: new) { send() }
@@ -90,6 +128,7 @@ struct PasswordEntryBar: View {
     }
 
     private func send() {
+        guard session.uiState.passwordEntryStop == nil else { return password = "" }
         let entered = password
         password = ""
         if entered.isEmpty {
@@ -102,5 +141,41 @@ struct PasswordEntryBar: View {
     private func cancel() {
         password = ""
         session.setPasswordEntryPresented(false)
+    }
+}
+
+/// Has the keyboard and lets go of everything typed. It stays up on the screen as for the password field before it.
+private struct KeySink: UIViewRepresentable {
+    let onEscape: () -> Void
+
+    func makeUIView(context: Context) -> SinkView { SinkView() }
+    func updateUIView(_ view: SinkView, context: Context) { view.onEscape = onEscape }
+
+    final class SinkView: UIView, UIKeyInput {
+        var onEscape: () -> Void = {}
+        let hasText = false
+        // As the password field's keyboard, which must not change under the fingers.
+        var isSecureTextEntry = true
+        var autocorrectionType: UITextAutocorrectionType = .no
+        var autocapitalizationType: UITextAutocapitalizationType = .none
+        var spellCheckingType: UITextSpellCheckingType = .no
+        var returnKeyType: UIReturnKeyType = .send
+
+        override var canBecomeFirstResponder: Bool { true }
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil { becomeFirstResponder() }
+        }
+
+        func insertText(_ text: String) {}
+        func deleteBackward() {}
+
+        // Not passed on, or menus and controls would have them.
+        override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+            if presses.contains(where: { $0.key?.keyCode == .keyboardEscape }) { onEscape() }
+        }
+        override func pressesChanged(_ presses: Set<UIPress>, with event: UIPressesEvent?) {}
+        override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {}
+        override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {}
     }
 }

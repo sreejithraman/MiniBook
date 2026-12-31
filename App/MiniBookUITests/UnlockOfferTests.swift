@@ -134,6 +134,70 @@ final class UnlockOfferTests: XCTestCase {
         app.expectRemoteDisplay(staysAt: "typed “”, 0 key presses", "no Return")
     }
 
+    /// Whoever is typing goes on for a while. None of it is for the desktop, nor what comes just after OK.
+    @MainActor
+    private func typeAsTheFieldCloses(_ app: XCUIApplication, saying message: String, _ press: (String) -> Void) {
+        app.buttons["other-password"].tapAtRest()
+        let field = app.secureTextFields["password-entry-field"].waitToExist()
+        XCTAssertTrue(app.wait(10) { field.hasFocus })
+        let stopped = app.staticTexts["password-entry-stopped"], end = Date.now + 40
+        press("c")
+        XCTAssertNotEqual(field.value as? String, "Password", "the key arrived")
+        var isOpen = true
+        while isOpen, .now < end {
+            press("o")
+            isOpen = field.exists
+        }
+        for key in ["r", "s", "e", "\r"] { press(key) }
+        app.expectRemoteDisplay(staysAt: "typed “”, 0 key presses, 0 clicks", "nothing for the desktop")
+        XCTAssertTrue(stopped.exists && stopped.label.contains(message), stopped.exists ? stopped.label : "the box went by itself")
+        keep(app, "stopped")
+        let close = app.buttons["password-entry-close"]
+        XCTAssertTrue(close.isHittable && close.frame.height >= 43.9 && app.windowFrame.contains(close.frame), "\(close.frame)")
+        close.tap()
+        XCTAssertTrue(stopped.waitForNonExistence(timeout: 5))
+        app.expectRemoteDisplay(staysAt: "typed “”, 0 key presses, 0 clicks", "nor after OK")
+    }
+
+    @MainActor
+    func testTypingOnWithAHardwareKeyboardAsTheFieldClosesReachesNothing() throws {
+        let app = openPasswordField("password-field-closes")
+        try app.requireHardwareKeys()
+        typeAsTheFieldCloses(app, saying: "closed. Nothing was typed.") { key in
+            if key == "\r" { app.pressHardwareKey(0x28) } else { app.typeKey(key, modifierFlags: []) }
+        }
+        app.typeFirstHardwareKey()
+    }
+
+    @MainActor
+    private func tapKeys(_ app: XCUIApplication) -> (String) -> Void {
+        { key in
+            if key == "\r" {
+                app.keyboards.buttons.matching(NSPredicate(format: "identifier IN[c] {'send', 'return', 'Return'} OR label IN[c] {'send', 'return'}")).firstMatch.tap()
+            } else {
+                app.keyboards.keys[key].firstMatch.tap()
+            }
+        }
+    }
+
+    /// The desktop's own keyboard is up before, and comes back.
+    @MainActor
+    func testTypingOnWithTheOnScreenKeyboardAsTheFieldClosesReachesNothing() {
+        let app = XCUIApplication.minibook(scenario: "password-field-closes", autoConnect: true)
+        app.press(.keyboard)
+        XCTAssertTrue(app.keyboards.keys["c"].waitForExistence(timeout: 10))
+        typeAsTheFieldCloses(app, saying: "closed. Nothing was typed.", tapKeys(app))
+        app.keyboards.keys["b"].firstMatch.waitToExist().tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “b”"), "\(app.remoteDisplay.value ?? "")")
+    }
+
+    /// The next connection is there at once.
+    @MainActor
+    func testTypingOnAsTheConnectionDropsReachesNothing() {
+        let app = openPasswordField("password-field-drops")
+        typeAsTheFieldCloses(app, saying: "ended. Nothing was typed.", tapKeys(app))
+    }
+
     @MainActor
     func testTheChoicesFitWithLargeText() {
         let size = "UICTContentSizeCategoryAccessibilityXXXL"

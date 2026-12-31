@@ -19,6 +19,8 @@ struct ScriptedLockScreen: Sendable {
     var mac: ScriptedMac?
     /// An app's password field instead of a lock screen. It takes any password.
     var isAppsField = false
+    /// The field closes by itself this long after it got focus.
+    var closes: Duration?
     /// Its displays sleep, and wake for the first input in this time. Until then it loses all of it.
     var wakes: Duration?
 
@@ -40,9 +42,11 @@ struct ScriptedLockScreen: Sendable {
                 seen = session?.receivedInput.count ?? 0
             }
             var typed = ""
+            let end = closes.map { ContinuousClock.now + $0 }
             while true {
                 try? await Task.sleep(for: .milliseconds(100))
                 guard let session, !session.state.isDisconnected else { return }
+                if let end, .now >= end { return unlock(session) }
                 let input = session.receivedInput
                 for event in input.dropFirst(seen) {
                     switch event {

@@ -119,6 +119,7 @@
     "Enter Password Again" : {},
     "Enter Password…" : {},
     "esc" : {},
+    "Entering the password was interrupted. Nothing was typed." : {},
     "Escape" : {},
     "Exit Full Screen" : {},
     "External Display Only" : {},
@@ -362,6 +363,7 @@
     "The connection to the remote computer closed." : {},
     "The connection to the remote computer was lost." : {},
     "The connection to “%@” ended. %@" : {},
+    "The connection to “%@” ended. Nothing was typed." : {},
     "The connection was stopped because the identity of “%@” wasn’t trusted." : {},
     "The item no longer exists on the remote computer." : {},
     "The key couldn’t be saved in the Keychain (error %d)." : {},
@@ -374,6 +376,7 @@
     "The network is losing too much data for it." : {},
     "The network was losing too much data for High Performance." : {},
     "The password field on “%@” changed or closed. Select it again, then enter the password." : {},
+    "The password field on “%@” closed. Nothing was typed." : {},
     "The password is incorrect." : {},
     "The password you used before is no longer right." : {},
     "The remote computer doesn’t offer this." : {},
@@ -454,6 +457,7 @@
     "Your changes were saved, but “%@” still applies to some passwords. MiniBook will try again when you next connect." : {},
     "Your other changes were saved, but MiniBook couldn’t update every saved password. Try again later." : {},
     "Zoom" : {},
+    "“%@” changed in the meantime. Check where you want the password, then try again." : {},
     "“%@” closed the connection without showing its screen. Its display may be off. Press a key on the computer, then try again." : {},
     "“%@” didn’t accept the sign-in." : {},
     "“%@” didn’t answer over SSH. Check that Remote Login is turned on." : {},
@@ -467,7 +471,8 @@
     "“%@” refused the SSH connection. On Omarchy, turn on SSH in the Omarchy menu: Setup › Security › SSHD." : {},
     "“%@” still didn’t accept this iPhone. If its screen was locked, unlock it and try again. Otherwise check in the terminal that the command ran without an error, and as the user you sign in as." : {},
     "“%@” still doesn’t answer over SSH. Check that the command in the terminal has finished without an error." : {},
-    "“%@” stopped sharing its screen, logged out or shut down." : {}
+    "“%@” stopped sharing its screen, logged out or shut down." : {},
+    "“%@” was locked. Nothing was typed." : {}
   },
   "version" : "1.0"
 }

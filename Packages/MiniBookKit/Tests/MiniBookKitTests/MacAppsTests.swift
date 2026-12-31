@@ -1022,7 +1022,8 @@ import Testing
         model.answerUnlockOffer()
         try await waitUntil { !model.isAnsweringUnlockOffer }
         #expect(typed(session) == (isTyped ? "demo" : "") && keys(session) == (answer == "asking" ? [.leftShift, .returnOrEnter] : answer == "locked" ? [.leftShift] : []))
-        #expect(offer(model) == nil && model.banner == nil)
+        let isTold = !isTyped && (said == "field" || !["locked", "silent"].contains(answer))
+        #expect(offer(model) == nil && (model.banner?.title == "Password Not Typed") == isTold)
         guard said == "lock", answer == "silent" else { return }
         scripted.change { ($0.user, $0.isLocked, $0.asksForPassword) = ("demo", true, nil) }
         try await waitUntil { offer(model) == .lockScreen }
