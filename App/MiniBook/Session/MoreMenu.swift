@@ -234,7 +234,7 @@ final class LocalFocusView: UIView {
     }
 }
 
-private extension UIView {
+extension UIView {
     func firstView(where matches: (UIView) -> Bool) -> UIView? {
         if matches(self) { return self }
         for view in subviews {
