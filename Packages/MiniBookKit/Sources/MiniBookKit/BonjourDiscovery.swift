@@ -102,7 +102,7 @@ enum BonjourMapping {
                 )
             }
             .sorted {
-                let order = $0.name.localizedStandardCompare($1.name)
+                let order = $0.shownName.localizedStandardCompare($1.shownName)
                 return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
             }
             .filter { seen.insert($0.id).inserted }

@@ -92,6 +92,21 @@ import Testing
         #expect(published.last == ComputerDirectory.read(from: url))
     }
 
+    @Test func twoAccountsOnOneComputerAreToldApartWithoutNamingThem() throws {
+        let repository = ComputerRepository(container: try ComputerRepository.makeContainer(inMemory: true))
+        let url = FileManager.default.temporaryDirectory.appending(path: "ComputerDirectoryPublisherTests-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        for (index, username) in ["alex", "sam"].enumerated() {
+            let computer = ComputerConfiguration(host: "10.0.0.5", username: username)
+            repository.save(computer, now: Date(timeIntervalSince1970: TimeInterval(index)))
+            repository.recordConnection(id: computer.id, mode: .standard, remoteName: "Studio Mac", at: Date(timeIntervalSince1970: 10))
+        }
+        ComputerDirectoryPublisher(repository: repository, fileURL: url) { _ in }.update()
+        #expect(ComputerDirectory.read(from: url).computers.map(\.name) == ["Studio Mac (10.0.0.5)", "Studio Mac (10.0.0.5) 2"])
+        let text = try String(contentsOf: url, encoding: .utf8)
+        #expect(!text.contains("alex") && !text.contains("sam"))
+    }
+
     @Test func picksUpWhereTheLastLaunchLeftOff() throws {
         let repository = ComputerRepository(container: try ComputerRepository.makeContainer(inMemory: true))
         repository.save(ComputerConfiguration(name: "Desk", host: "desk.local"), now: Date(timeIntervalSince1970: 10))

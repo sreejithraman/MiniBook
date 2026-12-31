@@ -2,21 +2,28 @@
 // SPDX-License-Identifier: Apache-2.0
 
 public import Foundation
+import Synchronization
 
-/// A cursor shape sent by the remote machine.
+/// An immutable cursor shape, either built in or supplied by a remote machine.
 public struct CursorImage: Sendable, Hashable {
-    /// Identity assigned by the back end; two images with the same id have identical pixels.
-    public var id: UInt64
-    public var pixelSize: PixelSize
-    /// Tightly packed 32-bit BGRA, premultiplied alpha, `pixelSize.width * 4` bytes per row.
-    public var bgraPixels: Data
-    /// The pixel within the image that sits on the pointer position.
-    public var hotspot: PixelPoint
-    /// Backing scale of the image (2 for a HiDPI cursor).
-    public var scale: Double
+    private static let lastID = Mutex<UInt64>(0)
 
-    public init(id: UInt64, pixelSize: PixelSize, bgraPixels: Data, hotspot: PixelPoint, scale: Double = 1) {
-        self.id = id
+    /// Unique for the lifetime of the process, including across connections. A cached image
+    /// keeps its identity when selected again, so the renderer can reuse its texture.
+    public let id: UInt64
+    public let pixelSize: PixelSize
+    /// Tightly packed 32-bit BGRA, premultiplied alpha, `pixelSize.width * 4` bytes per row.
+    public let bgraPixels: Data
+    /// The pixel within the image that sits on the pointer position.
+    public let hotspot: PixelPoint
+    /// Backing scale of the image (2 for a HiDPI cursor).
+    public let scale: Double
+
+    public init(pixelSize: PixelSize, bgraPixels: Data, hotspot: PixelPoint, scale: Double = 1) {
+        self.id = Self.lastID.withLock { last in
+            last += 1
+            return last
+        }
         self.pixelSize = pixelSize
         self.bgraPixels = bgraPixels
         self.hotspot = hotspot

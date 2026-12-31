@@ -451,6 +451,13 @@ public struct DiscoveredComputer: Sendable, Hashable, Identifiable {
     }
 
     public var id: String { "\(backendID)|\(host)|\(port)" }
+
+    /// ``name`` made fit to show, if it can be.
+    public var advertisedName: String? { ComputerName.cleaned(name) }
+    /// The name, or else the address.
+    public var shownName: String { advertisedName ?? host.shownAsAddress }
+    /// The address to show, with a port that isn't the usual one.
+    public var shownAddress: String { port == 5900 ? host.shownAsAddress : Endpoint(host: host, port: port).forShowing.description }
 }
 
 public enum DiscoveryEvent: Sendable, Hashable {

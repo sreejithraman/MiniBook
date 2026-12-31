@@ -27,6 +27,8 @@ struct ComputerEditorView: View {
     @State private var ownerCheck = OwnerCheck.unavailable
     @State private var confirmsDiscard = false
     @State private var confirmsDelete = false
+    /// The computer's name as the question came up.
+    @State private var deletedName = ""
     @FocusState private var focus: Field?
     /// Someone types in the away address, also while an alert has the focus. It stays where it is as long.
     @State private var isTypingAwayAddress = false
@@ -85,7 +87,7 @@ struct ComputerEditorView: View {
                 }
                 if !model.isNew {
                     Section {
-                        Button("Delete Computer", role: .destructive) { confirmsDelete = true }
+                        Button("Delete Computer", role: .destructive) { (deletedName, confirmsDelete) = (model.savedName, true) }
                     }
                 }
             }
@@ -116,7 +118,7 @@ struct ComputerEditorView: View {
             } message: {
                 Text("Your edits to this computer will be lost.")
             }
-            .alert("Delete “\(model.savedName)”?", isPresented: $confirmsDelete) {
+            .alert("Delete “\(deletedName)”?", isPresented: $confirmsDelete) {
                 Button("Delete Computer", role: .destructive) { onDelete() }
                 Button("Cancel", role: .cancel) {}
             } message: {

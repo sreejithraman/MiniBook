@@ -87,7 +87,7 @@ struct SessionScreen: View {
 
         .titlePanelSheet(in: $titlePanels, isSheet: showsPanelsAsSheets, taps: titlePanelTaps, onClose: panelClosed) { panel($0) }
         .sheet(item: afterPanels(session.promptForSheet(inFiles: false))) { pending in
-            PromptSheet(pending: pending, broker: session.prompts, computerName: session.title)
+            PromptSheet(pending: pending, broker: session.prompts)
                 .sessionSheetAppearance(userColorScheme, hidesStatusBar: ownsTheScreen)
         }
         .sheet(item: afterPanels(Binding(get: { session.windowSetup }, set: { if $0 == nil { session.cancelWindowSetup() } }))) { setup in
@@ -311,7 +311,7 @@ struct SessionConnectionDetails: View {
         if session.computer.isDemo {
             Label("This demo runs entirely on your device.", systemImage: "hand.tap")
         } else if let info = session.info {
-            Section(info.remoteName) {
+            Section(session.title) {
                 Label(info.mode.title, systemImage: info.mode == .highPerformance ? "bolt.fill" : "display")
                 if info.isTunnelled {
                     Label("Through an SSH Tunnel", systemImage: "lock.fill")

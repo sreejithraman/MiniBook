@@ -247,7 +247,7 @@ struct FileTransferTests {
     @Test func aBareEndMeansNotFound() {
         var receiver = FileTransferReceiver()
         #expect(throws: FileTransferError.notFound) { try receiver.receive(.end) }
-        #expect(throws: FileTransferError.self) { try receiver.receive(.end) }
+        #expect(throws: FileTransferError.malformed("a message after the end")) { try receiver.receive(.end) }
     }
 
     @Test func framingIsChecked() {
