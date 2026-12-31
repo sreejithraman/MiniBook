@@ -233,21 +233,25 @@ private extension ClipboardMode {
 
 /// The notices of the third-party work MiniBook includes, as shipped in the app bundle.
 struct LicencesView: View {
-    private var notice: String {
+    private static let notices: [String] = {
         guard let url = Bundle.main.url(forResource: "NOTICE", withExtension: nil), let text = try? String(contentsOf: url, encoding: .utf8) else {
-            return ""
+            return []
         }
-        return text
-    }
+        return text.components(separatedBy: "\n\n----- WebRTC / ")
+    }()
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+            LazyVStack(alignment: .leading, spacing: 12) {
                 Text("MiniBook is free software under the GNU General Public License, version 3 or later. It comes with no warranty.")
                 // In lines of its own length: in a proportional font most fit across an iPhone.
-                Text(verbatim: notice)
+                Text(verbatim: Self.notices.first ?? "")
                     .font(.footnote)
                     .accessibilityIdentifier("software-notices")
+                ForEach(Self.notices.indices.dropFirst(), id: \.self) { index in
+                    Text(verbatim: "WebRTC / " + Self.notices[index])
+                        .font(.footnote)
+                }
             }
             .textSelection(.enabled)
             .frame(maxWidth: 560, alignment: .leading)

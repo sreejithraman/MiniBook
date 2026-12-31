@@ -297,7 +297,7 @@ import Testing
             { $0.clipboardEnabled = false }, { $0.observeOnly = true }, { $0.prefersRetina = false }, { $0.hasSecondaryDisplay = true },
             { $0.passwordProtection.requiresUserPresence = true }, { $0.passwordProtection.includedInBackups = false }, { $0.awayHost = "away.local" }, { $0.removeWakeAddress() }, { $0.chosenKind = .iMac }, { $0.chosenColor = .pink },
             { $0.tunnel.isEnabled = true }, { $0.tunnel.host = "edited" }, { $0.tunnel.port = 2222 }, { $0.tunnel.username = "edited" },
-            { $0.tunnel.keyName = "Edited" }, { $0.wasOfferedOwnerCheck = true },
+            { $0.tunnel.keyName = "Edited" }, { $0.wasOfferedOwnerCheck = true }, { $0.prefersTailRemote = true },
         ]
         let opened = ComputerConfiguration(name: "Studio", host: "studio-mac.local")
         let all = edits.reduce(into: opened) { $1(&$0) }
@@ -313,6 +313,8 @@ import Testing
             var saved = opened
             saved.takeChanges(from: opened, to: edited)
             #expect(saved == edited, "edit \(index) is taken")
+            saved.takeChanges(from: edited, to: opened)
+            #expect(saved == opened, "edit \(index) can be undone on the same computer")
             saved = all
             saved.takeChanges(from: opened, to: opened)
             #expect(saved == all)
@@ -324,6 +326,13 @@ import Testing
             if (edited.host, edited.port) != (opened.host, opened.port) { (expected.host, expected.port) = (opened.host, opened.port) }
             if (edited.tunnel.host, edited.tunnel.port) != (opened.tunnel.host, opened.tunnel.port) {
                 (expected.tunnel.host, expected.tunnel.port) = (opened.tunnel.host, opened.tunnel.port)
+            }
+            // A new route forgets the choice. An editor for the old route cannot undo the new route's choice.
+            if edited.host != opened.host || edited.port != opened.port || edited.awayHost != opened.awayHost
+                || edited.tunnel.isEnabled != opened.tunnel.isEnabled {
+                expected.prefersTailRemote = nil
+            } else if edited.prefersTailRemote != opened.prefersTailRemote {
+                expected.prefersTailRemote = all.prefersTailRemote
             }
             #expect(saved == expected, "only edit \(index) is undone")
         }

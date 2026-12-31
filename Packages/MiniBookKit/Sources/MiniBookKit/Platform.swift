@@ -5,6 +5,7 @@
 public import Foundation
 public import RemoteDesktopCore
 import Synchronization
+import TailRemoteBackend
 
 // The seams between MiniBookKit and the platform. The app supplies UIKit-backed implementations; tests and
 // the simulated environment use the in-memory ones below.
@@ -514,6 +515,7 @@ public struct SimulatedDiscoveryProvider: DiscoveryProvider {
 
 /// Identifiers of the back ends MiniBook knows about, as persisted with saved computers.
 public enum BackendID {
+    public static let tailRemote = TailRemoteBackend.id
     public static let appleScreenSharing = "apple-screen-sharing"
     public static let vnc = "vnc"
     public static let simulated = "simulated"

@@ -60,7 +60,14 @@ final class SavedComputerTests: XCTestCase {
             app.buttons["setup-guide-\(kind)"].waitToExist().tap()
             app.navigationBars["Setup Guide"].waitToExist()
             if kind == "omarchy" {
-                app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'omarchy pkg add wayshare'")).firstMatch.waitToExist()
+                let wayShare = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'omarchy pkg add wayshare'")).firstMatch
+                wayShare.waitToExist()
+                app.buttons["TailRemote"].waitToExist().tap()
+                let address = app.staticTexts.containing(NSPredicate(format: "label CONTAINS '.ts.net:7443'")).firstMatch
+                address.waitToExist()
+                XCTAssertTrue(wayShare.waitForNonExistence(timeout: 5))
+                app.buttons["WayShare"].tap()
+                wayShare.waitToExist()
             }
             app.buttons["help-add-computer"].waitToExist().tap()
             app.textFields["address"].waitToExist()

@@ -304,6 +304,8 @@ extension DisplayConfiguration {
 public enum QualityPreset: Sendable, Hashable, CaseIterable {
     /// Trade fidelity for responsiveness on slow links.
     case adaptive
+    /// Limit bandwidth and frame rate on metered connections.
+    case dataSaver
     /// Pixel-exact, whatever it costs.
     case full
 }

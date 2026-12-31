@@ -37,6 +37,17 @@ private let fullName = "studio-mac.tail1234.ts.net"
 }
 
 @Suite struct TailscaleStatusTests {
+    @Test func onlyVPNTunnelsCanIdentifyTailscale() {
+        #expect(TailscaleInterface.isTunnel("utun4"))
+        #expect(!TailscaleInterface.isTunnel("pdp_ip0"))
+        #expect(!TailscaleInterface.isTunnel("en0"))
+        #if targetEnvironment(simulator)
+        #expect(TailscaleInterface.isTunnel("tailscale0"))
+        #else
+        #expect(!TailscaleInterface.isTunnel("tailscale0"))
+        #endif
+    }
+
     @Test func tailscaleIsOnlyCalledOffWhereItWasSeenConnected() throws {
         let suite = "MiniBookKitTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
