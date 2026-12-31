@@ -229,43 +229,136 @@ import Testing
         #expect(fixture.repository.record(id: id)?.configuration.prefersTailRemote == false)
     }
 
-    @MainActor @Test func directMacCanSwitchBothWaysWithItsDisplayAndFilesSettings() async throws {
-        let fixture = try Fixture()
-        var direct = fixture.computer.usingTailRemote(on: "desk.example.ts.net")
-        direct.quality = .dataSaver
-        direct.display = .remoteDisplays
-        fixture.repository.save(direct, now: fixture.clock.now)
-        fixture.repository.setKind(.macMini, id: direct.id)
-        let key = SecretKey.sshPassword(for: direct, server: direct.tunnelServer)
-        try fixture.secrets.setSecret("files", for: key)
-        func reopen() throws -> ComputerEditorModel {
-            let record = try #require(fixture.repository.record(id: direct.id))
-            return ComputerEditorModel(
-                configuration: record.configuration, kind: record.kind, isNew: false, repository: fixture.repository,
-                secrets: fixture.secrets, clock: fixture.clock, onSave: {}
-            )
-        }
-        let edit = try reopen()
-        #expect(edit.isTailRemote && !edit.hasChanges)
-        edit.useDetectedTailRemote = false
-        edit.portText = "5901"
-        edit.configuration.quality = .full
-        edit.password = "entered"
+    @MainActor @Test func filesUseTheSSHAccountAtTheFullMacName() async throws {
+        var fixture = try savedMac("studio-mac")
+        let library = macLibrary(fixture)
+        let id = fixture.computer.id
+        let full = Endpoint(host: "studio-mac.tail1234.ts.net", port: 22)
+        let edit = try #require(library.editor(for: id))
+        edit.configuration.username = "desktop"
+        edit.password = "screen"
+        edit.configuration.tunnel.host = full.host
+        edit.configuration.tunnel.username = "alex"
+        edit.tunnelPassword = "files"
+        await edit.lookUpComputer()
         edit.useDetectedTailRemote = true
-        #expect(edit.usesDataSaver && !edit.fitsTailRemoteDisplay)
-        edit.useDetectedTailRemote = false
-        #expect(edit.portText == "5901")
-        _ = try #require(await edit.save())
-        let sharing = try reopen()
-        #expect(sharing.canChooseTailRemote && !sharing.isTailRemote && sharing.password == "entered")
-        sharing.useDetectedTailRemote = true
-        #expect(sharing.isTailRemote && sharing.usesDataSaver && !sharing.fitsTailRemoteDisplay)
-        _ = try #require(await sharing.save())
-        let remote = try reopen()
-        #expect(remote.isTailRemote)
-        remote.useDetectedTailRemote = false
-        #expect(remote.configuration.quality == .full && remote.password == "entered" && remote.portText == "5901")
-        #expect(try fixture.secrets.secret(for: key) == "files")
+        fixture.computer = try #require(await edit.save())
+        var server = ScriptedSSHConnector.Server()
+        server.password = "files"
+        let connector = ScriptedSSHConnector(server)
+        let hosts = InMemoryKnownHostsStore()
+        await hosts.remember(server.hostKey, for: full)
+        fixture.ssh = SSHServices(connector: connector, hostKeys: hosts, keys: SSHKeyStore(secrets: fixture.secrets))
+        let session = try await fixture.connectedModel()
+        defer { session.disconnect() }
+        session.files.setBuiltIn(nil)
+        session.files.signIn()
+        try await waitUntil { session.prompts.pending != nil || session.files.isSignedIn }
+        #expect(session.files.isSignedIn)
+        #expect(connector.logins.map(\.server) == [full])
+        #expect(connector.logins.map(\.username) == ["alex"])
+        for remote in [true, false] {
+            let editor = try #require(library.editor(for: id))
+            #expect(editor.isTailRemote == remote)
+            #expect(editor.configuration.username == "desktop" && editor.password == "screen")
+            #expect(editor.configuration.tunnel.username == "alex" && editor.tunnelPassword == "files")
+            if remote {
+                editor.useDetectedTailRemote = false
+                _ = try #require(await editor.save())
+            }
+        }
+    }
+
+    @MainActor @Test(arguments: [true, false])
+    func aWayShareRouteChangeRemovesThePreference(port: Bool) async throws {
+        var fixture = try savedMac("desk.example.ts.net")
+        let id = fixture.computer.id
+        fixture.computer.prefersTailRemote = true
+        fixture.repository.save(fixture.computer, now: fixture.clock.now)
+        fixture.repository.setKind(.omarchy, id: id)
+        let edit = try #require(macLibrary(fixture).editor(for: id))
+        #expect(edit.showsSavedTailRemoteChoice)
+        if port { edit.portText = "5901" } else { edit.configuration.tunnel.isEnabled = true }
+        #expect(!edit.showsSavedTailRemoteChoice)
+        let saved = try #require(await edit.save())
+        #expect(saved.prefersTailRemote == nil)
+        let restore = try #require(macLibrary(fixture).editor(for: id))
+        restore.portText = ""
+        restore.configuration.tunnel.isEnabled = false
+        #expect(!restore.showsSavedTailRemoteChoice)
+        let restored = try #require(await restore.save())
+        #expect(restored.prefersTailRemote == nil)
+    }
+
+    @MainActor @Test func acceptingPasswordProtectionPreservesTheMacModel() async throws {
+        let fixture = try savedMac("studio-mac")
+        let id = fixture.computer.id
+        var sharing = try await chooseDirect(macLibrary(fixture), id)
+        sharing.prefersTailRemote = false
+        fixture.repository.save(sharing, now: fixture.clock.now)
+        fixture.repository.setKind(.macStudio, id: id)
+        let editor = ComputerEditorModel(configuration: sharing, isNew: false, repository: fixture.repository,
+                                         secrets: fixture.secrets, clock: fixture.clock, onSave: {})
+        editor.configuration.passwordProtection.requiresUserPresence = true
+        _ = try #require(await editor.save())
+        #expect(fixture.repository.record(id: id)?.kind == .macStudio)
+    }
+
+    @MainActor @Test(arguments: [true, false], [true, false])
+    func cancellingAndSavingAMacEdit(standalone: Bool, changeAddress: Bool) async throws {
+        let host = "studio-mac.tail1234.ts.net"
+        let fixture = try savedMac(host)
+        let library = macLibrary(fixture)
+        let id = fixture.computer.id
+        var original: ComputerConfiguration
+        if standalone {
+            original = fixture.computer.usingTailRemote(on: host)
+        } else {
+            original = try await chooseDirect(library, id)
+        }
+        original.tunnel.username = "alex"
+        fixture.repository.save(original, now: fixture.clock.now)
+        fixture.repository.setKind(.macStudio, id: id)
+        let screen = SecretKey.remoteDesktopPassword(for: original)
+        let ssh = SecretKey.sshPassword(for: original, server: original.tunnelServer)
+        try fixture.secrets.setSecret("screen", for: screen)
+        try fixture.secrets.setSecret("files", for: ssh)
+        let target = changeAddress ? "second.tail1234.ts.net" : host
+        for cancel in [true, false] {
+            let editor = try #require(library.editor(for: id))
+            #expect(editor.isTailRemote && editor.showsConnectionMethod == !standalone)
+            if standalone && changeAddress { editor.address = target }
+            editor.useDetectedTailRemote = false
+            if !standalone { editor.address = target }
+            #expect(!editor.isTailRemote && editor.address == target)
+            await editor.lookUpComputer()
+            #expect(editor.canChooseTailRemote && editor.showsConnectionMethod == !standalone)
+            editor.useDetectedTailRemote = true
+            #expect(editor.isTailRemote && editor.resolved().connection.host == target)
+            editor.useDetectedTailRemote = false
+            editor.configuration.username = "sam"
+            editor.password = "changed"
+            editor.tunnelPassword = "updated"
+            if cancel {
+                for key in editor.resolved().passwordKeys.subtracting(original.passwordKeys) {
+                    #expect(!fixture.secrets.hasSecret(for: key))
+                }
+                #expect(fixture.repository.record(id: id)?.configuration == original)
+                #expect(try fixture.secrets.secret(for: screen) == "screen")
+                #expect(try fixture.secrets.secret(for: ssh) == "files")
+                let reopened = try #require(library.editor(for: id))
+                #expect(reopened.isTailRemote && reopened.configuration == original)
+                #expect(reopened.password == "screen" && reopened.tunnelPassword == "files")
+            } else {
+                let saved = try #require(await editor.save())
+                #expect(saved.host == target && saved.backendID == BackendID.appleScreenSharing)
+                #expect(saved.prefersTailRemote == false && (saved.directTailRemoteHost == nil) == standalone)
+                let reopened = try #require(library.editor(for: id))
+                #expect(!reopened.isTailRemote && reopened.configuration == saved)
+                #expect(reopened.configuration.username == "sam" && reopened.password == "changed")
+                #expect(reopened.configuration.tunnel.username == "alex" && reopened.tunnelPassword == "updated")
+            }
+        }
     }
 
     @MainActor @Test func aFullAddressInEditPointsToTheMacMethod() throws {
@@ -391,6 +484,27 @@ import Testing
         let session = try await fixture.connectedModel()
         defer { session.disconnect() }
         #expect(fixture.backend.hosts == [replacement] && fixture.vnc?.hosts.isEmpty == true)
+    }
+
+    @MainActor @Test func thePickerNamesTheRetainedAwayDestinationBeforeAndAfterSelection() async throws {
+        let away = "first.tail1234.ts.net"
+        var fixture = try savedMac("studio.local", away: away)
+        let library = macLibrary(fixture)
+        let id = fixture.computer.id
+        _ = try await chooseDirect(library, id)
+        let edit = try #require(library.editor(for: id))
+        edit.address = "second"
+        await edit.lookUpComputer()
+        #expect(!edit.isTailRemote && edit.tailRemoteDestination == away)
+        edit.useDetectedTailRemote = true
+        #expect(edit.isTailRemote && edit.tailRemoteDestination == away)
+        fixture.computer = try #require(await edit.save())
+        let saved = try #require(library.editor(for: id))
+        #expect(saved.tailRemoteDestination == away && fixture.computer.host == "second")
+        #expect(fixture.computer.connection.fileAccessTarget.server.host == away)
+        let session = try await fixture.connectedModel()
+        defer { session.disconnect() }
+        #expect(fixture.vnc?.hosts == [away])
     }
 
     @MainActor @Test func aNewPrimaryCanReplaceTheAwayDestination() async throws {

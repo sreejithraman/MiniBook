@@ -230,8 +230,8 @@ struct ComputerEditorView: View {
                 SummaryLabel("Appearance") { appearanceSummary }
             }
         } footer: {
-            if model.showsConnectionMethod {
-                Text("TailRemote connects over Tailscale without your Mac password.")
+            if let destination = model.tailRemoteDestination {
+                Text("TailRemote connects to \(destination) over Tailscale without your Mac password.")
                 if model.usesScreenSharingFallback {
                     Text("If TailRemote is unavailable, MiniBook uses your saved Screen Sharing settings.")
                 }

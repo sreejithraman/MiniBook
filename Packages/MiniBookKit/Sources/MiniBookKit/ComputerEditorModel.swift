@@ -199,7 +199,7 @@ public final class ComputerEditorModel: Identifiable {
     private var current: ComputerConfiguration { configuration.at(pair) }
 
     private var detectionCandidate: String? {
-        guard !committedScreenSharingURL, !address.contains("/"), ParsedAddress(address) != nil,
+        guard !editingTailRemote, !committedScreenSharingURL, !address.contains("/"), ParsedAddress(address) != nil,
               !awayAddress.contains("/"), ParsedAddress(awayAddress)?.port == nil, isPortValid,
               kind != .omarchy || isNew else { return nil }
         var form = current
@@ -209,10 +209,12 @@ public final class ComputerEditorModel: Identifiable {
 
     private var editingTailRemote: Bool { !isNew && original.backendID == BackendID.tailRemote }
 
-    public var showsConnectionMethod: Bool {
-        if configuration.backendID == BackendID.tailRemote { return kind?.isMac == true }
-        return current.directTailRemoteHost != nil || detected?.kind?.isMac == true || keepsFallback
+    public var tailRemoteDestination: String? {
+        if detected?.kind?.isMac == true { return detectedHost }
+        return keepsFallback ? original.tailRemoteAddress : current.directTailRemoteHost
     }
+
+    public var showsConnectionMethod: Bool { tailRemoteDestination != nil }
 
     public var changedTailRemoteAddress: Bool {
         (configuration.tailRemoteEndpoint != nil || keepsSavedPreference) && pair != configuration.addresses
@@ -220,55 +222,42 @@ public final class ComputerEditorModel: Identifiable {
     }
 
     public var canChooseTailRemote: Bool {
-        showsConnectionMethod || (editingTailRemote && kind?.isMac != true)
+        showsConnectionMethod || editingTailRemote
             || (isNew && detected?.kind == .omarchy && simpleAddress && !address.contains("@") && detectionCandidate != nil)
     }
 
     public var showsSavedTailRemoteChoice: Bool {
-        !isNew && kind?.isMac != true && !showsConnectionMethod && current.prefersTailRemote != nil && current.tailRemoteCandidate != nil
+        !isNew && kind?.isMac != true && !showsConnectionMethod && configuration.prefersTailRemote != nil && configuration.tailRemoteCandidate != nil
+            && resolved().remoteDesktopRoute == original.remoteDesktopRoute && awayAddress == original.awayHost
     }
 
     public var useDetectedTailRemote: Bool {
         get {
-            if editingTailRemote && configuration.backendID == BackendID.tailRemote { return true }
+            if editingTailRemote { return configuration.backendID == BackendID.tailRemote }
             if showsConnectionMethod { return current.prefersTailRemote == true }
             return canChooseTailRemote && declinedHost != detectedHost
         }
         set {
-            if showsConnectionMethod {
+            if let destination = tailRemoteDestination {
                 if newValue, screenSharingProblem != nil { return }
-                if configuration.backendID == BackendID.tailRemote {
-                    guard !newValue, let host = TailRemoteBackend.host(from: address) else { return }
-                    configuration.backendID = BackendID.appleScreenSharing
-                    address = host
-                    portText = ""
-                    configuration = current
-                    configuration.tailRemoteEndpoint = .init(addresses: pair, host: host)
-                    configuration.tailRemoteFitsDisplay = fitsTailRemoteDisplay
-                    configuration.tailRemoteDataSaver = usesDataSaver
-                    configuration.quality = .adaptive
-                    configuration.display = .fitToDevice
-                }
                 configuration = current
                 configuration.prefersTailRemote = newValue
-                if newValue, !keepsFallback, let detectedHost {
-                    configuration.tailRemoteEndpoint = .init(addresses: pair, host: detectedHost)
+                if newValue, !keepsFallback {
+                    configuration.tailRemoteEndpoint = .init(addresses: pair, host: destination)
                 }
-                return
-            }
-            guard editingTailRemote else {
-                declinedHost = newValue ? nil : detectedHost
-                return
-            }
-            guard useDetectedTailRemote != newValue else { return }
-            if newValue {
-                configuration.backendID = BackendID.tailRemote
-                if TailscaleAddress.isFullName(address) { address = "https://\(address):7443" }
-                portText = "7443"
+            } else if editingTailRemote {
+                guard useDetectedTailRemote != newValue else { return }
+                if newValue {
+                    configuration.backendID = BackendID.tailRemote
+                    if TailscaleAddress.isFullName(address) { address = "https://\(address):7443" }
+                    portText = "7443"
+                } else {
+                    configuration.backendID = BackendID.appleScreenSharing
+                    address = TailRemoteBackend.host(from: address) ?? address
+                    portText = ""
+                }
             } else {
-                configuration.backendID = BackendID.appleScreenSharing
-                address = TailRemoteBackend.host(from: address) ?? address
-                portText = ""
+                declinedHost = newValue ? nil : detectedHost
             }
         }
     }
@@ -560,7 +549,7 @@ public final class ComputerEditorModel: Identifiable {
         if let username = ParsedAddress(address)?.username, result.username.isEmpty { result.username = username }
         if includingDefault, showsConnectionMethod, result.prefersTailRemote == nil { result.prefersTailRemote = false }
         result.port = enteredPort
-        if editingTailRemote && !showsConnectionMethod {
+        if editingTailRemote {
             result.prefersTailRemote = false
             if result.quality == .dataSaver { result.quality = .adaptive }
         }
@@ -608,7 +597,7 @@ public final class ComputerEditorModel: Identifiable {
         }
         let (before, result) = (changes.before, changes.result)
         let identified = showsConnectionMethod && result.addresses == pair
-        if isNew || (identified && (kind == nil || result.remoteDesktopRoute != original.remoteDesktopRoute)) {
+        if let automaticKind, isNew || (identified && (kind == nil || result.remoteDesktopRoute != original.remoteDesktopRoute)) {
             repository.setKind(automaticKind, id: result.id)
         }
         let isLoosened = loosen(changes)
@@ -748,7 +737,7 @@ public final class ComputerEditorModel: Identifiable {
             requiredOwner = saved.passwordProtection.requiresUserPresence
             result = saved
             // A key deleted while the form was open is no edit to it: another window may have chosen one since.
-            result.takeChanges(from: Self.withoutAbsentKey(original, secrets: secrets), to: Self.withoutAbsentKey(form, secrets: secrets))
+            result.takeChanges(from: Self.withoutAbsentKey(original, secrets: secrets), to: Self.withoutAbsentKey(form, secrets: secrets), kind: kind)
         }
         result = Self.withoutAbsentKey(result, secrets: secrets)
         // Nothing can be required on a device without a passcode.

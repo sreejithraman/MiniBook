@@ -169,7 +169,7 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
     /// and its port are one setting: from two forms they would make an address nobody entered. Settings
     /// are compared as they are stored, so that a hardware address removed, or one this version
     /// can't read, is told from none.
-    mutating func takeChanges(from opened: ComputerConfiguration, to edited: ComputerConfiguration) {
+    mutating func takeChanges(from opened: ComputerConfiguration, to edited: ComputerConfiguration, kind: ComputerKind? = nil) {
         func take<Value: Equatable>(_ setting: WritableKeyPath<ComputerConfiguration, Value>) {
             if edited[keyPath: setting] != opened[keyPath: setting] { self[keyPath: setting] = edited[keyPath: setting] }
         }
@@ -195,11 +195,19 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
         take(\.passwordProtection.requiresUserPresence)
         take(\.passwordProtection.includedInBackups)
         take(\.awayAddress)
-        let saved = latest.at(addresses)
-        // Leaving the default selected answers only a question that's still open.
-        let defaultOnly = opened.at(addresses).prefersTailRemote == nil && edited.prefersTailRemote == false && edited.tailRemoteEndpoint == nil
-        let accept = defaultOnly ? saved.prefersTailRemote == nil : edited.choice != opened.choice
-        choice = addresses == edited.addresses && accept ? edited.choice : saved.choice
+        if kind == .omarchy {
+            if edited.remoteDesktopRoute != opened.remoteDesktopRoute || edited.awayHost != opened.awayHost {
+                prefersTailRemote = nil
+            } else if remoteDesktopRoute == opened.remoteDesktopRoute && awayHost == opened.awayHost {
+                take(\.prefersTailRemote)
+            }
+        } else {
+            let saved = latest.at(addresses)
+            // Leaving the default selected answers only a question that's still open.
+            let defaultOnly = opened.at(addresses).prefersTailRemote == nil && edited.prefersTailRemote == false && edited.tailRemoteEndpoint == nil
+            let accept = defaultOnly ? saved.prefersTailRemote == nil : edited.choice != opened.choice
+            choice = addresses == edited.addresses && accept ? edited.choice : saved.choice
+        }
         take(\.tailRemoteFitsDisplay)
         take(\.tailRemoteDataSaver)
         take(\.wakeOnLAN)
@@ -302,7 +310,7 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
         result.port = 7443
         if !allowsFittedDisplay { result.display = .remoteDisplays }
         if !allowsAudio && directTailRemoteHost == nil { result.audioEnabled = false }
-        if tunnelServerIsComputer {
+        if tunnelServerIsComputer || result.tunnelServerIsComputer {
             result.tunnel.host = ""
             result.tunnel.isEnabled = false
         } else {
