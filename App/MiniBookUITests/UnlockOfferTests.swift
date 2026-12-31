@@ -137,8 +137,12 @@ final class UnlockOfferTests: XCTestCase {
     /// Whoever is typing goes on for a while. None of it is for the desktop, nor what comes just after OK.
     @MainActor
     private func typeAsTheFieldCloses(_ app: XCUIApplication, saying message: String, _ press: (String) -> Void) {
-        app.buttons["other-password"].tapAtRest()
-        let field = app.secureTextFields["password-entry-field"].waitToExist()
+        let field = app.secureTextFields["password-entry-field"]
+        // On a slow device the field may close before the box is there. It opens again.
+        for _ in 0..<3 where !field.exists {
+            app.buttons["other-password"].waitToExist().tapAtRest()
+            _ = field.waitForExistence(timeout: 5)
+        }
         XCTAssertTrue(app.wait(10) { field.hasFocus })
         let stopped = app.staticTexts["password-entry-stopped"], end = Date.now + 40
         press("c")
