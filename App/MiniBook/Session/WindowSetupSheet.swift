@@ -30,9 +30,9 @@ struct WindowSetupSheet: View {
                     if setup.hasTerminal {
                         switch setup.need {
                         case .key:
-                            Text("A terminal is opening on “\(session.title)”. Once you see it, tap Add This iPhone. MiniBook types this there for you:")
+                            Text("A terminal is opening on “\(session.asked.text)”. Once you see it, tap Add This iPhone. MiniBook types this there for you:")
                         case .ssh:
-                            Text("Do you see a new terminal in front on “\(session.title)”? Then tap Enter Command. Read it there, press Return, and type your password for “\(session.title)” when it asks. MiniBook doesn’t save that password.")
+                            Text("Do you see a new terminal in front on “\(session.asked.text)”? Then tap Enter Command. Read it there, press Return, and type your password for “\(session.asked.name)” when it asks. MiniBook doesn’t save that password.")
                         }
                         if setup.need == .key { command }
                         // Out of the way: copying ends the setup, with the rest left to the user.
@@ -46,10 +46,10 @@ struct WindowSetupSheet: View {
                         // Read already, before there was a terminal.
                         if setup.need == .ssh { command }
                     } else if setup.need == .ssh {
-                        Text("“\(session.title)” doesn’t answer over SSH, so it’s probably turned off there. MiniBook can open a terminal and enter Omarchy’s own command to turn it on:")
+                        Text("“\(session.asked.text)” doesn’t answer over SSH, so it’s probably turned off there. MiniBook can open a terminal and enter Omarchy’s own command to turn it on:")
                         command
                         VStack(alignment: .leading, spacing: 8) {
-                            change("SSH turns on now and whenever “\(session.title)” starts, and its firewall lets SSH in. If the SSH server isn’t installed, it’s installed first.", systemImage: "power")
+                            change("SSH turns on now and whenever “\(session.asked.name)” starts, and its firewall lets SSH in. If the SSH server isn’t installed, it’s installed first.", systemImage: "power")
                             change("This device gets a key to sign in to your account there, for windows and files.", systemImage: "key")
                             change("Signing in over SSH with a password is turned off. Any device that does so needs a key first.", systemImage: "lock")
                         }
@@ -58,7 +58,7 @@ struct WindowSetupSheet: View {
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     } else {
-                        Text("“\(session.title)” doesn’t know this iPhone yet. MiniBook can make a key for it, then open a terminal there to add the key. If its screen is locked, unlock it first.")
+                        Text("“\(session.asked.text)” doesn’t know this iPhone yet. MiniBook can make a key for it, then open a terminal there to add the key. If its screen is locked, unlock it first.")
                         Text("This iPhone will be able to sign in to your account there over SSH, for windows and files.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)

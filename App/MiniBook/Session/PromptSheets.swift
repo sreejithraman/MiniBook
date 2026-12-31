@@ -21,33 +21,35 @@ extension SessionModel {
 struct PromptSheet: View {
     let pending: PromptBroker.Pending
     let broker: PromptBroker
-    let computerName: String
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         NavigationStack {
             Group {
                 switch pending.prompt {
                 case .credentials(let request):
-                    CredentialForm(request: request, broker: broker, computerName: computerName, isFromFallbackRung: pending.isFromFallbackRung)
+                    CredentialForm(request: request, broker: broker, isFromFallbackRung: pending.isFromFallbackRung)
                 case .hostKey(let challenge):
                     HostKeyForm(challenge: challenge, broker: broker) { broker.cancelPending(id: pending.id) }
                 case .sessionSelect(let request):
-                    SessionSelectForm(request: request, broker: broker, computerName: computerName)
+                    SessionSelectForm(request: request, broker: broker)
                 case .keyPassphrase(let request):
                     AnswersForm(
-                        identity: PromptIdentity(symbol: "key.fill", title: request.keyName, detail: String(localized: "SSH key for “\(computerName)”")),
+                        identity: PromptIdentity(
+                            symbol: "key.fill", title: request.keyName, address: broker.asked.address, detail: String(localized: "SSH key for “\(broker.asked.name)”")
+                        ),
                         title: "",
                         instruction: String(localized: "Enter the passphrase for the key “\(request.keyName)”."),
                         note: String(localized: "It only unlocks this key, and isn’t saved."),
                         failure: request.attempt > 1 ? String(localized: "That passphrase didn’t unlock the key.") : nil,
-                        questions: [.init(text: String(localized: "Passphrase"), echoesInput: false)]
+                        questions: [.init(text: String(localized: "Passphrase"), echoesInput: false)], broker: broker
                     ) { broker.reply(.passphrase($0[0]), remember: false) }
                 case .keyboardInteractive(let request):
                     AnswersForm(
-                        identity: PromptIdentity(context: request.context, computerName: computerName, broker: broker),
+                        identity: PromptIdentity(context: request.context, broker: broker),
                         title: request.title, instruction: request.instruction,
                         note: String(localized: "Your answer is used once and isn’t saved."),
-                        failure: nil, questions: request.questions
+                        failure: nil, questions: request.questions, broker: broker
                     ) {
                         broker.reply(.answers($0))
                     }
@@ -64,11 +66,24 @@ struct PromptSheet: View {
         }
         // Swiping the sheet away would leave the back end waiting; make the choice explicit.
         .interactiveDismissDisabled()
-        .presentationDetents(isChangedHostKey ? [.large] : [.medium, .large])
+        .presentationDetents(isChangedHostKey || broker.needsRoomForAddress(at: dynamicTypeSize) ? [.large] : [.medium, .large])
     }
 
     private var isChangedHostKey: Bool {
         if case .hostKey(let challenge) = pending.prompt, case .changed = challenge.status { true } else { false }
+    }
+}
+
+private extension PromptBroker {
+    /// At the largest text sizes the address takes most of the screen: a sheet of half of it, or the keyboard,
+    /// would hide it. The keyboard is then left to a tap.
+    func needsRoomForAddress(at size: DynamicTypeSize) -> Bool { size.isAccessibilitySize && asked.address != nil }
+}
+
+extension Text {
+    /// An address or a fingerprint. A hyphen added where a line breaks would look like part of it.
+    init(exact text: String) {
+        self = Text(verbatim: text).typesettingLanguage(.init(identifier: "zxx"))
     }
 }
 
@@ -79,6 +94,8 @@ private struct PromptIdentity: View {
     var symbol: String?
     var accent = SessionAccent(tile: Color(uiColor: .secondarySystemFill), glyph: .primary, solid: .secondary)
     let title: String
+    /// On a line of its own, where it is read whole.
+    var address: String?
     let detail: String
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -93,8 +110,12 @@ private struct PromptIdentity: View {
                     .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.headline).foregroundStyle(Color.primary)
+                Text(exact: title).font(.headline).foregroundStyle(Color.primary)
+                    .lineLimit(symbol == nil && address != nil && dynamicTypeSize.isAccessibilitySize ? 2 : nil)
+                // Under the computer's name, which a server or a key has in its detail.
+                if symbol == nil { addressLine }
                 Text(detail).font(.subheadline).foregroundStyle(Color.supportingText)
+                if symbol != nil { addressLine }
             }
             .fixedSize(horizontal: false, vertical: true)
         }
@@ -105,30 +126,47 @@ private struct PromptIdentity: View {
         .accessibilityAddTraits(.isHeader)
         .accessibilityIdentifier("prompt-identity")
     }
+
+    @ViewBuilder private var addressLine: some View {
+        if let address {
+            // Quiet beside the name, but in full contrast at the largest text sizes.
+            let isLarge = dynamicTypeSize.isAccessibilitySize
+            Text(exact: address).font(.subheadline.weight(isLarge ? .medium : .regular))
+                .foregroundStyle(isLarge ? Color.primary : Color.supportingText)
+        }
+    }
 }
 
 extension PromptIdentity {
-    init(symbol: String, title: String, detail: String) {
+    init(kind: ComputerKind?, accent: SessionAccent? = nil, computer: AskedComputer, detail: String) {
+        self.init(kind: kind, title: computer.name, address: computer.address, detail: detail)
+        if let accent { self.accent = accent }
+    }
+
+    init(symbol: String, title: String, address: String? = nil, detail: String) {
         self.symbol = symbol
         self.title = title
+        self.address = address
         self.detail = detail
     }
 
     @MainActor
-    init(context: PromptContext, computerName: String, broker: PromptBroker, isFromFallbackRung: Bool = false) {
+    init(context: PromptContext, broker: PromptBroker, isFromFallbackRung: Bool = false) {
         let session = broker.session
         func computer(_ detail: String) -> PromptIdentity {
-            var identity = PromptIdentity(kind: session?.shownKind, title: computerName, detail: detail)
+            var identity = PromptIdentity(kind: session?.shownKind, computer: broker.asked, detail: detail)
             if let session { identity.accent = session.accent }
             return identity
         }
+        let tunnelEnd: AskedComputer? = if case .sshTunnel(let host) = context { broker.tunnelEnd(through: host) } else { nil }
         self = switch context {
         case .remoteDesktop:
             computer(isFromFallbackRung || session?.computer.backendID == BackendID.vnc ? String(localized: "VNC") : String(localized: "Screen Sharing"))
         case .sshTunnel(let host):
-            PromptIdentity(symbol: "lock.fill", title: host, detail: String(localized: "SSH tunnel to “\(computerName)”"))
+            PromptIdentity(symbol: "lock.fill", title: host.shownAsAddress, address: tunnelEnd?.address,
+                           detail: tunnelEnd.map { String(localized: "SSH tunnel to “\($0.name)”") } ?? String(localized: "SSH Tunnel"))
         case .fileAccess(let host):
-            PromptIdentity(symbol: "lock.fill", title: host, detail: session?.isSigningInForWindows == true
+            PromptIdentity(symbol: "lock.fill", title: host.shownAsAddress, detail: session?.isSigningInForWindows == true
                 ? String(localized: "Windows and apps over SSH") : String(localized: "Files over SSH"))
         case .lockScreen(let user, _):
             computer(String(localized: "Unlock as “\(user)”"))
@@ -139,7 +177,6 @@ extension PromptIdentity {
 private struct CredentialForm: View {
     let request: CredentialRequest
     let broker: PromptBroker
-    let computerName: String
     /// Asked for by a weaker fallback connection after the computer's own failed: the password is
     /// used for this connection only and never kept, so nothing is offered to remember.
     var isFromFallbackRung = false
@@ -147,6 +184,7 @@ private struct CredentialForm: View {
     @State private var password = ""
     @State private var remember = true
     @FocusState private var focus: Field?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private enum Field { case username, password }
 
@@ -187,7 +225,7 @@ private struct CredentialForm: View {
                     .onSubmit(submit)
                     .accessibilityIdentifier("prompt-password")
             } header: {
-                PromptIdentity(context: request.context, computerName: computerName, broker: broker, isFromFallbackRung: isFromFallbackRung)
+                PromptIdentity(context: request.context, broker: broker, isFromFallbackRung: isFromFallbackRung)
             } footer: {
                 if let failure {
                     Label(failure, systemImage: "exclamationmark.circle.fill")
@@ -233,6 +271,7 @@ private struct CredentialForm: View {
         }
         .onAppear {
             username = broker.suggestedUsername(for: request)
+            guard !broker.needsRoomForAddress(at: dynamicTypeSize) else { return }
             focus = needsUsername && username.isEmpty ? .username : .password
         }
     }
@@ -300,7 +339,7 @@ private struct HostKeyForm: View {
                 }
             }
             Section("Server") {
-                LabeledContent("Address") { exact(challenge.port == 22 ? challenge.host : "\(challenge.host):\(challenge.port)") }
+                LabeledContent("Address") { Text(exact: challenge.port == 22 ? challenge.host.shownAsAddress : "\(challenge.host.shownAsAddress):\(challenge.port)") }
                 LabeledContent("Key Type", value: challenge.algorithm)
             }
             Section(previousFingerprint == nil ? "Fingerprint" : "New Fingerprint") {
@@ -345,13 +384,8 @@ private struct HostKeyForm: View {
             : String(localized: "Someone could be intercepting the connection. Don’t continue unless you know why the key changed.")
     }
 
-    /// Compared with what the computer shows: a hyphen added where a line breaks would look like part of it.
-    private func exact(_ text: String) -> Text {
-        Text(verbatim: text).typesettingLanguage(.init(identifier: "zxx"))
-    }
-
     private func fingerprint(_ text: String) -> some View {
-        exact(text)
+        Text(exact: text)
             .font(.callout.monospaced())
             .textSelection(.enabled)
             .accessibilityLabel("Fingerprint")
@@ -363,7 +397,6 @@ private struct HostKeyForm: View {
 private struct SessionSelectForm: View {
     let request: SessionSelectRequest
     let broker: PromptBroker
-    let computerName: String
 
     var body: some View {
         Form {
@@ -389,7 +422,7 @@ private struct SessionSelectForm: View {
             } header: {
                 PromptIdentity(
                     kind: broker.session?.shownKind, accent: broker.session?.accent ?? .mac,
-                    title: computerName, detail: String(localized: "\(request.consoleUser) is using this computer")
+                    computer: broker.asked, detail: String(localized: "\(request.consoleUser) is using this computer")
                 )
             } footer: {
                 if request.previousRequestDeclined {
@@ -416,9 +449,11 @@ private struct AnswersForm: View {
     let note: String
     let failure: String?
     let questions: [KeyboardInteractiveRequest.Question]
+    let broker: PromptBroker
     var onSubmit: ([String]) -> Void
     @State private var answers: [String] = []
     @FocusState private var focus: Int?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var canSubmit: Bool { !answers.contains(where: \.isEmpty) }
 
@@ -477,6 +512,7 @@ private struct AnswersForm: View {
         }
         .onAppear {
             answers = Array(repeating: "", count: questions.count)
+            guard !broker.needsRoomForAddress(at: dynamicTypeSize) else { return }
             focus = questions.isEmpty ? nil : 0
         }
     }

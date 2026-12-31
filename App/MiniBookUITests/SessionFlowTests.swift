@@ -106,6 +106,47 @@ final class SessionFlowTests: XCTestCase {
         assertDisplay(isHDR: false, "turned off")
     }
 
+    /// At the largest text sizes an address takes most of the screen, so the sheet is full height and the
+    /// keyboard waits. With only one of the two, it opens as ever.
+    @MainActor
+    func testAnAddressInTheLargestTextIsReadBeforeTheKeyboardOpens() {
+        let largest = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        func signIn(isLarge: Bool, hasAddress: Bool) -> XCUIApplication {
+            let app = XCUIApplication.minibook(
+                scenario: hasAddress ? "first-launch" : "bad-password", autoConnect: !hasAddress, extra: isLarge ? largest : []
+            )
+            if hasAddress {
+                let found = app.buttons["discovered-Kitchen iMac"].waitToExist()
+                for _ in 0..<8 where !found.isHittable { app.swipeUp() }
+                found.tap()
+            }
+            let identity = app.element("prompt-identity").waitToExist().label
+            XCTAssertEqual(identity, hasAddress ? "Kitchen iMac, kitchen-imac.local, Screen Sharing" : "Studio Mac, Screen Sharing")
+            return app
+        }
+        for (isLarge, hasAddress) in [(false, true), (true, false)] {
+            let app = signIn(isLarge: isLarge, hasAddress: hasAddress)
+            XCTAssertTrue(app.buttons["Sheet Grabber"].waitForExistence(timeout: 5), "half height, large text: \(isLarge)")
+            let fields = [app.textFields["prompt-username"], app.secureTextFields["prompt-password"]]
+            XCTAssertTrue(app.wait(10) { fields.contains(where: \.hasFocus) }, "ready to type, large text: \(isLarge)")
+        }
+
+        let app = signIn(isLarge: true, hasAddress: true)
+        let username = app.textFields["prompt-username"], password = app.secureTextFields["prompt-password"]
+        XCTAssertFalse(app.wait(3) { username.hasFocus || password.hasFocus || app.keyboards.firstMatch.exists || app.buttons["Sheet Grabber"].exists })
+        for field in [username, password] {
+            // Typing in the one before may still move it.
+            for _ in 0..<6 where !app.wait(3, until: { field.isHittable }) { app.swipeUp(velocity: .slow) }
+            field.tap()
+            XCTAssertTrue(app.wait(10) { field.hasFocus })
+            field.typeText("demo")
+            XCTAssertTrue(field.isHittable, "what is typed can be seen")
+        }
+        XCTAssertEqual(username.value as? String, "demo")
+        app.buttons["Connect"].tap()
+        app.remoteDisplay.waitToExist()
+    }
+
     @MainActor
     func testWrongPasswordShowsInlineErrorThenConnects() {
         let app = XCUIApplication.minibook(scenario: "bad-password", autoConnect: true)
@@ -185,6 +226,9 @@ final class SessionFlowTests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Kitchen iMac")).firstMatch.waitToExist().tap()
         let save = app.switches["prompt-save-computer"].waitToExist()
         XCTAssertEqual(save.value as? String, "1")
+        // Nobody typed its name, so where it is goes with it.
+        let identity = app.element("prompt-identity").label
+        XCTAssertTrue(identity.contains("Kitchen iMac") && identity.contains("kitchen-imac.local"), identity)
         let username = app.textFields["prompt-username"].waitToExist()
         username.tap()
         username.typeText("demo")
@@ -195,8 +239,9 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         app.answerSavePasswordPrompt()
         app.disconnectSession()
-        // Saved, with its password: it is now a computer of the library, and connects without asking.
-        let saved = app.buttons["computer-Kitchen iMac"].waitToExist()
+        // Saved, with its password: it is now a computer of the library, and connects without asking. It goes by the
+        // name it gave for itself, which every simulated Mac has.
+        let saved = app.buttons["computer-Studio Mac"].waitToExist()
         saved.tap()
         app.remoteDisplay.waitToExist()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
@@ -1492,13 +1537,22 @@ final class SessionFlowTests: XCTestCase {
         app.workspaceMap.buttons["window-0xd3"].waitToExist()
     }
 
+    /// Another computer takes the same name during the session, so both steps say which one gets the key.
     @MainActor
     func testAnOmarchyDesktopIsSetUpToShowItsWindows() {
-        let app = XCUIApplication.minibook(scenario: "omarchy-new", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"])
+        let app = XCUIApplication.minibook(
+            scenario: "omarchy-new", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked", "-MiniBookSharedName"]
+        )
+        func isNamed(in words: String) -> Bool {
+            app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch.waitForExistence(timeout: 5)
+        }
         app.buttons["strip-show-windows"].tapAtRest()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
-        app.buttons["window-setup-begin"].waitToExist().tap()
+        let begin = app.buttons["window-setup-begin"].waitToExist()
+        XCTAssertTrue(isNamed(in: "“Omarchy (studio-mac.local)” doesn’t know this iPhone yet."))
+        begin.tap()
         let add = app.buttons["window-setup-add"].waitToExist()
+        XCTAssertTrue(isNamed(in: "A terminal is opening on “Omarchy (studio-mac.local)”."))
         wait(for: [expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: add)], timeout: 10)
         add.tap()
         app.buttons["window-0xa1"].waitToExist()

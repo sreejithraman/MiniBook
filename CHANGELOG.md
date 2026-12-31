@@ -6,6 +6,12 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.3.0
 
+- A computer saved without a name now shows its own name in Computers once MiniBook knows it, in place of its address.
+  A Mac or an Omarchy desktop with WayShare gives it when you connect, and one on your network can give it before that.
+  When you add a computer from Nearby, Name now starts empty too, so the list follows if that computer is renamed.
+  A name you type always wins, and clearing it brings back the computer's own. If a computer's own name matches
+  another computer's name, its address is shown too. Names you typed stay as they are. To try it: add a computer by its
+  address, leave Name empty, connect, then disconnect.
 - Fixed a pointer that could look large, blurry or the wrong shape after reconnecting. Try reconnecting and moving over text, a link and the desktop.
 - When a password field is open on your Mac, MiniBook now offers two choices: Mac Password types the one saved for this
   Mac, and Other… opens a box where you can pick one from Passwords or your password manager above the keyboard, or type

@@ -46,7 +46,7 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
     }
 
     public var id: UUID
-    /// Display name. Empty means "use the address".
+    /// The name the person typed. Empty means "use the computer's own, or its address" (``ComputerName``).
     public var name: String
     public var host: String
     /// `nil` means the back end's default port.
@@ -222,10 +222,11 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
         self.isDemo = isDemo
     }
 
-    /// What to call the computer in the interface.
+    /// The name typed for it, or its address. Where the computer may be saved, the interface shows
+    /// ``ComputerRepository/shownName(of:learned:)`` instead, which knows the computer's own name too.
     public var displayName: String {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
-        return trimmed.isEmpty ? host : trimmed
+        return trimmed.isEmpty ? host.shownAsAddress : trimmed
     }
 
     /// A computer whose protocol is found out on connecting, Screen Sharing or VNC, rather than
@@ -327,9 +328,13 @@ public struct ComputerRecord: Sendable, Hashable, Identifiable {
     public var lastConnected: Date?
     /// The mode the last session negotiated.
     public var lastMode: SessionMode?
-    /// The name the computer gave for itself when last connected. A Mac reports its computer name,
-    /// the one it also advertises to computers nearby.
+    /// The name the computer gave for itself when last connected. A Mac reports its computer name, the
+    /// one it also advertises to computers nearby.
     public var remoteName: String?
+    /// The name last advertised nearby at its address. Only for showing: another machine may have it too.
+    public var advertisedName: String?
+    /// What to call it if no name was typed.
+    var learnedName: String? { ComputerName.learned(remoteName, advertisedName) }
     /// What the computer was last seen to be, by a session or nearby.
     public var kind: ComputerKind?
     /// What to show it as: what the user chose, or else what it was seen to be.
@@ -337,13 +342,14 @@ public struct ComputerRecord: Sendable, Hashable, Identifiable {
 
     public init(
         configuration: ComputerConfiguration, thumbnail: Data? = nil, lastConnected: Date? = nil, lastMode: SessionMode? = nil,
-        remoteName: String? = nil, kind: ComputerKind? = nil
+        remoteName: String? = nil, advertisedName: String? = nil, kind: ComputerKind? = nil
     ) {
         self.configuration = configuration
         self.thumbnail = thumbnail
         self.lastConnected = lastConnected
         self.lastMode = lastMode
         self.remoteName = remoteName
+        self.advertisedName = advertisedName
         self.kind = kind
     }
 

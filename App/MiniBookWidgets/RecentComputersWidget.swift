@@ -202,7 +202,8 @@ private struct ComputerBlock: View {
             if !computer.name.contains(" ") {
                 text.font(font.weight(.semibold).scaled(by: 0.75)).lineLimit(1)
             }
-            text.font(font.weight(.semibold)).lineLimit(lines).minimumScaleFactor(0.8)
+            // Computers of the same name differ at the end, by their address.
+            text.font(font.weight(.semibold)).lineLimit(lines).minimumScaleFactor(0.8).truncationMode(.middle)
         }
         .privacySensitive()
     }
