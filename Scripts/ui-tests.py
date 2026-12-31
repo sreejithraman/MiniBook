@@ -127,6 +127,7 @@ AREAS = [
     (SESSION + "WindowSetupSheet.swift", APPS_AND_WINDOWS),
     (SESSION + "PasswordEntryBar.swift", PASSWORDS),
     (SESSION + "UnlockControl.swift", PASSWORDS),
+    (SESSION + "OwnerCheckOffer.swift", PASSWORDS),
 ]
 
 

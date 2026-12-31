@@ -17,6 +17,10 @@ struct ScriptedLockScreen: Sendable {
     /// The Mac that locks, which can be asked over SSH too. As for an ordinary lock, it tells the session only of
     /// a secure text field.
     var mac: ScriptedMac?
+    /// An app's password field instead of a lock screen. It takes any password.
+    var isAppsField = false
+    /// The field closes by itself this long after it got focus, and opens again a little later.
+    var closes: Duration?
     /// Its displays sleep, and wake for the first input in this time. Until then it loses all of it.
     var wakes: Duration?
 
@@ -38,16 +42,23 @@ struct ScriptedLockScreen: Sendable {
                 seen = session?.receivedInput.count ?? 0
             }
             var typed = ""
+            var end = closes.map { ContinuousClock.now + $0 }
             while true {
                 try? await Task.sleep(for: .milliseconds(100))
                 guard let session, !session.state.isDisconnected else { return }
+                if let closes, let closed = end, .now >= closed {
+                    unlock(session)
+                    try? await Task.sleep(for: .seconds(6))
+                    set(isLocked: true, on: session)
+                    end = .now + closes
+                }
                 let input = session.receivedInput
                 for event in input.dropFirst(seen) {
                     switch event {
                     case .text(let text):
                         for character in text {
                             if character.isNewline {
-                                if typed == password { return unlock(session) }
+                                if typed == password || isAppsField { return unlock(session) }
                                 typed = ""
                             } else {
                                 typed.append(character)
@@ -56,7 +67,7 @@ struct ScriptedLockScreen: Sendable {
                     case .key(let key) where key.phase == .down && !key.modifiers.hasCommand && !key.modifiers.hasControl:
                         switch key.key {
                         case .returnOrEnter?, .keypadEnter?:
-                            if typed == password { return unlock(session) }
+                            if typed == password || isAppsField { return unlock(session) }
                             typed = ""
                         case .escape?:
                             typed = ""
@@ -80,6 +91,10 @@ struct ScriptedLockScreen: Sendable {
 
     private func set(isLocked: Bool, on session: SimulatedSession) {
         if let desktop { return desktop.change { $0.isLocked = isLocked } }
+        if isAppsField {
+            mac?.change { $0.asksForPassword = isLocked }
+            return session.simulateNotice(.remoteSecureInput(isLocked))
+        }
         if let mac {
             mac.change { $0.isLocked = isLocked }
             return session.simulateNotice(.remoteSecureInput(isLocked))

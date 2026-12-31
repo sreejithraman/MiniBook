@@ -259,6 +259,22 @@ public enum PasswordEntry {
     }
 }
 
+/// Why the field for a password can't go on. See ``SessionModel/stopPasswordEntry(_:)``.
+public enum PasswordEntryStop: Sendable, Hashable {
+    case fieldClosed, locked, disconnected
+    /// Its own view was made anew, without what was in it.
+    case interrupted
+
+    public func message(for computer: String) -> String {
+        switch self {
+        case .fieldClosed: String(localized: "The password field on “\(computer)” closed. Nothing was typed.", bundle: #bundle)
+        case .locked: String(localized: "“\(computer)” was locked. Nothing was typed.", bundle: #bundle)
+        case .disconnected: String(localized: "The connection to “\(computer)” ended. Nothing was typed.", bundle: #bundle)
+        case .interrupted: String(localized: "Entering the password was interrupted. Nothing was typed.", bundle: #bundle)
+        }
+    }
+}
+
 enum ThumbnailEncoder {
     /// JPEG data for a library thumbnail.
     static func jpegData(from image: CGImage, quality: Double = 0.8) -> Data? {

@@ -477,6 +477,8 @@ public final class SessionUIState {
     /// The field for a password to type at the remote machine is showing. It has the keyboard while
     /// it does.
     public internal(set) var isPasswordEntryPresented = false
+    /// It takes no password any more, but still has the keyboard, until the person puts it away.
+    public internal(set) var passwordEntryStop: PasswordEntryStop?
 
     init(preferences: SessionPreferences) {
         inputMode = preferences.inputMode

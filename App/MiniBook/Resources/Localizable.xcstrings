@@ -403,6 +403,7 @@
     "Open Terminal" : {},
     "Open Terminal Again" : {},
     "Open “%@” in New Window" : {},
+    "Opens a field for a password from your password manager, or one you type." : {},
     "Opens a simulated Mac on this device." : {},
     "Opens Files" : {},
     "Opens MiniBook and connects to a saved computer." : {
@@ -414,7 +415,9 @@
     "Orange" : {
       "comment" : "A computer's colour."
     },
+    "Other Password…" : {},
     "Other Window" : {},
+    "Other…" : {},
     "Passphrase" : {},
     "Password" : {},
     "Password Security" : {},

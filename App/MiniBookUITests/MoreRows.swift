@@ -11,7 +11,9 @@ import XCTest
 extension XCUIApplication {
     /// Opens More from the toolbar, or leaves it open and goes back to its tiles.
     func openMoreRows(file: StaticString = #filePath, line: UInt = #line) {
-        if element("more-panel").exists {
+        // One that is closing is still there for a moment.
+        let panel = element("more-panel")
+        if panel.exists, !panel.waitForNonExistence(timeout: 1) {
             if buttons["more-back"].exists { buttons["more-back"].tap() }
         } else {
             if !wait(5, until: { self.lookAtToolbar().has("more-menu") }) { showControls() }
