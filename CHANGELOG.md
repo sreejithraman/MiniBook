@@ -12,6 +12,7 @@ made from the section for its version, so write entries as plain text for tester
   A name you type always wins, and clearing it brings back the computer's own. If a computer's own name matches
   another computer's name, its address is shown too. Names you typed stay as they are. To try it: add a computer by its
   address, leave Name empty, connect, then disconnect.
+- Fixed a pointer that could look large, blurry or the wrong shape after reconnecting. Try reconnecting and moving over text, a link and the desktop.
 - When a password field is open on your Mac, MiniBook now offers two choices: Mac Password types the one saved for this
   Mac, and Other… opens a box where you can pick one from Passwords or your password manager above the keyboard, or type
   it. If no password is saved for the Mac, there's one button, Enter Password…. You press Return yourself. If the field

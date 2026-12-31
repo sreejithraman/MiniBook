@@ -124,6 +124,27 @@ import Testing
         #expect(cache.apply(cacheID: 7, hotspotX: 0, hotspotY: 0, width: 0, height: 0, deflated: Data()) == .shape(second))
     }
 
+    @Test func reconnectsCanReuseTheSameCursorKey() throws {
+        var identities = Set<UInt64>()
+        for connection in 0..<6 {
+            var cache = CursorCache()
+            var pixels = raw
+            pixels[0] = UInt8(connection)
+            let stored = cache.apply(cacheID: .max, hotspotX: 1, hotspotY: 0, width: 2, height: 2, deflated: Deflate.compress(pixels))
+            let selected = cache.apply(cacheID: .max, hotspotX: 0, hotspotY: 0, width: 0, height: 0, deflated: Data())
+            guard case .shape(let image) = stored, case .shape(let replay) = selected else {
+                Issue.record("expected a stored and reselected shape")
+                return
+            }
+            #expect(identities.insert(image.id).inserted)
+            #expect(replay.id == image.id)
+            #expect(replay.bgraPixels.first == UInt8(connection))
+            #expect(replay.hotspot == PixelPoint(x: 1, y: 0))
+            #expect(replay.pixelSize == PixelSize(width: 2, height: 2))
+            #expect(replay.scale == 1)
+        }
+    }
+
     @Test func badShapesAreSkippedWithoutDisturbingGoodOnes() {
         var cache = CursorCache()
         let good = cache.apply(cacheID: 1, hotspotX: 0, hotspotY: 0, width: 2, height: 2, deflated: Deflate.compress(raw))

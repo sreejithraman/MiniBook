@@ -222,7 +222,7 @@ let package = Package(
         ),
         .testTarget(
             name: "RemoteDesktopRenderTests",
-            dependencies: ["RemoteDesktopRender", "RemoteDesktopCore", "RemoteDesktopSimulated"],
+            dependencies: ["RemoteDesktopRender", "RemoteDesktopCore", "RemoteDesktopSimulated", "ARDProtocol"],
             path: "Packages/RemoteDesktopMedia/Tests/RemoteDesktopRenderTests"
         ),
         .testTarget(
