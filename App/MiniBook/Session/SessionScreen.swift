@@ -87,7 +87,7 @@ struct SessionScreen: View {
 
         .titlePanelSheet(in: $titlePanels, isSheet: showsPanelsAsSheets, taps: titlePanelTaps, onClose: panelClosed) { panel($0) }
         .sheet(item: afterPanels(session.promptForSheet(inFiles: false))) { pending in
-            PromptSheet(pending: pending, broker: session.prompts, computerName: session.title)
+            PromptSheet(pending: pending, broker: session.prompts)
                 .sessionSheetAppearance(userColorScheme, hidesStatusBar: ownsTheScreen)
         }
         .sheet(item: afterPanels(Binding(get: { session.windowSetup }, set: { if $0 == nil { session.cancelWindowSetup() } }))) { setup in

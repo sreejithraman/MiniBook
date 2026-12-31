@@ -103,7 +103,7 @@ struct ComputerCard: View {
             formatter.unitsStyle = .full
             return String(localized: "Connected \(formatter.localizedString(for: date, relativeTo: now))")
         }
-        return item.name == configuration.host ? String(localized: "Never connected") : configuration.host
+        return item.name == configuration.host.shownAsAddress ? String(localized: "Never connected") : configuration.host.shownAsAddress
     }
 }
 
@@ -118,10 +118,10 @@ struct DiscoveredRow: View {
                 ComputerTile(kind: computer.kind)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(computer.name)
+                Text(computer.shownName)
                     .font(.headline)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
-                Text(computer.port == 5900 ? computer.host : Endpoint(host: computer.host, port: computer.port).description)
+                Text(computer.shownAddress)
                     .font(.subheadline)
                     .foregroundStyle(Color.supportingText)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)

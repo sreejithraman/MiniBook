@@ -89,6 +89,37 @@ import Testing
         ]) == ["Studio (a.local) 3", "Studio (b.local)", "Stúdio (A.local)", "Studio (a.local) 2", "Studio (a.local) 2"])
     }
 
+    @Test(arguments: [
+        "Studio Mac (10.0.0.5)", "Studio Mac (10.0.0.5:5901) 3", "Now at 10.0.0.5", "Desk (desk.example.com)", "Desk （desk.local） 2",
+    ])
+    func aNameWithAnAddressInItShowsItsOwn(name: String) {
+        #expect(shown([
+            (ComputerConfiguration(name: "Studio Mac", host: "10.0.0.5"), nil), (ComputerConfiguration(host: "10.0.0.66"), name),
+        ]) == ["Studio Mac", "\(name) (10.0.0.66)"])
+    }
+
+    @Test(arguments: ["Alex’s MacBook Pro (2)", "omarchy (wayshare)", "Studio v1.2", "Studio (10.0.0.66)"])
+    func aNameWithoutAnotherAddressStaysAsItIs(name: String) {
+        #expect(shown([(ComputerConfiguration(name: "Desk", host: "10.0.0.5"), nil), (ComputerConfiguration(host: "10.0.0.66"), name)]) == ["Desk", name])
+    }
+
+    /// They get their addresses, and no number: addresses that differ by a dash are two.
+    @Test func namesThatDifferByDashesSpacesOrApostrophesShowTheirAddresses() {
+        #expect(shown([
+            (ComputerConfiguration(host: "mac-a.local"), "Jamie’s MacBook Air"),
+            (ComputerConfiguration(host: "maca.local"), "Jamie's MacBook-Air"),
+            (ComputerConfiguration(host: "b.local"), "Jamies\u{FFFC}MacBookAir"),
+        ]) == ["Jamie’s MacBook Air (mac-a.local)", "Jamie's MacBook-Air (maca.local)", "JamiesMacBookAir (b.local)"])
+    }
+
+    @Test func anAddressIsShownWithoutWhatCannotBeSeen() {
+        let turned = ComputerConfiguration(host: "\u{202E}lacol\u{200B}.oiduts")
+        #expect(shown([(turned, nil), (ComputerConfiguration(host: "a.local"), "Studio"), (turned, "Studio")])
+            == ["\u{FFFD}lacol\u{FFFD}.oiduts", "Studio (a.local)", "Studio (\u{FFFD}lacol\u{FFFD}.oiduts)"])
+        #expect(turned.host == "\u{202E}lacol\u{200B}.oiduts", "it still connects to the address as it is")
+        #expect(shown([(ComputerConfiguration(host: String(repeating: "a", count: 5000)), nil)])[0].count <= 254)
+    }
+
     @Test func aComputerCannotPassForAnothersAddress() {
         #expect(shown([
             (ComputerConfiguration(host: "10.0.0.5"), nil),
@@ -112,13 +143,13 @@ import Testing
         )
     }
 
-    private func save(_ computer: ComputerConfiguration, learned: String? = nil, at time: TimeInterval = 0) {
-        repository.save(computer, now: Date(timeIntervalSince1970: time))
-        if let learned { connect(computer, name: learned) }
+    private func save(_ computer: ComputerConfiguration, learned: String? = nil, at time: TimeInterval = 0, in other: ComputerRepository? = nil) {
+        (other ?? repository).save(computer, now: Date(timeIntervalSince1970: time))
+        if let learned { connect(computer, name: learned, in: other) }
     }
 
-    private func connect(_ computer: ComputerConfiguration, name: String?) {
-        repository.recordConnection(id: computer.id, mode: .standard, remoteName: name, at: Date(timeIntervalSince1970: 100))
+    private func connect(_ computer: ComputerConfiguration, name: String?, in other: ComputerRepository? = nil) {
+        (other ?? repository).recordConnection(id: computer.id, mode: .standard, remoteName: name, at: Date(timeIntervalSince1970: 100))
     }
 
     @Test func theListFollowsWhatTheComputerSays() {
@@ -262,6 +293,40 @@ import Testing
         #expect(library.nearbyEndpoint(of: computer) == nil)
     }
 
+    /// Where it is, isn't what it is called.
+    @Test func theAddressOfOneWithoutANameHidesNoOtherComputer() async throws {
+        let computer = ComputerConfiguration(name: "Desk Local", host: "10.0.0.5")
+        save(computer)
+        let library = library(nearby: BonjourMapping.computers(
+            [BonjourService(name: "---", type: "_rfb._tcp", domain: "local."): BonjourAddress(host: "desk.local", port: 5900)],
+            backendID: BackendID.appleScreenSharing
+        ))
+        library.startDiscovery()
+        defer { library.stopDiscovery() }
+        try await waitUntil { !library.discovered.isEmpty }
+        #expect(library.items.map(\.isOnline) == [false])
+    }
+
+    @Test func theDeleteQuestionFollowsTheNumbers() throws {
+        let computers = (0..<3).map { _ in ComputerConfiguration(host: "10.0.0.5") }
+        for (index, computer) in computers.enumerated() { save(computer, learned: "Studio Mac", at: TimeInterval(index)) }
+        let library = library()
+        let editor = try #require(library.editor(for: computers[2].id))
+        #expect(editor.savedName == "Studio Mac (10.0.0.5) 3")
+        library.delete(computers[0].id)
+        #expect(editor.savedName == "Studio Mac (10.0.0.5) 2")
+    }
+
+    @Test func copiesOfComputersWithTheSameNameAreToldApart() {
+        let first = ComputerConfiguration(host: "a.local"), second = ComputerConfiguration(host: "b.local")
+        save(first, learned: "Studio")
+        save(second, learned: "Studio", at: 1)
+        let library = library()
+        library.duplicate(first.id)
+        library.duplicate(second.id)
+        #expect(Set(library.items.map(\.name)) == ["Studio (a.local)", "Studio (b.local)", "Studio (a.local) Copy", "Studio (b.local) Copy"])
+    }
+
     /// Nearby shows the address of one whose name can't be shown.
     @Test func anAddressNearbyIsNotTakenForAName() async throws {
         var computer = ComputerConfiguration(host: "studio.example.com")
@@ -375,13 +440,107 @@ import Testing
         #expect(model.title == "Studio Mac")
         model.start()
         try await waitUntil { model.prompts.pending != nil }
-        #expect(model.prompts.computerName == "Studio Mac")
+        #expect(model.prompts.computerName == "Studio Mac (studio.local)")
         model.prompts.reply(.credentials(username: "demo", password: "demo"), remember: true)
         try await waitUntil { model.phase == .connected }
-        #expect(model.title == "Attic Mac")
+        #expect(model.title == "Attic Mac" && model.prompts.computerName == "Attic Mac")
         let record = try #require(fixture.repository.record(id: fixture.computer.id))
         #expect(record.configuration.name.isEmpty && record.remoteName == "Attic Mac")
         model.disconnect()
+    }
+
+    /// Which computer is meant is clear from a name it gave when connected, unless another one could be meant too.
+    @Test(arguments: [
+        ("test.local", nil, "test.local:5901", nil), ("Attic Mac", nil, "Attic Mac", nil), ("Attic Mac", "Kitchen Mac", "Attic Mac", nil),
+        (nil, "Attic Mac", "Attic Mac", "test.local:5901"), ("localhost", "Attic Mac", "Attic Mac", "test.local:5901"),
+        ("Studio-Mac", nil, "Studio-Mac", "test.local:5901"), ("At other.local", nil, "At other.local", "test.local:5901"),
+        (nil, nil, "test.local:5901", nil),
+    ] as [(String?, String?, String, String?)])
+    func aQuestionHasTheAddressWhereItIsNeeded(given: String?, advertised: String?, name: String, address: String?) throws {
+        var fixture = try fixture(saying: "")
+        fixture.computer.port = 5901
+        fixture.repository.save(fixture.computer, now: Date(timeIntervalSince1970: 0))
+        connect(fixture.computer, name: nil, in: fixture.repository)
+        // As an older version kept it, whatever it is.
+        try fixture.repository.fetchAll().first?.remoteName = given
+        if let advertised { fixture.repository.learnName(advertised, id: fixture.computer.id) }
+        save(ComputerConfiguration(host: "other.local"), learned: "Studio Mac", in: fixture.repository)
+        let model = fixture.makeModel()
+        #expect(model.asked == AskedComputer(name: name, address: address))
+        #expect(model.prompts.asked == model.asked)
+        #expect(model.prompts.computerName == address.map { "\(name) (\($0))" } ?? name)
+    }
+
+    @Test func anotherAddressIsAFirstContact() throws {
+        var fixture = try fixture(saying: "")
+        connect(fixture.computer, name: "Attic Mac", in: fixture.repository)
+        fixture.computer.host = "10.0.0.6"
+        fixture.repository.save(fixture.computer, now: Date(timeIntervalSince1970: 0))
+        fixture.repository.learnName("Attic Mac", id: fixture.computer.id)
+        #expect(fixture.makeModel().asked == AskedComputer(name: "Attic Mac", address: "10.0.0.6"))
+    }
+
+    /// Another window, or a look around the network, can change what the others are called.
+    @Test func aQuestionFollowsTheOtherComputersDuringASession() async throws {
+        let fixture = try fixture(saying: "Studio Mac")
+        let other = ComputerConfiguration(host: "other.local")
+        save(other, in: fixture.repository)
+        let model = try await fixture.connectedModel()
+        for (name, address) in [("Attic Mac", nil), ("Studio Mac", "test.local"), ("Kitchen Mac", nil)] as [(String, String?)] {
+            fixture.repository.learnName(name, id: other.id)
+            #expect(model.asked == AskedComputer(name: "Studio Mac", address: address), "beside \(name)")
+            #expect(model.prompts.asked == model.asked && model.title == "Studio Mac")
+        }
+        model.disconnect()
+    }
+
+    @Test func aTunnelsQuestionShowsTheComputersAddressOnce() throws {
+        let fixture = try fixture(saying: "")
+        let model = fixture.makeModel()
+        #expect(model.prompts.tunnelEnd(through: "TEST.local") == nil)
+        #expect(model.prompts.tunnelEnd(through: "gateway.local") == AskedComputer(name: "test.local"))
+        fixture.repository.learnName("Studio Mac", id: fixture.computer.id)
+        let named = fixture.makeModel()
+        #expect(named.prompts.tunnelEnd(through: "test.local") == AskedComputer(name: "Studio Mac"))
+        #expect(named.prompts.tunnelEnd(through: "gateway.local") == AskedComputer(name: "Studio Mac", address: "test.local"))
+    }
+
+    /// The server's address doesn't say which of two desktops on it.
+    @Test func aTunnelsQuestionShowsAnUnusualPort() throws {
+        var fixture = try fixture(saying: "")
+        fixture.computer.port = 5901
+        fixture.repository.save(fixture.computer, now: Date(timeIntervalSince1970: 0))
+        fixture.repository.learnName("Studio Mac", id: fixture.computer.id)
+        let model = fixture.makeModel()
+        #expect(model.prompts.tunnelEnd(through: "test.local") == AskedComputer(name: "Studio Mac", address: "test.local:5901"))
+    }
+
+    @Test func aLabelStartsWithTheWordsShown() {
+        #expect(AskedComputer(name: "Studio Mac").label("Unlock") == "Unlock")
+        #expect(AskedComputer(name: "Studio Mac", address: "10.0.0.6").label("Unlock") == "Unlock, Studio Mac (10.0.0.6)")
+    }
+
+    @Test func aLongNameMakesRoomForTheAddress() {
+        let asked = AskedComputer(name: "Engineering Department Workstation Number Four", address: "engineering-workstation-4.studio.example.com:5901")
+        #expect(asked.text == "Engineering Department Workstat… (engineering-workstation-4.studio.example.com:5901)")
+    }
+
+    @Test func theOwnerIsAskedWithTheAddressWhereItIsNeeded() async throws {
+        let owner = CountingOwner()
+        var computer = ComputerConfiguration(host: "10.0.0.5", username: "alex")
+        computer.passwordProtection.requiresUserPresence = true
+        save(computer)
+        repository.learnName("Studio Mac", id: computer.id)
+        try secrets.setSecret("pw", for: .remoteDesktopPassword(for: computer), protection: computer.passwordProtection)
+        let library = LibraryModel(
+            repository: repository, secrets: secrets, discovery: SimulatedDiscoveryProvider(computers: []), clock: FixedClock(), owner: owner.authentication
+        )
+        for given in [nil, "Studio Mac"] {
+            connect(computer, name: given)
+            let editor = try #require(library.editor(for: computer.id))
+            #expect(await editor.unlockPasswords())
+        }
+        #expect(owner.reasons == ["Show the saved passwords of “Studio Mac (10.0.0.5)”.", "Show the saved passwords of “Studio Mac”."])
     }
 
     @Test func aTypedNameStaysTheSessionsTitle() async throws {

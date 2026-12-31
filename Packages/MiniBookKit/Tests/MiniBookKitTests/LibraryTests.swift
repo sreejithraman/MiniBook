@@ -125,10 +125,10 @@ import Testing
         let named = ComputerConfiguration(name: "Desk", host: "desk.local"), unnamed = ComputerConfiguration(host: "studio-mac.local")
         do {
             let old = try ModelContainer(for: StoreBeforeAdvertisedNames.SavedComputer.self, configurations: ModelConfiguration(url: url))
-            for (computer, remoteName) in [(named, "Studio Mac"), (unnamed, nil)] {
+            for (computer, remoteName, time) in [(named, "Studio Mac", 10.0), (unnamed, "localhost", 11)] {
                 old.mainContext.insert(
                     StoreBeforeAdvertisedNames.SavedComputer(
-                        id: computer.id, name: computer.displayName, createdAt: Date(timeIntervalSince1970: 10), remoteName: remoteName,
+                        id: computer.id, name: computer.displayName, createdAt: Date(timeIntervalSince1970: time), remoteName: remoteName,
                         kindRaw: ComputerKind.macMini.rawValue, configurationData: try JSONEncoder().encode(computer)
                     )
                 )
@@ -137,12 +137,18 @@ import Testing
         }
         let repository = ComputerRepository(container: try ModelContainer(for: SavedComputer.self, configurations: ModelConfiguration(url: url)))
         #expect(repository.records().map(\.configuration) == [named, unnamed])
-        #expect(repository.records().map(\.remoteName) == ["Studio Mac", nil])
+        #expect(repository.records().map(\.remoteName) == ["Studio Mac", "localhost"])
         #expect(repository.records().map(\.advertisedName) == [nil, nil])
         #expect(repository.records().map(\.kind) == [.macMini, .macMini])
         #expect(try repository.directory().computers.map(\.name) == ["Desk", "studio-mac.local"])
         repository.learnName("Attic Mac", id: unnamed.id)
         #expect(repository.record(id: unnamed.id)?.advertisedName == "Attic Mac")
+        #expect(try repository.directory().computers.map(\.name) == ["Desk", "Attic Mac"], "what the older version kept is no name")
+        let library = LibraryModel(
+            repository: repository, secrets: InMemorySecretStore(), discovery: SimulatedDiscoveryProvider(computers: []), clock: FixedClock()
+        )
+        #expect(library.items.map(\.name) == ["Desk", "Attic Mac"])
+        #expect(library.editor(for: unnamed.id)?.namePlaceholder == "Attic Mac")
     }
 }
 

@@ -66,7 +66,16 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
     /// The computer being connected to. Its address decides which saved secrets apply.
     @ObservationIgnored var computer: ComputerConfiguration
     /// What questions call it.
-    var computerName: String { session?.title ?? computer.displayName }
+    public var asked: AskedComputer { session?.asked ?? computer.asked(as: computer.displayName, isNameGiven: false) }
+    var computerName: String { asked.text }
+    /// Where an SSH tunnel through `server` leads, for a question that shows the server's address already. `nil`
+    /// where that address says it all.
+    public func tunnelEnd(through server: String) -> AskedComputer? {
+        var end = asked
+        guard server.caseInsensitiveCompare(computer.shownAddress) == .orderedSame else { return end }
+        end.address = nil
+        return end.name == computer.shownAddress ? nil : end
+    }
     private let secrets: any SecretStore
     /// The device owner's agreement for this session's protected secrets: the saved password, the
     /// tunnel's key and its passphrase. The first of them that needs it asks; the rest do not.

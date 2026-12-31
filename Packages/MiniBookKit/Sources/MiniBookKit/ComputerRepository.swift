@@ -42,7 +42,7 @@ public final class SavedComputer {
         }
     }
 
-    var learnedName: String? { remoteName ?? advertisedName }
+    var learnedName: String? { ComputerName.learned(remoteName, advertisedName) }
 
     func learn(_ name: String, as source: ReferenceWritableKeyPath<SavedComputer, String?>) {
         self[keyPath: source] = name
@@ -239,6 +239,12 @@ public final class ComputerRepository {
         return saved.learnedName
     }
 
+    /// Whether a computer saved at the address it has in `computer` gave its name there itself, when connected.
+    func isNameGiven(by computer: ComputerConfiguration) -> Bool {
+        guard let saved = model(id: computer.id), saved.configuration?.endpoint == computer.endpoint else { return false }
+        return ComputerName.cleaned(saved.remoteName) != nil
+    }
+
     /// What to call a computer in the interface: the name in `computer` if there is one, or else its own,
     /// told apart from the other saved computers. `learned` is that name where the caller knows it.
     func shownName(of computer: ComputerConfiguration, learned: String? = nil) -> String {
@@ -250,6 +256,9 @@ public final class ComputerRepository {
         all.replaceSubrange(index..<min(index + 1, all.endIndex), with: [(computer, learned)])
         return ComputerName.shown(for: all)[index]
     }
+
+    /// What computer `id` is called now, `nil` when it isn't saved.
+    func shownName(id: UUID) -> String? { model(id: id)?.configuration.map { shownName(of: $0) } }
 
     public func setKind(_ kind: ComputerKind?, id: UUID) {
         guard let existing = model(id: id), existing.kindRaw != kind?.rawValue else { return }

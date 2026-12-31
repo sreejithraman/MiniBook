@@ -21,21 +21,23 @@ enum SeedData {
         configuration: ComputerConfiguration, mode: SessionMode?, ago: TimeInterval?, desktop: SimulationScenario?, kind: ComputerKind?
     )
 
-    /// `thumbnails` is the folder of `-MiniBookThumbnails`.
+    /// `thumbnails` is the folder of `-MiniBookThumbnails`. `sharesName` is `-MiniBookSharedName`.
     @MainActor
     static func seed(
         _ setup: ScenarioSetup,
         into repository: ComputerRepository,
         secrets: any SecretStore,
         clock: any AppClock,
-        thumbnails: URL? = nil
+        thumbnails: URL? = nil,
+        sharesName: Bool = false
     ) async {
-        let entries: [Entry]
+        var entries: [Entry]
         switch setup.seed {
         case .empty: return
         case .populated: entries = populated(setup)
         case .showcase: entries = showcase(setup)
         }
+        if sharesName { entries[0].configuration.name = "" }
         let now = clock.now
         for (offset, entry) in entries.enumerated() {
             let configuration = entry.configuration
@@ -54,6 +56,9 @@ enum SeedData {
                 let password = setup.savesWrongPassword ? "not-the-password" : "demo"
                 try? secrets.setSecret(password, for: .remoteDesktopPassword(for: configuration), protection: configuration.passwordProtection)
             }
+        }
+        if sharesName {
+            for id in [studioMacID, macBookID] { repository.learnName("Studio Mac", id: id) }
         }
     }
 

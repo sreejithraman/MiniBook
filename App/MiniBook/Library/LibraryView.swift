@@ -232,7 +232,7 @@ struct LibraryView: View {
                         Button("Add…") { editor = library.editor(for: computer) }
                     }
                     .accessibilityHint("Connects to this computer")
-                    .accessibilityIdentifier("discovered-\(computer.name)")
+                    .accessibilityIdentifier("discovered-\(computer.shownName)")
                     .transition(.opacity)
                 }
             }

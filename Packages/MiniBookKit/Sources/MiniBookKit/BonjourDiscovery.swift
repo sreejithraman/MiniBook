@@ -97,12 +97,12 @@ enum BonjourMapping {
         return resolved
             .map {
                 DiscoveredComputer(
-                    name: ComputerName.cleaned($0.key.name) ?? $0.value.host, host: $0.value.host, port: $0.value.port, backendID: backendID,
+                    name: $0.key.name, host: $0.value.host, port: $0.value.port, backendID: backendID,
                     kind: models[$0.key].flatMap(ComputerKind.init(model:))
                 )
             }
             .sorted {
-                let order = $0.name.localizedStandardCompare($1.name)
+                let order = $0.shownName.localizedStandardCompare($1.shownName)
                 return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
             }
             .filter { seen.insert($0.id).inserted }

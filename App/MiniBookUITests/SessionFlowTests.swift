@@ -106,6 +106,46 @@ final class SessionFlowTests: XCTestCase {
         assertDisplay(isHDR: false, "turned off")
     }
 
+    /// At the largest text sizes an address takes most of the screen, so the sheet is full height and the
+    /// keyboard waits. With only one of the two, it opens as ever.
+    @MainActor
+    func testAnAddressInTheLargestTextIsReadBeforeTheKeyboardOpens() {
+        let largest = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        func signIn(isLarge: Bool, hasAddress: Bool) -> XCUIApplication {
+            let app = XCUIApplication.minibook(
+                scenario: hasAddress ? "first-launch" : "bad-password", autoConnect: !hasAddress, extra: isLarge ? largest : []
+            )
+            if hasAddress {
+                let found = app.buttons["discovered-Kitchen iMac"].waitToExist()
+                for _ in 0..<8 where !found.isHittable { app.swipeUp() }
+                found.tap()
+            }
+            let identity = app.element("prompt-identity").waitToExist().label
+            XCTAssertEqual(identity.contains("kitchen-imac.local"), hasAddress, identity)
+            return app
+        }
+        for (isLarge, hasAddress) in [(false, true), (true, false)] {
+            let app = signIn(isLarge: isLarge, hasAddress: hasAddress)
+            XCTAssertTrue(app.buttons["Sheet Grabber"].waitForExistence(timeout: 5), "half height, large text: \(isLarge)")
+            let fields = [app.textFields["prompt-username"], app.secureTextFields["prompt-password"]]
+            XCTAssertTrue(app.wait(10) { fields.contains(where: \.hasFocus) }, "ready to type, large text: \(isLarge)")
+        }
+
+        let app = signIn(isLarge: true, hasAddress: true)
+        let username = app.textFields["prompt-username"], password = app.secureTextFields["prompt-password"]
+        XCTAssertFalse(app.wait(3) { username.hasFocus || password.hasFocus || app.keyboards.firstMatch.exists || app.buttons["Sheet Grabber"].exists })
+        for field in [username, password] {
+            for _ in 0..<6 where !field.isHittable { app.swipeUp(velocity: .slow) }
+            field.tap()
+            XCTAssertTrue(app.wait(10) { field.hasFocus })
+            field.typeText("demo")
+            XCTAssertTrue(field.isHittable, "what is typed can be seen")
+        }
+        XCTAssertEqual(username.value as? String, "demo")
+        app.buttons["Connect"].tap()
+        app.remoteDisplay.waitToExist()
+    }
+
     @MainActor
     func testWrongPasswordShowsInlineErrorThenConnects() {
         let app = XCUIApplication.minibook(scenario: "bad-password", autoConnect: true)
@@ -185,6 +225,9 @@ final class SessionFlowTests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Kitchen iMac")).firstMatch.waitToExist().tap()
         let save = app.switches["prompt-save-computer"].waitToExist()
         XCTAssertEqual(save.value as? String, "1")
+        // Nobody typed its name, so where it is goes with it.
+        let identity = app.element("prompt-identity").label
+        XCTAssertTrue(identity.contains("Kitchen iMac") && identity.contains("kitchen-imac.local"), identity)
         let username = app.textFields["prompt-username"].waitToExist()
         username.tap()
         username.typeText("demo")

@@ -12,7 +12,7 @@ struct OwnerCheckOffer: View {
 
     private var title: String { String(localized: "\(check.requirementTitle)?") }
     private var message: String {
-        String(localized: "MiniBook can ask for it before it uses the passwords for “\(session.title)”.")
+        String(localized: "MiniBook can ask for it before it uses the passwords for “\(session.asked.text)”.")
     }
 
     var body: some View {

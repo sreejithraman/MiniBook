@@ -96,7 +96,6 @@ public final class ComputerEditorModel: Identifiable {
         self.original = configuration
         self.kind = kind
         self.learnedName = ComputerName.cleaned(learnedName)
-        savedName = repository.shownName(of: configuration, learned: self.learnedName)
         self.repository = repository
         self.secrets = secrets
         self.clock = clock
@@ -165,13 +164,19 @@ public final class ComputerEditorModel: Identifiable {
 
     public var title: String { isNew ? String(localized: "New Computer", bundle: #bundle) : String(localized: "Edit Computer", bundle: #bundle) }
 
-    /// What the saved computer is called, whatever is typed now: for confirming its deletion.
-    public private(set) var savedName: String
+    /// What the saved computer is called now, whatever is typed: for confirming its deletion. Looks through
+    /// all of them, so ask once for each question.
+    public var savedName: String { repository.shownName(id: original.id) ?? original.displayName }
+
+    private var savedComputer: AskedComputer {
+        let computer = repository.record(id: original.id)?.configuration ?? original
+        return computer.asked(as: savedName, isNameGiven: repository.isNameGiven(by: computer))
+    }
 
     /// The name shown as the placeholder when the Name field is empty.
     public var namePlaceholder: String {
         if let learnedName, resolved().remoteDesktopRoute == learnedRoute { return learnedName }
-        return tailRemoteHost ?? ParsedAddress(address)?.host ?? String(localized: "Optional", bundle: #bundle)
+        return tailRemoteHost ?? ParsedAddress(address)?.host.shownAsAddress ?? String(localized: "Optional", bundle: #bundle)
     }
 
     public var fitsTailRemoteDisplay = false
@@ -336,7 +341,7 @@ public final class ComputerEditorModel: Identifiable {
     /// address, which may be another machine.
     public var automaticKind: ComputerKind? {
         if useDetectedTailRemote, !editingTailRemote { return detected?.kind?.replacing(kind) }
-        return resolved().remoteDesktopRoute == original.remoteDesktopRoute ? kind : nil
+        return resolved().remoteDesktopRoute == learnedRoute ? kind : nil
     }
 
     /// The colour Automatic gives the computer in the Computers widget, under the same condition.
@@ -353,7 +358,7 @@ public final class ComputerEditorModel: Identifiable {
     public func unlockPasswords() async -> Bool {
         guard isPasswordLocked || isTunnelPasswordLocked else { return true }
         let access = owner.makeAccess()
-        let reason = String(localized: "Show the saved passwords of “\(savedName)”.", bundle: #bundle)
+        let reason = String(localized: "Show the saved passwords of “\(savedComputer.text)”.", bundle: #bundle)
         guard await access.authenticate(reason: reason) else { return false }
         func unlock(_ key: SecretKey) -> String? { (try? secrets.secret(for: key, access: access)) ?? nil }
         if isPasswordLocked {
@@ -528,7 +533,6 @@ public final class ComputerEditorModel: Identifiable {
         // From here on the form only has the changes that are left.
         configuration = resolved()
         (original, originalWakeAddressText) = (configuration, wakeAddressText)
-        savedName = repository.shownName(of: result)
         func finish(_ password: String, _ shown: inout String, _ filed: inout SecretKey, new: SecretKey) {
             let key = password.isEmpty ? filed : new
             guard changes.edited[key] != nil, !failed.contains(key) else { return }
@@ -633,7 +637,7 @@ public final class ComputerEditorModel: Identifiable {
         do {
             return try changes(access: access)
         } catch SecretStoreError.authenticationRequired {
-            let reason = String(localized: "Change how the saved passwords of “\(savedName)” are protected.", bundle: #bundle)
+            let reason = String(localized: "Change how the saved passwords of “\(savedComputer.text)” are protected.", bundle: #bundle)
             guard await access.authenticate(reason: reason) else { throw SecretStoreError.authenticationRequired }
             // Not those from before: something else may have been saved while the owner was asked.
             return try changes(access: access)

@@ -549,6 +549,8 @@ public final class SessionModel: Identifiable {
         self.advertisedName = advertisedName
         let learned = dependencies.repository?.learnedName(of: computer) ?? advertisedName
         title = dependencies.repository?.shownName(of: computer, learned: learned) ?? computer.name(learned: learned)
+        ownName = learned
+        isNameGiven = dependencies.repository?.isNameGiven(by: computer) ?? false
         self.kind = dependencies.repository?.record(id: computer.id)?.kind ?? kind ?? (computer.isDemo ? .mac : nil)
         audio = dependencies.makeAudioPlayer()
         switch computer.quality {
@@ -685,6 +687,17 @@ public final class SessionModel: Identifiable {
 
     /// What to call the computer. It changes only as a session learns the computer's own name.
     public private(set) var title: String
+    /// What questions about its passwords and keys call it, next to the computers saved now: another one may have
+    /// started or stopped using the name since ``title`` was set.
+    public var asked: AskedComputer {
+        // An empty name is none. Without one the repository would look for a newer name than the title's.
+        let shown = dependencies.repository?.shownName(of: computer, learned: ownName ?? "") ?? computer.name(learned: ownName)
+        return computer.asked(as: shown, isNameGiven: isNameGiven)
+    }
+    /// The name learned for it, which ``title`` was made from.
+    private var ownName: String?
+    /// The computer gave its name in a connection, now or before, rather than being seen under it nearby.
+    private var isNameGiven: Bool
 
     /// What a computer that isn't saved was seen under nearby.
     private let advertisedName: String?
@@ -695,6 +708,7 @@ public final class SessionModel: Identifiable {
         guard ![BackendID.vnc, BackendID.tailRemote].contains(outcome.step.backendID),
               let name = ComputerName.cleaned(outcome.session.info.remoteName) else { return nil }
         title = dependencies.repository?.shownName(of: computer, learned: name) ?? computer.name(learned: name)
+        (ownName, isNameGiven) = (name, true)
         return name
     }
 

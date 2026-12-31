@@ -226,7 +226,7 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
     /// ``ComputerRepository/shownName(of:learned:)`` instead, which knows the computer's own name too.
     public var displayName: String {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
-        return trimmed.isEmpty ? host : trimmed
+        return trimmed.isEmpty ? host.shownAsAddress : trimmed
     }
 
     /// A computer whose protocol is found out on connecting, Screen Sharing or VNC, rather than
@@ -334,7 +334,7 @@ public struct ComputerRecord: Sendable, Hashable, Identifiable {
     /// The name last advertised nearby at its address. Only for showing: another machine may have it too.
     public var advertisedName: String?
     /// What to call it if no name was typed.
-    var learnedName: String? { remoteName ?? advertisedName }
+    var learnedName: String? { ComputerName.learned(remoteName, advertisedName) }
     /// What the computer was last seen to be, by a session or nearby.
     public var kind: ComputerKind?
     /// What to show it as: what the user chose, or else what it was seen to be.

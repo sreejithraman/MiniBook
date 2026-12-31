@@ -392,6 +392,7 @@ import Testing
         rig.store.fail([0])
         #expect(await editor.save() == nil)
         #expect(editor.savedName == "10.0.0.6" && editor.namePlaceholder == "10.0.0.6")
+        #expect(editor.automaticKind == nil)
         let saved = try #require(await editor.save())
         #expect(rig.library.items.map(\.name) == ["Studio", "10.0.0.6"])
         #expect(rig.repository.record(id: saved.id)?.kind == nil)

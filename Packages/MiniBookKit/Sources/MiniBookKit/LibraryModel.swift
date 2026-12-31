@@ -103,7 +103,7 @@ public final class LibraryModel {
         guard let record = repository.record(id: id) else { return }
         var copy = record.configuration
         copy.id = UUID()
-        copy.name = String(localized: "\(copy.name(learned: record.learnedName)) Copy", bundle: #bundle)
+        copy.name = String(localized: "\(repository.shownName(of: record.configuration)) Copy", bundle: #bundle)
         repository.save(copy, now: clock.now)
         repository.setKind(record.kind, id: copy.id)
         reload()

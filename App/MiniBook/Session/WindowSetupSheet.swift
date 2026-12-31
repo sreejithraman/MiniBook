@@ -32,7 +32,7 @@ struct WindowSetupSheet: View {
                         case .key:
                             Text("A terminal is opening on “\(session.title)”. Once you see it, tap Add This iPhone. MiniBook types this there for you:")
                         case .ssh:
-                            Text("Do you see a new terminal in front on “\(session.title)”? Then tap Enter Command. Read it there, press Return, and type your password for “\(session.title)” when it asks. MiniBook doesn’t save that password.")
+                            Text("Do you see a new terminal in front on “\(session.asked.text)”? Then tap Enter Command. Read it there, press Return, and type your password for “\(session.asked.name)” when it asks. MiniBook doesn’t save that password.")
                         }
                         if setup.need == .key { command }
                         // Out of the way: copying ends the setup, with the rest left to the user.
