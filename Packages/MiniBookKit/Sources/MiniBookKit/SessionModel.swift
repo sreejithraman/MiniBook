@@ -3232,12 +3232,11 @@ public final class SessionModel: Identifiable {
         guard uiState.isPasswordEntryPresented, uiState.passwordEntryStop == nil else { return }
         let target = entryTarget
         entryTarget = nil
+        keysReturn = dependencies.clock.uptime + Self.keysOnTheirWay
         uiState.isPasswordEntryPresented = false
         guard let target else { return showNotTyped() }
-        // Where the remote machine tells of no field, the person knows where it goes.
-        guard target.reason != nil else { return typePassword(password) }
         guard isStillAsked(target) else { return showNotTyped(for: target.reason) }
-        guard target.reason == .passwordField, canAskWhetherLocked else { return typePassword(password) }
+        guard target.reason != .lockScreen, canAskWhetherLocked else { return typePassword(password) }
         guard !isPasteOnItsWay else { return showWaitingForText() }
         fill(password, for: target)
     }
@@ -3256,7 +3255,7 @@ public final class SessionModel: Identifiable {
         }
     }
 
-    /// The Mac is asked right before typing: its field must still be there, and the same app in front.
+    /// The Mac is asked right before typing: the same app must be in front, and its field still there if it told of one.
     private func fill(_ password: String, for target: PasswordTarget) {
         guard let turn = beginLoginPassword(from: .entry) else { return }
         let user = prompts.loginUsername
@@ -3265,7 +3264,12 @@ public final class SessionModel: Identifiable {
             defer { self?.endLoginPassword(turn) }
             guard let self else { return }
             var isReady = await self.wakeRemote(for: turn)
-            if isReady { isReady = await self.appsField(for: user, asAt: target.place?.value, turn: turn).isTheSame }
+            if isReady, target.reason == nil {
+                let place = await target.place?.value
+                isReady = await self.isTheSame(place, nil, lock: self.readyLockScreen(as: user, for: turn), turn: turn)
+            } else if isReady {
+                isReady = await self.appsField(for: user, asAt: target.place?.value, turn: turn).isTheSame
+            }
             // Whoever did something else there meanwhile has moved on.
             guard self.loginPasswordTurn == turn, self.acceptsInput, !self.isInBackground else { return }
             self.endLoginPassword(turn)
@@ -5092,8 +5096,7 @@ public final class SessionModel: Identifiable {
             defer { self?.endLoginPassword(turn) }
             guard let self, let password, self.loginPasswordTurn == turn else { return }
             // A lock screen that can be asked says so itself below.
-            let saysSoItself = desktopUser != nil || offered == .lockScreen && self.canAskWhetherLocked
-            guard saysSoItself || self.isStillAsked(target) else {
+            guard desktopUser != nil || offered == .lockScreen && self.canAskWhetherLocked || self.isStillAsked(target) else {
                 self.endLoginPassword(turn)
                 return self.showNotTyped(for: offered)
             }
@@ -5103,12 +5106,15 @@ public final class SessionModel: Identifiable {
             var fieldLock: ScreenLock?
             // This user's lock screen has the keyboard, as the computer itself has just said.
             var isAtLockScreen = false
+            // By then it may be out of reach.
+            var hasSaidSo = desktopUser != nil
             if desktopUser != nil {
                 asks = await self.hyprlandStillAsks(as: user, for: turn)
                 isAtLockScreen = asks == true
             } else if self.canAskWhetherLocked, offered == .lockScreen {
                 let lock = await self.readyLockScreen(as: user, for: turn)
                 asks = lock == .locked || lock == nil ? nil : lock == .asking
+                hasSaidSo = lock != nil
                 // Something typed there before would make it another password.
                 isAtLockScreen = lock == .asking && !self.mayFieldHoldText
             } else if self.canAskWhetherLocked {
@@ -5126,11 +5132,11 @@ public final class SessionModel: Identifiable {
                 // It was the lock screen's, or none.
                 if fieldLock?.isLocked == true { self.watchForLockedScreen() } else { self.withdrawLockedScreen(withRequest: self.passwordRequest != nil) }
                 return
-            } else if asks == false {
-                self.showNotTyped(for: offered)
             }
+            let isStillAsked = hasSaidSo || self.isStillAsked(target)
+            if asks == false || !isStillAsked { self.showNotTyped(for: offered) }
             // Behind a paste the password would wait.
-            guard asks == true, saysSoItself || self.isStillAsked(target), !self.isPasteOnItsWay else {
+            guard asks == true, isStillAsked, !self.isPasteOnItsWay else {
                 // It is asked again all the time, and has withdrawn the offer by itself.
                 guard desktopUser == nil else { return }
                 self.withdrawLockedScreen(withRequest: self.passwordRequest != nil)
@@ -5388,13 +5394,12 @@ public final class SessionModel: Identifiable {
             let password = await self?.prompts.loginPassword()
             defer { self?.endLoginPassword(turn) }
             guard let self, let password, self.loginPasswordTurn == turn else { return }
-            let saysSoItself = wasLocked && self.canAskWhetherLocked
-            guard saysSoItself || self.isStillAsked(target) else {
+            guard wasLocked && self.canAskWhetherLocked || self.isStillAsked(target) else {
                 self.endLoginPassword(turn)
                 return self.showNotTyped(for: target.reason)
             }
             self.isWaitingToTypePassword = true
-            var isTheSame = true
+            var isTheSame = true, hasSaidSo = false
             guard await self.wakeRemote(for: turn) else {
                 guard self.loginPasswordTurn == turn, self.acceptsInput, !self.isInBackground else { return }
                 self.show(SessionBanner(
@@ -5408,13 +5413,14 @@ public final class SessionModel: Identifiable {
                 let place = await target.place?.value
                 let lock = await self.readyLockScreen(as: user, for: turn)
                 isTheSame = await self.isTheSame(place, target.reason, lock: lock, turn: turn)
+                hasSaidSo = wasLocked && lock != nil
             } else {
                 _ = await self.readyLockScreenUnasked(for: turn)
             }
             guard self.loginPasswordTurn == turn, self.acceptsInput, !self.isInBackground, !self.isPasteOnItsWay else { return }
             self.endLoginPassword(turn)
             // Typed whatever the answer, since the person chose where, unless something known has changed since then.
-            guard isTheSame, saysSoItself || self.isStillAsked(target) else { return self.showNotTyped(for: target.reason) }
+            guard isTheSame, hasSaidSo || self.isStillAsked(target) else { return self.showNotTyped(for: target.reason) }
             self.typePassword(password, login: true)
         }
     }

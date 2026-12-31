@@ -29,6 +29,7 @@ import Testing
     private struct Rig {
         let line: Line
         let mac: ScriptedMac?
+        let connector: ScriptedSSHConnector?
         let fixture: Fixture
         let model: SessionModel
         @MainActor var session: SimulatedSession { fixture.backend.sessions[0] }
@@ -48,10 +49,13 @@ import Testing
         }
         fixture.repository.setKind(.macStudio, id: fixture.computer.id)
         let mac = ScriptedMac(), line = Line()
+        var connector: ScriptedSSHConnector?
         if ssh {
             var server = ScriptedSSHConnector.Server()
             server.shell = { line.isSilent.withLock { $0 } ? Data() : mac.run($0) }
-            fixture.ssh = SSHServices(connector: ScriptedSSHConnector(server), hostKeys: InMemoryKnownHostsStore(), keys: SSHKeyStore(secrets: fixture.secrets))
+            let scripted = ScriptedSSHConnector(server)
+            connector = scripted
+            fixture.ssh = SSHServices(connector: scripted, hostKeys: InMemoryKnownHostsStore(), keys: SSHKeyStore(secrets: fixture.secrets))
         }
         let model = try await fixture.connectedModel()
         if ssh {
@@ -67,7 +71,7 @@ import Testing
             fixture.backend.sessions[0].simulateNotice(asks)
             try await waitUntil { model.unlockOffer?.reason == (isLock ? .lockScreen : .passwordField) }
         }
-        return Rig(line: line, mac: ssh ? mac : nil, fixture: fixture, model: model)
+        return Rig(line: line, mac: ssh ? mac : nil, connector: connector, fixture: fixture, model: model)
     }
 
     /// Long enough for the app in front to have been told.
@@ -97,6 +101,16 @@ import Testing
         #expect(rig.returns == 0)
         rig.session.simulateNotice(.remoteSecureInput(false))
         try await waitUntil { !rig.model.isReturnAwaited }
+    }
+
+    /// Return pressed twice in quick succession.
+    @Test func keysAreHeldBackForAMomentAfterAnEntryIsSent() async throws {
+        let rig = try await rig(ssh: false), model = rig.model
+        defer { model.disconnect() }
+        try await open(rig)
+        model.submitPasswordEntry("another")
+        #expect(rig.typed == "another" && model.holdsKeysBack)
+        try await waitUntil { !model.holdsKeysBack }
     }
 
     @Test(arguments: [false, true]) func cancellingOffersBothAgain(ssh: Bool) async throws {
@@ -243,6 +257,27 @@ import Testing
         #expect(rig.typed.isEmpty && rig.returns == 0 && model.banner?.title == "Password Not Typed")
     }
 
+    /// The Mac can't be asked any more by the time its displays are awake. What it says by itself counts then.
+    @Test(arguments: ["apps are turned off", "the connection drops"], [false, true])
+    func aSavedPasswordIsCheckedWithoutSSHToo(then: String, fromMenu: Bool) async throws {
+        let rig = try await rig(ssh: true, asks: nil), model = rig.model
+        defer { model.disconnect() }
+        rig.mac?.change { $0.isLocked = true }
+        rig.session.simulateNotice(.remoteSecureInput(true))
+        try await waitUntil { model.unlockOffer?.reason == .lockScreen }
+        rig.session.simulateTakingInput(false)
+        if fromMenu { model.pasteLoginPassword() } else { model.answerUnlockOffer() }
+        try await waitUntil { model.isWaitingToTypePassword }
+        if then == "apps are turned off" { model.setShowsWindows(false) } else { await rig.connector?.handles[0].close() }
+        rig.mac?.change { ($0.isLocked, $0.asksForPassword) = (false, false) }
+        rig.session.simulateNotice(.remoteSecureInput(false))
+        try await Task.sleep(for: .milliseconds(100))
+        rig.session.simulateTakingInput(true)
+        try await waitUntil { !model.isAnsweringUnlockOffer }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(rig.typed.isEmpty && rig.returns == 0 && model.banner?.title == "Password Not Typed")
+    }
+
     /// Where the Mac tells of no password field, the person chose the place.
     @Test(arguments: ["nothing", "another app", "a field", "lock"], [false, true])
     func theMenusPasswordIsCheckedBeforeTyping(changed: String, ssh: Bool) async throws {
@@ -308,6 +343,26 @@ import Testing
         model.submitPasswordEntry("another")
         let session = fixture.backend.sessions[0]
         #expect(session.receivedInput.contains(.text("another")) && !model.isReturnAwaited)
+    }
+
+    @Test(arguments: ["nothing", "another app", "a field", "lock"], [false, true])
+    func anEntryWithoutARequestIsCheckedBeforeTyping(changed: String, ssh: Bool) async throws {
+        guard changed != "another app" || ssh else { return }
+        let rig = try await rig(ssh: ssh, asks: nil), model = rig.model
+        defer { model.disconnect() }
+        try await open(rig)
+        switch changed {
+        case "another app": rig.mac?.change { $0.front = "com.apple.mail" }
+        case "a field": rig.session.simulateNotice(.remoteSecureInput(true))
+        case "lock":
+            rig.mac?.change { $0.isLocked = true }
+            rig.session.simulateNotice(.remoteScreenLocked(true))
+        default: break
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        try await submitted(rig)
+        #expect(rig.typed == (changed == "nothing" ? "another" : "") && rig.returns == 0)
+        #expect(model.banner?.title == (changed == "nothing" ? nil : "Password Not Typed"))
     }
 
     /// Unlocked by somebody else while the entry is open.

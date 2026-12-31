@@ -167,10 +167,15 @@ final class UnlockOfferTests: XCTestCase {
     func testTypingOnWithAHardwareKeyboardAsTheFieldClosesReachesNothing() throws {
         let app = openPasswordField("password-field-closes")
         try app.requireHardwareKeys()
-        typeAsTheFieldCloses(app, saying: "closed. Nothing was typed.") { key in
+        typeAsTheFieldCloses(app, saying: "closed. Nothing was typed.", hardwareKeys(app))
+        app.typeFirstHardwareKey()
+    }
+
+    @MainActor
+    private func hardwareKeys(_ app: XCUIApplication) -> (String) -> Void {
+        { key in
             if key == "\r" { app.pressHardwareKey(0x28) } else { app.typeKey(key, modifierFlags: []) }
         }
-        app.typeFirstHardwareKey()
     }
 
     @MainActor
@@ -195,11 +200,15 @@ final class UnlockOfferTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “b”"), "\(app.remoteDisplay.value ?? "")")
     }
 
-    /// The next connection is there at once.
+    /// The next connection is there at once. The keyboard is the one there is: a simulator with a hardware keyboard
+    /// connected hides the one on screen.
     @MainActor
     func testTypingOnAsTheConnectionDropsReachesNothing() {
         let app = openPasswordField("password-field-drops")
-        typeAsTheFieldCloses(app, saying: "ended. Nothing was typed.", tapKeys(app))
+        let tap = tapKeys(app), press = hardwareKeys(app), onScreen = app.keyboards.keys["c"].firstMatch
+        typeAsTheFieldCloses(app, saying: "ended. Nothing was typed.") { key in
+            if onScreen.exists, onScreen.isHittable { tap(key) } else { press(key) }
+        }
     }
 
     @MainActor
