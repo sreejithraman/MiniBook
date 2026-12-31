@@ -2039,6 +2039,21 @@ private final class HeldFiles: FileTransfer {
         #expect(WorkspaceMapLayout.workspacesHeight(inDeckOf: 900) == 214)
     }
 
+    /// Beside each other where one above the other doesn't fit, before any is only counted.
+    @Test func aWideCardShowsItsWindowsThoughItIsNotTheCurrentOne() {
+        let low = ViewSize(width: 160, height: 80)
+        let two = WorkspaceMapLayout.tiles(for: 2, in: low, isCurrent: false)
+        #expect(two.more == nil && two.frames.count == 2 && two.frames[0].y == two.frames[1].y)
+        #expect(two.frames[0].maxX <= two.frames[1].minX && two.frames.allSatisfy { $0.width >= 64 && $0.maxX <= 155.01 })
+        let three = WorkspaceMapLayout.tiles(for: 3, in: low, isCurrent: false)
+        #expect(three.frames.count == 1 && three.more?.y == three.frames[0].y)
+        // With room for two rows, two stay above each other.
+        let high = ViewSize(width: 160, height: 120)
+        #expect(Set(WorkspaceMapLayout.tiles(for: 2, in: high, isCurrent: false).frames.map(\.x)).count == 1)
+        let four = WorkspaceMapLayout.tiles(for: 4, in: high, isCurrent: false)
+        #expect(four.more == nil && four.frames.count == 4)
+    }
+
     @Test func windowsThatDoNotFitAreBehindTheLastPlace() {
         let card = ViewSize(width: 105, height: 196)
         let few = WorkspaceMapLayout.tiles(for: 3, in: card, isCurrent: false)

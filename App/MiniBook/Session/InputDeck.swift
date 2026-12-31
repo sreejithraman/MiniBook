@@ -382,7 +382,18 @@ struct TrackpadSurface: View {
         shape
             .fill(.primary.opacity(0.035))
             .overlay { shape.stroke(.primary.opacity(contrast == .increased ? 0.6 : 0.09), lineWidth: 1) }
-            .overlay { if hasHint, !isUsed { TrackpadHint().transition(.opacity) } }
+            .overlay {
+                GeometryReader { proxy in
+                    // Beside the button and not under it, where the button is as high as the trackpad.
+                    let isBeside = proxy.size.height < DeckLayout.leastAroundButton
+                    if hasHint, !isUsed {
+                        TrackpadHint()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .padding(.trailing, isBeside ? notch?.width ?? 0 : 0)
+                            .transition(.opacity)
+                    }
+                }
+            }
             .animation(.easeOut(duration: 0.3), value: isUsed)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
@@ -395,8 +406,9 @@ private struct PadShape: Shape {
     let notch: CGSize?
 
     func path(in rect: CGRect) -> Path {
-        guard let notch, rect.width > notch.width + 2 * radius, rect.height > notch.height + 2 * radius else {
-            return RoundedRectangle(cornerRadius: radius).path(in: rect)
+        guard let notch, rect.width > notch.width + 2 * radius else { return RoundedRectangle(cornerRadius: radius).path(in: rect) }
+        guard rect.height >= DeckLayout.leastAroundButton else {
+            return RoundedRectangle(cornerRadius: radius).path(in: CGRect(x: rect.minX, y: rect.minY, width: rect.width - notch.width, height: rect.height))
         }
         let step = CGPoint(x: rect.maxX - notch.width, y: rect.minY + notch.height)
         var path = Path()

@@ -289,6 +289,71 @@ import Testing
         #expect(rig.typed() == "demo" && rig.returns() == 1 && marked.isEmpty)
     }
 
+    /// A copy from another device, which can take seconds. Ends when it is told to, or when it is cancelled.
+    private func slowCopy() -> (read: DeviceClipboardRead, arrive: () -> Void) {
+        let (answers, answer) = AsyncStream<DeviceClipboardRead>.makeStream()
+        return (.waiting(Task {
+            for await answer in answers { return answer }
+            return .failed
+        }), { answer.yield(.text("slow", changeCount: nil)) })
+    }
+
+    private func hasPasted(_ rig: Rig) -> Bool {
+        rig.typed().contains("slow") || rig.typed().contains("after") || rig.session().receivedInput.contains { $0.key?.key == .v }
+    }
+
+    /// It would make the password another one, or arrive after it.
+    @Test(arguments: ["at once", "once it is unlocked"], [false, true]) func aPasteStillOnItsWayAtTheTapNeverArrives(_ when: String, omarchy: Bool) async throws {
+        let rig = try await rig(omarchy: omarchy), copy = slowCopy()
+        defer { rig.model.disconnect() }
+        rig.model.paste { copy.read }
+        rig.model.insertText("after")
+        try await settle()
+        #expect(rig.session().receivedInput.isEmpty)
+        rig.model.answerUnlockOffer()
+        #expect(rig.model.banner?.title == "Input Interrupted")
+        if when == "at once" { copy.arrive() }
+        try await waitUntil { rig.model.loginPasswordsTyped == 1 && !rig.model.isAnsweringUnlockOffer }
+        #expect(rig.typed() == "demo" && rig.returns() == 1 && !hasPasted(rig))
+        rig.computer.set(isLocked: false)
+        try await waitUntil { !rig.model.isLockedAtItsScreen }
+        copy.arrive()
+        try await wait()
+        #expect(rig.typed() == "demo" && rig.returns() == 1 && !hasPasted(rig))
+    }
+
+    /// The person does something else, and Unlock is called off.
+    @Test(arguments: [false, true]) func aPasteBegunAfterTheTapCallsItOff(omarchy: Bool) async throws {
+        let rig = try await rig(omarchy: omarchy), copy = slowCopy()
+        defer { rig.model.disconnect() }
+        rig.model.answerUnlockOffer()
+        rig.model.paste { copy.read }
+        try await waitUntil { !rig.model.isAnsweringUnlockOffer }
+        try await wait()
+        #expect(rig.typed().isEmpty && rig.returns() == 0)
+        copy.arrive()
+        try await waitUntil { hasPasted(rig) }
+        try await wait()
+        #expect(!rig.typed().contains("demo") && rig.returns() == 0)
+    }
+
+    /// Meant for what was in front before.
+    @Test(arguments: [false, true]) func aPasteOnItsWayAsTheComputerLocksIsNotForTheLockScreen(omarchy: Bool) async throws {
+        let rig = try await rig(omarchy: omarchy), copy = slowCopy()
+        defer { rig.model.disconnect() }
+        rig.computer.set(isLocked: false)
+        try await waitUntil { !rig.model.isLockedAtItsScreen && rig.model.unlockOffer == nil }
+        rig.model.paste { copy.read }
+        rig.computer.set(isLocked: true)
+        if !omarchy { rig.session().simulateNotice(.remoteScreenLocked(true)) }
+        try await waitUntil { rig.model.unlockOffer?.reason == .lockScreen }
+        copy.arrive()
+        try await wait()
+        #expect(rig.typed().isEmpty && !hasPasted(rig))
+        try await answer(rig)
+        #expect(rig.typed() == "demo" && rig.returns() == 1 && !hasPasted(rig))
+    }
+
     /// A word begun after the tap is something typed in between.
     @Test func aWordBegunAfterTheTapLeavesReturnToThePerson() async throws {
         let rig = try await rig()
@@ -405,7 +470,7 @@ import Testing
         #expect(model.isReturnAwaited)
     }
 
-    @Test(arguments: ["types", "presses a key", "holds a modifier", "clicks", "leaves", "pastes"], [false, true])
+    @Test(arguments: ["types", "presses a key", "holds a modifier", "clicks", "leaves", "pastes", "pastes slowly"], [false, true])
     func whatThePersonDoesAfterTypingLeavesReturnToThem(_ what: String, omarchy: Bool) async throws {
         let rig = try await rig(omarchy: omarchy), model = rig.model
         defer { model.disconnect() }
@@ -425,6 +490,7 @@ import Testing
         case "holds a modifier": model.keyDown(.leftShift, source: .hardware)
         case "clicks": for samples in tap(at: ViewPoint(x: 300, y: 200)) { model.handleTouches(samples, on: .stage) }
         case "leaves": model.sceneDidEnterBackground()
+        case "pastes slowly": model.paste { slowCopy().read }
         default: model.paste("x", changeCount: nil)
         }
         goesOn.withLock { $0 = true }

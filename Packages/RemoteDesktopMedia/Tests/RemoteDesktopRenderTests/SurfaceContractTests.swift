@@ -5,6 +5,7 @@ import CoreGraphics
 import CoreVideo
 import Foundation
 import Metal
+import QuartzCore
 import RemoteDesktopCore
 import Testing
 @testable import RemoteDesktopRender
@@ -135,8 +136,16 @@ import Testing
         return DisplayFrame(display: DisplayID(1), surface: .adopting(buffer), pixelSize: size, damage: .full(size), layoutGeneration: 1)
     }
 
+    /// A layer of x86Sim's forgets it at once.
+    private static let layersKeepHDRMetadata: Bool = {
+        let layer = CAMetalLayer()
+        layer.edrMetadata = .hdr10(minLuminance: 0, maxLuminance: 1000, opticalOutputScale: 100)
+        return layer.edrMetadata != nil
+    }()
+
     @MainActor
-    @Test func anHDRFrameSetsTheLayerUpForHDRAndAnSDRFrameSetsItBack() async throws {
+    @Test(.enabled(if: layersKeepHDRMetadata, "x86Sim's CAMetalLayer doesn't keep edrMetadata. Run this on a Mac."))
+    func anHDRFrameSetsTheLayerUpForHDRAndAnSDRFrameSetsItBack() async throws {
         let renderer = DisplayRenderer()
         #expect(renderer.layer.pixelFormat == .bgra8Unorm)
         #expect(!renderer.layer.wantsExtendedDynamicRangeContent)

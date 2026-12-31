@@ -349,6 +349,55 @@ import Testing
         #expect(keys == [modifier, .v, .v, modifier])
     }
 
+    /// The copy takes its time, from the Paste button and from ⌘V, whose ⌘ is still held.
+    @MainActor @Test(arguments: [true, false], [false, true])
+    func aSlowCopyIsPastedWithTheHostsModifier(mac: Bool, hardware: Bool) async throws {
+        var fixture = try Fixture()
+        var scenario = tailRemoteScenario()
+        scenario.desktopEnvironment = mac ? nil : .hyprland
+        fixture.backend = RecordingBackend([scenario], id: BackendID.tailRemote)
+        fixture.computer.backendID = BackendID.tailRemote
+        fixture.computer.clipboardEnabled = true
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let server = try #require(fixture.backend.sessions.last)
+        var start = 0
+        func received() -> ArraySlice<InputEvent> { server.receivedInput.dropFirst(start) }
+        func keys() -> [KeyEvent] { received().compactMap { if case .key(let key) = $0 { key } else { nil } } }
+        for outcome in [DeviceClipboardRead.refused, .text("slow", changeCount: nil)] {
+            let (answers, answer) = AsyncStream<DeviceClipboardRead>.makeStream()
+            let read = DeviceClipboardRead.waiting(Task {
+                for await answer in answers { return answer }
+                return .failed
+            })
+            if hardware {
+                model.keyDown(.leftCommand, source: .hardware)
+                model.pasteFromHardwareKeyboard(read)
+            } else {
+                model.paste { read }
+            }
+            model.insertText("after")
+            try await Task.sleep(for: .milliseconds(50))
+            #expect(!keys().contains { $0.key == .v } && !received().contains(.text("after")))
+            answer.yield(outcome)
+            try await waitUntil { received().contains(.text("after")) }
+            if case .refused = outcome {
+                #expect(model.banner?.title == "Pasting Is Off" && !keys().contains { $0.key == .v })
+                model.dismissBanner()
+                model.releaseAllInput()
+                start = server.receivedInput.count
+            }
+        }
+        let sent = keys(), down = try #require(sent.firstIndex { $0.key == .v })
+        #expect(sent.filter { $0.key == .v }.map(\.phase) == [.down, .up] && server.remoteClipboard.first?.text == "slow")
+        // Super would make it another shortcut on Omarchy.
+        let held = sent[..<down].reduce(into: Set<KeyCode>()) { held, event in
+            guard let key = event.key else { return }
+            if event.phase == .up { held.remove(key) } else { held.insert(key) }
+        }
+        #expect(held == [mac ? .leftCommand : .leftControl])
+    }
+
     @MainActor @Test func pastedHostSelectsOnlyTailRemote() throws {
         let repository = ComputerRepository(container: try ComputerRepository.makeContainer(inMemory: true))
         let editor = ComputerEditorModel(
