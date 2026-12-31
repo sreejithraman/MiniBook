@@ -86,6 +86,7 @@ struct Fixture {
     var computer: ComputerConfiguration
     /// What the computer was seen to be nearby, for one that is not saved.
     var kind: ComputerKind?
+    var advertisedName: String?
     /// A plain VNC back end, registered as the last rung under the Mac's.
     var vnc: RecordingBackend?
     var reconnection = ReconnectionPolicy(attempts: 2, initialDelay: .milliseconds(5), maximumDelay: .milliseconds(5), jitter: 0)
@@ -154,7 +155,7 @@ struct Fixture {
         if let downloadsDirectory { dependencies.downloadsDirectory = { downloadsDirectory } }
         dependencies.dictation = dictation
         dependencies.dictationMicrophone = dictationMicrophone
-        let model = SessionModel(computer: computer, kind: kind, dependencies: dependencies)
+        let model = SessionModel(computer: computer, kind: kind, advertisedName: advertisedName, dependencies: dependencies)
         if screenReported { model.windowScreenChanged(showsHDR: false) }
         return model
     }

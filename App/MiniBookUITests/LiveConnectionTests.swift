@@ -810,6 +810,9 @@ final class LiveConnectionTests: XCTestCase {
         let address = app.textFields["address"].waitToExist()
         address.tap()
         address.typeText(host.address)
+        // Typed, so that the card keeps it once the Mac has said its own name.
+        app.textFields["name"].tap()
+        app.textFields["name"].typeText(host.address)
         let username = app.textFields["username"]
         username.tap()
         username.typeText(host.user)

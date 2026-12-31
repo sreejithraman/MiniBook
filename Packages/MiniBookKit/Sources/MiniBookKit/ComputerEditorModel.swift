@@ -58,6 +58,10 @@ public final class ComputerEditorModel: Identifiable {
     /// The last save left passwords kept more strictly than the computer says.
     private var isUnfinished = false
     private let repository: ComputerRepository
+    /// What the computer at `learnedRoute` calls itself.
+    private let learnedName: String?
+    /// The address the form opened with: ``original`` takes another one once that is saved.
+    private var learnedRoute = ""
     private let secrets: any SecretStore
     private let clock: any AppClock
     /// Confirms the owner before a protected password is read.
@@ -77,6 +81,7 @@ public final class ComputerEditorModel: Identifiable {
     init(
         configuration: ComputerConfiguration,
         kind: ComputerKind? = nil,
+        learnedName: String? = nil,
         isNew: Bool,
         repository: ComputerRepository,
         secrets: any SecretStore,
@@ -90,6 +95,8 @@ public final class ComputerEditorModel: Identifiable {
         self.configuration = configuration
         self.original = configuration
         self.kind = kind
+        self.learnedName = ComputerName.cleaned(learnedName)
+        savedName = repository.shownName(of: configuration, learned: self.learnedName)
         self.repository = repository
         self.secrets = secrets
         self.clock = clock
@@ -120,6 +127,7 @@ public final class ComputerEditorModel: Identifiable {
         originalTunnelPassword = savedTunnelPassword
         hasOtherPassword = configuration.passwordKeys.subtracting([passwordKey, tunnelPasswordKey]).contains { secrets.hasSecret(for: $0) }
         original = resolved()
+        learnedRoute = original.remoteDesktopRoute
     }
 
     /// A key that is gone (deleted, or not restored to this device) is shown, and saved, as none.
@@ -158,11 +166,12 @@ public final class ComputerEditorModel: Identifiable {
     public var title: String { isNew ? String(localized: "New Computer", bundle: #bundle) : String(localized: "Edit Computer", bundle: #bundle) }
 
     /// What the saved computer is called, whatever is typed now: for confirming its deletion.
-    public var savedName: String { original.displayName }
+    public private(set) var savedName: String
 
     /// The name shown as the placeholder when the Name field is empty.
     public var namePlaceholder: String {
-        tailRemoteHost ?? ParsedAddress(address)?.host ?? String(localized: "Optional", bundle: #bundle)
+        if let learnedName, resolved().remoteDesktopRoute == learnedRoute { return learnedName }
+        return tailRemoteHost ?? ParsedAddress(address)?.host ?? String(localized: "Optional", bundle: #bundle)
     }
 
     public var fitsTailRemoteDisplay = false
@@ -344,7 +353,7 @@ public final class ComputerEditorModel: Identifiable {
     public func unlockPasswords() async -> Bool {
         guard isPasswordLocked || isTunnelPasswordLocked else { return true }
         let access = owner.makeAccess()
-        let reason = String(localized: "Show the saved passwords of “\(original.displayName)”.", bundle: #bundle)
+        let reason = String(localized: "Show the saved passwords of “\(savedName)”.", bundle: #bundle)
         guard await access.authenticate(reason: reason) else { return false }
         func unlock(_ key: SecretKey) -> String? { (try? secrets.secret(for: key, access: access)) ?? nil }
         if isPasswordLocked {
@@ -500,8 +509,9 @@ public final class ComputerEditorModel: Identifiable {
         let (before, result) = (changes.before, changes.result)
         if isNew && isTailRemote {
             repository.setKind(automaticKind, id: result.id)
-        } else if isNew, result.remoteDesktopRoute == original.remoteDesktopRoute {
+        } else if isNew, result.remoteDesktopRoute == learnedRoute {
             repository.setKind(kind, id: result.id)
+            if let learnedName { repository.learnName(learnedName, id: result.id) }
         }
         let isLoosened = loosen(changes)
         var failed = update(changes)
@@ -518,6 +528,7 @@ public final class ComputerEditorModel: Identifiable {
         // From here on the form only has the changes that are left.
         configuration = resolved()
         (original, originalWakeAddressText) = (configuration, wakeAddressText)
+        savedName = repository.shownName(of: result)
         func finish(_ password: String, _ shown: inout String, _ filed: inout SecretKey, new: SecretKey) {
             let key = password.isEmpty ? filed : new
             guard changes.edited[key] != nil, !failed.contains(key) else { return }
@@ -622,7 +633,7 @@ public final class ComputerEditorModel: Identifiable {
         do {
             return try changes(access: access)
         } catch SecretStoreError.authenticationRequired {
-            let reason = String(localized: "Change how the saved passwords of “\(original.displayName)” are protected.", bundle: #bundle)
+            let reason = String(localized: "Change how the saved passwords of “\(savedName)” are protected.", bundle: #bundle)
             guard await access.authenticate(reason: reason) else { throw SecretStoreError.authenticationRequired }
             // Not those from before: something else may have been saved while the owner was asked.
             return try changes(access: access)

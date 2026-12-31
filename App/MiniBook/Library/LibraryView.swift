@@ -198,7 +198,7 @@ struct LibraryView: View {
                 // On the card, so that where it shows as a popover (iPad, an open Duo)
                 // it points at the computer being deleted.
                 .confirmationDialog(
-                    "Delete “\(item.configuration.displayName)”?",
+                    "Delete “\(item.name)”?",
                     isPresented: Binding(
                         get: { pendingDeletion?.id == item.id },
                         set: { if !$0, pendingDeletion?.id == item.id { pendingDeletion = nil } }
@@ -207,7 +207,7 @@ struct LibraryView: View {
                 ) {
                     Button("Delete Computer", role: .destructive) { library.delete(item.id) }
                 }
-                .accessibilityIdentifier("computer-\(item.configuration.displayName)")
+                .accessibilityIdentifier("computer-\(item.name)")
             }
         }
     }
@@ -220,12 +220,12 @@ struct LibraryView: View {
                 .accessibilityIdentifier("nearby-section")
             ComputerGrid(columns: .nearby(in: width, isAccessibilitySize: dynamicTypeSize.isAccessibilitySize), spacing: 12) {
                 ForEach(computers) { computer in
-                    Button { connect(library.unsavedConfiguration(for: computer), kind: computer.kind) } label: {
+                    Button { connect(library.unsavedConfiguration(for: computer), nearby: computer) } label: {
                         DiscoveredRow(computer: computer)
                     }
                     .buttonStyle(.plain)
                     .contextMenu {
-                        Button("Connect", systemImage: "play") { connect(library.unsavedConfiguration(for: computer), kind: computer.kind) }
+                        Button("Connect", systemImage: "play") { connect(library.unsavedConfiguration(for: computer), nearby: computer) }
                         Button("Add…", systemImage: "plus") { editor = library.editor(for: computer) }
                     }
                     .accessibilityActions {
@@ -452,7 +452,7 @@ struct LibraryView: View {
     }
 
     private func wake(_ item: LibraryModel.Item) {
-        let name = item.configuration.displayName
+        let name = item.name
         Task {
             do throws(WakeError) {
                 guard try await library.wake(item.id) else { return }
@@ -466,8 +466,8 @@ struct LibraryView: View {
         }
     }
 
-    private func connect(_ configuration: ComputerConfiguration, kind: ComputerKind? = nil) {
-        sessions.open(configuration, kind: kind)
+    private func connect(_ configuration: ComputerConfiguration, nearby: DiscoveredComputer? = nil) {
+        sessions.open(configuration, kind: nearby?.kind, advertisedName: nearby?.advertisedName)
     }
 }
 

@@ -195,8 +195,9 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         app.answerSavePasswordPrompt()
         app.disconnectSession()
-        // Saved, with its password: it is now a computer of the library, and connects without asking.
-        let saved = app.buttons["computer-Kitchen iMac"].waitToExist()
+        // Saved, with its password: it is now a computer of the library, and connects without asking. It goes by the
+        // name it gave for itself, which every simulated Mac has.
+        let saved = app.buttons["computer-Studio Mac"].waitToExist()
         saved.tap()
         app.remoteDisplay.waitToExist()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))

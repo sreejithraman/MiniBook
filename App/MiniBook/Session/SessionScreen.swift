@@ -311,7 +311,7 @@ struct SessionConnectionDetails: View {
         if session.computer.isDemo {
             Label("This demo runs entirely on your device.", systemImage: "hand.tap")
         } else if let info = session.info {
-            Section(info.remoteName) {
+            Section(session.title) {
                 Label(info.mode.title, systemImage: info.mode == .highPerformance ? "bolt.fill" : "display")
                 if info.isTunnelled {
                     Label("Through an SSH Tunnel", systemImage: "lock.fill")

@@ -116,6 +116,59 @@ import Testing
         #expect(repository.record(id: configuration.id)?.remoteName == "Studio Mac")
         #expect(repository.record(id: configuration.id)?.kind == .mac)
     }
+
+    @Test func aStoreWithoutAdvertisedNamesOpens() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "MiniBookKitTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appending(path: "default.store")
+        let named = ComputerConfiguration(name: "Desk", host: "desk.local"), unnamed = ComputerConfiguration(host: "studio-mac.local")
+        do {
+            let old = try ModelContainer(for: StoreBeforeAdvertisedNames.SavedComputer.self, configurations: ModelConfiguration(url: url))
+            for (computer, remoteName) in [(named, "Studio Mac"), (unnamed, nil)] {
+                old.mainContext.insert(
+                    StoreBeforeAdvertisedNames.SavedComputer(
+                        id: computer.id, name: computer.displayName, createdAt: Date(timeIntervalSince1970: 10), remoteName: remoteName,
+                        kindRaw: ComputerKind.macMini.rawValue, configurationData: try JSONEncoder().encode(computer)
+                    )
+                )
+            }
+            try old.mainContext.save()
+        }
+        let repository = ComputerRepository(container: try ModelContainer(for: SavedComputer.self, configurations: ModelConfiguration(url: url)))
+        #expect(repository.records().map(\.configuration) == [named, unnamed])
+        #expect(repository.records().map(\.remoteName) == ["Studio Mac", nil])
+        #expect(repository.records().map(\.advertisedName) == [nil, nil])
+        #expect(repository.records().map(\.kind) == [.macMini, .macMini])
+        #expect(try repository.directory().computers.map(\.name) == ["Desk", "studio-mac.local"])
+        repository.learnName("Attic Mac", id: unnamed.id)
+        #expect(repository.record(id: unnamed.id)?.advertisedName == "Attic Mac")
+    }
+}
+
+/// ``SavedComputer`` as stores written before it had `advertisedName` hold it.
+private enum StoreBeforeAdvertisedNames {
+    @Model
+    final class SavedComputer {
+        @Attribute(.unique) var id: UUID
+        var name: String
+        var createdAt: Date
+        var lastConnected: Date?
+        var lastModeRaw: String?
+        var remoteName: String?
+        var kindRaw: String?
+        var configurationData: Data
+        @Attribute(.externalStorage) var thumbnail: Data?
+
+        init(id: UUID, name: String, createdAt: Date, remoteName: String?, kindRaw: String?, configurationData: Data) {
+            self.id = id
+            self.name = name
+            self.createdAt = createdAt
+            self.remoteName = remoteName
+            self.kindRaw = kindRaw
+            self.configurationData = configurationData
+        }
+    }
 }
 
 /// ``SavedComputer`` as stores written before it had `remoteName` hold it.

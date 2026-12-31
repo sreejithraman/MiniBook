@@ -451,6 +451,9 @@ public struct DiscoveredComputer: Sendable, Hashable, Identifiable {
     }
 
     public var id: String { "\(backendID)|\(host)|\(port)" }
+
+    /// ``name`` made fit to show, unless it is only the address, which stands in for one that isn't.
+    public var advertisedName: String? { name == host ? nil : ComputerName.cleaned(name) }
 }
 
 public enum DiscoveryEvent: Sendable, Hashable {

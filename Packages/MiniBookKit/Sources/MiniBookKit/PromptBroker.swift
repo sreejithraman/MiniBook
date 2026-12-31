@@ -65,6 +65,8 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
 
     /// The computer being connected to. Its address decides which saved secrets apply.
     @ObservationIgnored var computer: ComputerConfiguration
+    /// What questions call it.
+    var computerName: String { session?.title ?? computer.displayName }
     private let secrets: any SecretStore
     /// The device owner's agreement for this session's protected secrets: the saved password, the
     /// tunnel's key and its passphrase. The first of them that needs it asks; the rest do not.
@@ -134,7 +136,7 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
 
     /// What the system shows when the owner is asked (with Touch ID and the passcode).
     private var unlockReason: String {
-        String(localized: "Sign in to “\(computer.displayName)”.", bundle: #bundle)
+        String(localized: "Sign in to “\(computerName)”.", bundle: #bundle)
     }
 
     /// Whether the device owner must agree before the computer's passwords are used. A session that has
@@ -413,7 +415,7 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
     /// when there is none or the owner did not agree.
     public func loginPassword() async -> String? {
         guard hasLoginPassword else { return nil }
-        let reason = String(localized: "Paste the password for “\(computer.displayName)”.", bundle: #bundle)
+        let reason = String(localized: "Paste the password for “\(computerName)”.", bundle: #bundle)
         let key = secretKey(for: .remoteDesktop(host: ""))
         guard await unlock(key, reason: reason) else { return nil }
         if let known = sessionCredentials[key] { return known.password }
@@ -437,9 +439,9 @@ public final class PromptBroker: PromptHandler, FallbackPromptHandler, SecretAcc
     /// A saved password that is wrong is removed. One that the computer can't check stays, but isn't given.
     func lockScreenPassword(of user: String, check: (String) async -> LinuxPassword.Verdict?) async -> String? {
         let key = SecretKey.lockScreenPassword(for: computer)
-        var request = CredentialRequest(context: .lockScreen(user: user, host: computer.displayName), kind: .passwordOnly, suggestedUsername: user)
+        var request = CredentialRequest(context: .lockScreen(user: user, host: computerName), kind: .passwordOnly, suggestedUsername: user)
         if lockScreenPassword != nil || secrets.hasSecret(for: key) {
-            let reason = String(localized: "Unlock “\(computer.displayName)”.", bundle: #bundle)
+            let reason = String(localized: "Unlock “\(computerName)”.", bundle: #bundle)
             guard await unlock(key, reason: reason) else { return nil }
             let saved = savedPassword(key)
             if let known = lockScreenPassword?.password ?? savedSecret(key) {

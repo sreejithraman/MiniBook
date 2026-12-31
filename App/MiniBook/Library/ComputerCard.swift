@@ -28,9 +28,9 @@ struct ComputerCard: View {
             VStack(alignment: .leading, spacing: 2) {
                 // What the computer is leads its name, set in the text so that it wraps and
                 // scales with it: the picture above is of its screen, not of the machine.
-                Text("\(kindIcon) \(configuration.displayName)", comment: "A saved computer’s name, after a picture of what kind of computer it is.")
+                Text("\(kindIcon) \(item.name)", comment: "A saved computer’s name, after a picture of what kind of computer it is.")
                     .font(.headline)
-                    .lineLimit(lineLimit)
+                    .lineLimit(item.hasAddressInName ? nil : lineLimit)
                 // Being near is on the badge alone: a line for it here would move the cards below as
                 // computers come and go.
                 Text(subtitle)
@@ -45,7 +45,7 @@ struct ComputerCard: View {
         // The words reach the lower corners, which the system's own shape rounds off.
         .contentShape(.contextMenuPreview, .rect(topLeadingRadius: Thumbnail.cornerRadius, topTrailingRadius: Thumbnail.cornerRadius))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(configuration.displayName)
+        .accessibilityLabel(item.name)
         .accessibilityValue(
             [item.record.shownKind?.name, subtitle, status == .nearby ? String(localized: "On this network") : nil].compactMap(\.self).joined(separator: ", ")
         )
@@ -103,7 +103,7 @@ struct ComputerCard: View {
             formatter.unitsStyle = .full
             return String(localized: "Connected \(formatter.localizedString(for: date, relativeTo: now))")
         }
-        return configuration.name.isEmpty ? String(localized: "Never connected") : configuration.host
+        return item.name == configuration.host ? String(localized: "Never connected") : configuration.host
     }
 }
 

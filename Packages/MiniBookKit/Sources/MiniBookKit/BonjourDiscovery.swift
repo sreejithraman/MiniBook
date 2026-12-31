@@ -97,7 +97,7 @@ enum BonjourMapping {
         return resolved
             .map {
                 DiscoveredComputer(
-                    name: $0.key.name, host: $0.value.host, port: $0.value.port, backendID: backendID,
+                    name: ComputerName.cleaned($0.key.name) ?? $0.value.host, host: $0.value.host, port: $0.value.port, backendID: backendID,
                     kind: models[$0.key].flatMap(ComputerKind.init(model:))
                 )
             }
