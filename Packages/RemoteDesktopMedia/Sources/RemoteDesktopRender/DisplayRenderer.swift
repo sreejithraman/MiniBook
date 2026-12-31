@@ -239,9 +239,28 @@ public final class DisplayRenderer: Sendable {
     /// sources. The streams are consumed in detached tasks, never on the main actor. Whatever was on
     /// screen stays there until the first new frame arrives.
     public func start(frames: FrameMailbox, cursor: AsyncStream<CursorState>?) {
+        _ = start(frames: frames, cursor: cursor, beforeCursorSubmit: nil)
+    }
+
+    /// Tests can hold an in-flight cursor across a source change and await its task's completion.
+    func start(
+        frames: FrameMailbox, cursor: AsyncStream<CursorState>?,
+        beforeCursorSubmit: (@Sendable () async -> Void)?
+    ) -> Task<Void, Never>? {
         stop()
         let source = UUID()
-        let replaced = state.withLock { state in
+        let (oldFrame, oldCursor, newCursor) = state.withLock { state in
+            let cursorTask = cursor.map { stream in
+                Task.detached(priority: .userInitiated) { [weak self] in
+                    for await cursor in stream {
+                        guard !Task.isCancelled, let self else { return }
+                        #if DEBUG
+                        await beforeCursorSubmit?()
+                        #endif
+                        self.submit(cursor, from: source)
+                    }
+                }
+            }
             defer {
                 state.frameSource = source
                 state.frameTask = Task.detached(priority: .userInitiated) { [weak self] in
@@ -250,19 +269,13 @@ public final class DisplayRenderer: Sendable {
                         self.submit(frame, from: source)
                     }
                 }
-                state.cursorTask = cursor.map { stream in
-                    Task.detached(priority: .userInitiated) { [weak self] in
-                        for await cursor in stream {
-                            guard !Task.isCancelled, let self else { return }
-                            self.submit(cursor, from: source)
-                        }
-                    }
-                }
+                state.cursorTask = cursorTask
             }
-            return (state.frameTask, state.cursorTask)
+            return (state.frameTask, state.cursorTask, cursorTask)
         }
-        replaced.0?.cancel()
-        replaced.1?.cancel()
+        oldFrame?.cancel()
+        oldCursor?.cancel()
+        return newCursor
     }
 
     /// Stops consuming the sources given to ``start(frames:cursor:)``. The last frame stays on screen
@@ -363,7 +376,7 @@ public final class DisplayRenderer: Sendable {
         submit(cursor, from: nil)
     }
 
-    func submit(_ cursor: CursorState, from source: UUID?) {
+    private func submit(_ cursor: CursorState, from source: UUID?) {
         let changed = state.withLock { state in
             guard source == nil || source == state.frameSource else { return false }
             // `CursorImage` compares by identity, so this is cheap.

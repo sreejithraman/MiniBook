@@ -103,8 +103,9 @@ private func until(_ what: String, timeout: Duration = .seconds(30), _ condition
         for (generation, side) in [8, 8, 16, 8].enumerated() {
             let session = try await connect(transport, options: SessionOptions(quality: .full))
             let received = Mutex<CursorImage?>(nil)
+            let stream = session.cursor()
             let listener = Task {
-                for await cursor in session.cursor() {
+                for await cursor in stream {
                     if let image = cursor.image {
                         received.withLock { $0 = image }
                         return

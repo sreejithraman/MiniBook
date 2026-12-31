@@ -392,17 +392,43 @@ struct CursorCompositionTests {
         #expect(try render(renderer)[42, 48].isClose(to: .black, tolerance: 12))
     }
 
-    @Test func anInFlightCursorFromThePreviousSourceCannotReplaceTheNewOne() throws {
+    #if DEBUG
+    @Test(.timeLimit(.minutes(1)))
+    func anInFlightCursorFromThePreviousSourceCannotReplaceTheNewOne() async throws {
         let renderer = try rendererWithGreyDesktop()
         defer { renderer.stop() }
         renderer.setLocalPointer(PixelPoint(x: 40, y: 40))
-        let old = CursorState(image: makeCursor(colour: .magenta))
-        renderer.submit(old)
-        renderer.start(frames: FrameMailbox(), cursor: nil)
-        renderer.submit(CursorState(image: makeCursor(colour: .green)))
-        renderer.submit(old, from: UUID())
+
+        let first = AsyncStream<CursorState>.makeStream()
+        let paused = AsyncStream<CheckedContinuation<Void, Never>>.makeStream()
+        let oldTask = try #require(renderer.start(frames: FrameMailbox(), cursor: first.stream) {
+            await withCheckedContinuation { paused.continuation.yield($0) }
+        })
+        first.continuation.yield(CursorState(image: makeCursor(colour: .magenta)))
+        first.continuation.finish()
+        var waiting = paused.stream.makeAsyncIterator()
+        let resume = try #require(await waiting.next())
+
+        // The old task has checked for cancellation but hasn't submitted its cursor yet.
+        do {
+            defer { resume.resume() }
+            let second = AsyncStream<CursorState>.makeStream()
+            let frames = FrameMailbox()
+            let count = renderer.frameCount
+            let newTask = try #require(renderer.start(frames: frames, cursor: second.stream, beforeCursorSubmit: nil))
+            frames.publish(try makeFrame(width: 100, height: 100, display: DisplayID(2)) { _, _ in .blue })
+            second.continuation.yield(CursorState(image: makeCursor(colour: .green)))
+            second.continuation.finish()
+            await newTask.value
+            await renderer.frame(after: count)
+            let drawn = try render(renderer)
+            #expect(drawn[10, 10] == .blue)
+            #expect(drawn[43, 43] == .green)
+        }
+        await oldTask.value
         #expect(try render(renderer)[43, 43] == .green)
     }
+    #endif
 
     @Test func newCursorShapeReplacesTheOldOne() throws {
         let renderer = try rendererWithGreyDesktop()
