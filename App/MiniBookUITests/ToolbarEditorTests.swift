@@ -228,6 +228,57 @@ final class ToolbarEditorTests: XCTestCase {
         XCTAssertTrue(app.buttons["close-toolbar-editor"].exists)
     }
 
+    /// The menu of keys gives the keyboard back to the recorder. Leaving without adding gives it back to the session.
+    @MainActor
+    func testTheRecorderHasTheKeyboardAfterTheMenuAndTheSessionAfterTheRecorder() throws {
+        let app = connect()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
+        openEditor(app)
+        record(app)
+        let recorder = app.element("shortcut-recorder").waitToExist()
+        // Its name, which is what opens it.
+        app.buttons["choose-key"].waitToExist().coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 60, dy: 0)).tap()
+        app.collectionViews.buttons["Escape"].firstMatch.waitToExist().tap()
+        XCTAssertTrue(recorder.waitForValue(containing: "Escape"), "\(recorder.value ?? "")")
+        try app.requireHardwareKeys()
+        // Not tapped first, which would take the keyboard again.
+        app.pressHardwareKey(0x0D)
+        XCTAssertTrue(recorder.waitForValue("J"), "\(recorder.value ?? "")")
+
+        app.navigationBars["Record Shortcut"].buttons.firstMatch.tap()
+        app.buttons["record-shortcut"].waitToExist()
+        XCTAssertTrue(recorder.waitForNonExistence(timeout: 5))
+        app.navigationBars["Add to Toolbar"].buttons.firstMatch.tap()
+        app.buttons["close-toolbar-editor"].waitToExist().tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
+        app.typeFirstHardwareKey()
+        app.expectRemoteDisplay(staysAt: "typed “b”, 1 key presses, 0 clicks")
+    }
+
+    /// Without the keyboard, by the iPad's own Hide key or by iOS itself, a hardware one goes on, and a tap brings it back.
+    @MainActor
+    func testHidingTheKeyboardLeavesTheRecorderTheHardwareKeys() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Only an iPad's keyboard has the key")
+        let app = connect(), hide = app.keyboards.buttons["Hide keyboard"]
+        openEditor(app)
+        record(app)
+        let recorder = app.element("shortcut-recorder").waitToExist()
+        // With a hardware keyboard iOS may show only the bar, whose key does something else.
+        XCTAssertTrue(app.wait(10) { app.keyboards.firstMatch.exists && app.keyboards.firstMatch.frame.height > 200 && hide.isHittable }, "no whole keyboard")
+        // While it is still coming up a simulator does not say when the app is at rest, and XCTest waits a minute for that.
+        Thread.sleep(forTimeInterval: 3)
+        hide.tap()
+        XCTAssertTrue(hide.waitForNonExistence(timeout: 5))
+        // The recorder is not tapped: that would take the keyboard again.
+        app.pressHardwareKey(0x0D)
+        XCTAssertTrue(recorder.waitForValue("J"), "\(recorder.value ?? "")")
+        XCTAssertFalse(hide.exists, "the keyboard came back by itself")
+        recorder.tap()
+        hide.waitToExist()
+        recorder.typeText("k")
+        XCTAssertTrue(recorder.waitForValue("K"), "\(recorder.value ?? "")")
+    }
+
     @MainActor
     func testChoosingNothingLeavesTheDesktopBesideExpandAndCanBeReset() {
         let app = connect()

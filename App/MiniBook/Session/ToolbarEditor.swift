@@ -460,6 +460,9 @@ private final class KeyRecorderView: UIView, UIKeyInput {
     var onPress: (KeyCode, String, KeyModifiers) -> Void = { _, _, _ in }
     var onType: (String) -> Void = { _ in }
     private var lastPress: TimeInterval = 0
+    private var showsKeyboard = true
+    private let emptyInputView = UIView(frame: .zero)
+    private var asking: Task<Void, Never>?
 
     init() {
         super.init(frame: .zero)
@@ -480,14 +483,62 @@ private final class KeyRecorderView: UIView, UIKeyInput {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        asking?.cancel()
         guard window != nil else { return }
         // Not during layout, which taking the keyboard starts again.
-        Task { [weak self] in self?.becomeFirstResponder() }
+        askForKeyboard()
     }
 
-    @objc private func tapped() { becomeFirstResponder() }
+    @objc private func tapped() { takeKeyboard() }
 
-    override func accessibilityActivate() -> Bool { becomeFirstResponder() }
+    override func accessibilityActivate() -> Bool { takeKeyboard() }
+
+    // Nothing on screen once the keyboard was taken away.
+    override var inputView: UIView? { showsKeyboard ? nil : emptyInputView }
+
+    @discardableResult
+    private func takeKeyboard() -> Bool {
+        if !showsKeyboard {
+            showsKeyboard = true
+            if isFirstResponder { reloadInputViews() }
+        }
+        return becomeFirstResponder()
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let had = isFirstResponder, done = super.resignFirstResponder()
+        // The person tapped the iPad keyboard's Hide key, or iOS took the keyboard away by itself: they look the same.
+        // It stays off the screen until a tap, and this has the hardware keyboard back.
+        if had, done { askForKeyboard(showing: false) }
+        return done
+    }
+
+    /// Nothing is over this, and it is not on its way out.
+    private func isInFront(in window: UIWindow) -> Bool {
+        guard var top = window.rootViewController else { return false }
+        while let next = top.presentedViewController { top = next }
+        let page = sequence(first: self as UIResponder, next: \.next).lazy.compactMap { $0 as? UIViewController }.first
+        return isDescendant(of: top.view) && page?.transitionCoordinator == nil
+    }
+
+    /// Asks again for a moment while the request is refused or a menu is open, but not once something else has the keyboard.
+    private func askForKeyboard(showing: Bool = true) {
+        asking?.cancel()
+        asking = Task { [weak self] in
+            for _ in 0..<20 {
+                guard let self, let window, !isFirstResponder else { return }
+                if showing {
+                    if becomeFirstResponder() { return }
+                } else if window.firstView(where: \.isFirstResponder) != nil {
+                    return
+                } else if window.isKeyWindow, isInFront(in: window) {
+                    showsKeyboard = false
+                    if becomeFirstResponder() { return }
+                }
+                guard (try? await Task.sleep(for: .milliseconds(100))) != nil else { return }
+            }
+        }
+    }
 
     // Not passed on to `super`, or the system would type them too.
 
