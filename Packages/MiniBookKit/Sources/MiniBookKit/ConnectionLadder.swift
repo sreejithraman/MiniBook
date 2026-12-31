@@ -232,7 +232,7 @@ public struct ConnectionLadder: Sendable {
         case .protocolViolation:
             next.backendID != step.backendID
         case .unreachable, .refused, .closedUnanswered, .closed, .timedOut, .authenticationFailed, .permissionDenied, .hostKeyRejected,
-             .localNetworkDenied, .tunnelFailed, .tunnelServerUnreachable, .cancelled:
+             .hostInterruption, .localNetworkDenied, .tunnelFailed, .tunnelServerUnreachable, .cancelled:
             false
         case .serverNotAuthenticated, .identityUnverifiable:
             // Whatever answered could not prove it knows the password. Any other rung would hand
@@ -293,7 +293,12 @@ public struct ConnectionLadder: Sendable {
             // computer has just said, on first contact, that it is not a Mac: then VNC is its own.
             let isOwn = step.backendID == ownBackendID
                 || (step.backendID == BackendID.vnc && isFirstContact && !otherProtocolBackends.isEmpty)
-            let stepPrompts = isOwn ? prompts : FallbackRungPrompts(base: prompts)
+            let stepPrompts: any PromptHandler
+            if step.backendID == BackendID.tailRemote {
+                stepPrompts = NoLoginPrompts()
+            } else {
+                stepPrompts = isOwn ? prompts : FallbackRungPrompts(base: prompts)
+            }
             do throws(ConnectionFailure) {
                 let request = ConnectionRequest(options: stepOptions, transport: transport.provider, prompts: stepPrompts, progress: progress)
                 let session = try await Self.connect(
@@ -411,4 +416,9 @@ protocol SecretAccessHolder: PromptHandler {
 /// A prompt handler that treats questions from a fallback rung (``FallbackRungPrompts``) apart.
 protocol FallbackPromptHandler: PromptHandler {
     func resolveOnFallbackRung(_ prompt: SessionPrompt) async -> PromptResponse
+}
+
+/// TailRemote relies on the tailnet. The saved login remains available to separate SSH features.
+private struct NoLoginPrompts: PromptHandler {
+    func resolve(_ prompt: SessionPrompt) async -> PromptResponse { .cancel }
 }

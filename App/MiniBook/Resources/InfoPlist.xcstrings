@@ -13,6 +13,18 @@
         }
       }
     },
+    "NSCameraUsageDescription": {
+      "comment": "The bundled WebRTC framework includes camera APIs. The app never requests camera access.",
+      "extractionState": "extracted_with_value",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "MiniBook does not use your camera. Screen sharing receives video from the remote computer."
+          }
+        }
+      }
+    },
     "NSLocalNetworkUsageDescription": {
       "comment": "Shown by the system when it asks whether the app may use the local network.",
       "extractionState": "extracted_with_value",

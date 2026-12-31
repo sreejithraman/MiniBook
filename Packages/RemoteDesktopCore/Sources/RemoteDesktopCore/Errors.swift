@@ -24,6 +24,13 @@ public enum HelpTopic: String, Sendable, Hashable {
     case draggingFiles
 }
 
+/// A host decision that ends the current attempt or session. Only the user should retry.
+public enum HostInterruption: Sendable, Hashable {
+    case locked
+    case replaced
+    case directionSwitched
+}
+
 /// Why a connection attempt did not produce a session.
 public enum ConnectionFailure: Error, Sendable, Hashable {
     /// The host name did not resolve or nothing answered.
@@ -55,6 +62,7 @@ public enum ConnectionFailure: Error, Sendable, Hashable {
     case modeUnavailable(mode: SessionMode, reason: UnavailableReason)
     /// Another viewer already holds the resource this session needs.
     case busy(detail: String)
+    case hostInterruption(HostInterruption)
     case protocolViolation(detail: String)
     /// The server failed to prove it knows the account's password (SRP's server proof did not
     /// match). Something is impersonating the computer, so no other mode or back end is tried:
@@ -96,7 +104,7 @@ public enum ConnectionFailure: Error, Sendable, Hashable {
                 : [.editConnection]
         case .busy:
             [.retry, .connectWithStandardMode]
-        case .protocolViolation:
+        case .protocolViolation, .hostInterruption:
             [.retry]
         case .serverNotAuthenticated:
             [.editConnection]
@@ -119,19 +127,22 @@ public enum DisconnectReason: Sendable, Hashable {
     case connectionLost(detail: String)
     /// Media stopped arriving and could not be recovered.
     case mediaStalled(MediaStallCause)
+    case hostInterruption(HostInterruption)
     case protocolViolation(detail: String)
 
     /// Whether an automatic reconnect is worth attempting.
     public var isRecoverable: Bool {
         switch self {
         case .connectionLost, .mediaStalled: true
-        case .userInitiated, .remoteClosed, .protocolViolation: false
+        case .userInitiated, .remoteClosed, .hostInterruption, .protocolViolation: false
         }
     }
 }
 
 /// How a media path failed, which decides what a reconnect should try.
 public enum MediaStallCause: Sendable, Hashable {
+    /// The host can no longer produce the negotiated codec.
+    case codecChanged
     /// Nothing arrived at all: the path is gone (a network change, a firewall, a sleeping access
     /// point). The same mode may work again once the network is back.
     case silent

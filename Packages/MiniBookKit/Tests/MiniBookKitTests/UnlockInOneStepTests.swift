@@ -14,11 +14,16 @@ import Testing
 /// before and after typing, that this user's own lock screen asks for it.
 @MainActor
 @Suite(.timeLimit(.minutes(10))) struct UnlockInOneStepTests {
-    /// Waits between looks take less time than in the app. Those for an answer don't.
-    private struct HurriedClock: AppClock {
+    /// Waits between looks take less time than in the app. Those for an answer don't. How long an answer took
+    /// is for the test to say, on a busy Mac too.
+    private final class HurriedClock: AppClock {
+        private let seconds = Mutex(100.0)
+        /// Omarchy gets its five seconds for an answer.
+        let isPatient = Mutex(false)
         var now: Date { Date() }
-        var uptime: Double { ProcessInfo.processInfo.systemUptime }
-        func sleep(for duration: Duration) async throws { try await Task.sleep(for: [1, 5].contains(duration / .seconds(1)) ? duration / 40 : duration) }
+        var uptime: Double { seconds.withLock { $0 } }
+        func advance(by duration: Duration) { seconds.withLock { $0 += duration / .seconds(1) } }
+        func sleep(for duration: Duration) async throws { try await Task.sleep(for: (isPatient.withLock { $0 } ? [1] : [1, 5]).contains(duration / .seconds(1)) ? duration / 40 : duration) }
     }
 
     /// A Mac or an Omarchy desktop, with what happens as it is asked about its lock screen.
@@ -31,7 +36,11 @@ import Testing
         let isOmarchy: Bool
         /// Runs before each answer given once the password was typed.
         let afterTyping = Mutex<Change?>(nil)
+        /// Runs once, before the first answer after typing arrives. What this says is from before.
+        let whileAnswerIsOnItsWay = Mutex<Change?>(nil)
         let session = Mutex<SimulatedSession?>(nil)
+        /// How many answers about its lock screen have been given, the short ones too.
+        let answers = Mutex(0)
 
         private var hasTyped: Bool {
             session.withLock { $0 }?.receivedInput.contains { if case .text = $0 { true } else { false } } == true
@@ -43,7 +52,10 @@ import Testing
             if let input { return desktop.run(command, input: input) }
             let asks = isOmarchy ? command.contains("omarchy-shell lock") : command == MacCommand.console.commandLine
             if asks, hasTyped, let change = afterTyping.withLock({ $0?.run }) { try await change() }
-            return isOmarchy ? desktop.run(command) : mac.run(command)
+            let answer = isOmarchy ? desktop.run(command) : mac.run(command)
+            if asks, hasTyped, let change = whileAnswerIsOnItsWay.withLock({ change in defer { change = nil }; return change?.run }) { try await change() }
+            if asks || command.contains("hyprctl locked") { answers.withLock { $0 += 1 } }
+            return answer
         }
 
         func set(isLocked: Bool) {
@@ -53,6 +65,7 @@ import Testing
 
     private struct Rig {
         let computer: Computer
+        let clock: HurriedClock
         let fixture: Fixture
         let model: SessionModel
 
@@ -66,16 +79,21 @@ import Testing
         @MainActor var saved: ComputerConfiguration? { fixture.repository.record(id: fixture.computer.id)?.configuration }
     }
 
-    private func rig(omarchy: Bool = false, protection: SecretProtection = .standard, owner: CountingOwner = CountingOwner()) async throws -> Rig {
-        var scenario = fastScenario()
+    private func rig(omarchy: Bool = false, tailRemote: Bool = false, displays: SimulationScenario = .highPerformance, protection: SecretProtection = .standard, owner: CountingOwner = CountingOwner()) async throws -> Rig {
+        var scenario = fastScenario(displays)
         scenario.fileTransferCanBrowse = false
         if omarchy { scenario.desktopEnvironment = .hyprland }
+        if tailRemote { scenario.account = nil }
         let computer = Computer(isOmarchy: omarchy)
         computer.set(isLocked: true)
         var server = ScriptedSSHConnector.Server()
         server.shell = { try await computer.run($0) }
         server.shellWithInput = { try await computer.run($0, input: $1) }
         var fixture = try Fixture([scenario, scenario], savePassword: false)
+        if tailRemote {
+            fixture.backend = RecordingBackend([scenario, scenario], id: BackendID.tailRemote)
+            fixture.computer = fixture.computer.usingTailRemote(on: "desk.example.ts.net")
+        }
         fixture.computer.passwordProtection = protection
         fixture.repository.save(fixture.computer, now: Date())
         if !omarchy { fixture.repository.setKind(.macStudio, id: fixture.computer.id) }
@@ -84,15 +102,16 @@ import Testing
         }
         fixture.owner = owner.authentication
         fixture.ssh = SSHServices(connector: ScriptedSSHConnector(server), hostKeys: InMemoryKnownHostsStore(), keys: SSHKeyStore(secrets: fixture.secrets))
-        fixture.clock = HurriedClock()
+        let clock = HurriedClock()
+        fixture.clock = clock
         let model = try await fixture.connectedModel()
         computer.session.withLock { $0 = fixture.backend.sessions[0] }
-        let rig = Rig(computer: computer, fixture: fixture, model: model)
+        let rig = Rig(computer: computer, clock: clock, fixture: fixture, model: model)
         model.setDeckPage(omarchy ? .workspaces : .apps)
         model.setShowsWindows(true)
         try await waitUntil { model.prompts.pending != nil }
         model.prompts.reply(.trustHostKey(remember: true))
-        try await waitUntil { model.unlockOffer?.reason == .lockScreen && !model.isOpeningWindows }
+        try await waitUntil { (tailRemote || model.unlockOffer?.reason == .lockScreen) && !model.isOpeningWindows }
         return rig
     }
 
@@ -202,6 +221,172 @@ import Testing
         }
         try await answer(rig)
         #expect(rig.typed() == "demo" && rig.returns() == 0)
+    }
+
+    /// Somebody at the computer may have unlocked it since.
+    @Test(arguments: [(400, 1), (600, 0)], [false, true]) func anAnswerThatTookLongLeavesReturnToThePerson(_ answer: (milliseconds: Int, returns: Int), omarchy: Bool) async throws {
+        let rig = try await rig(omarchy: omarchy), clock = rig.clock
+        defer { rig.model.disconnect() }
+        rig.computer.whileAnswerIsOnItsWay.withLock { $0 = .init { clock.advance(by: .milliseconds(answer.milliseconds)) } }
+        try await self.answer(rig)
+        #expect(rig.typed() == "demo" && rig.returns() == answer.returns && rig.model.isReturnAwaited == (answer.returns == 0))
+        try await wait()
+        #expect(rig.returns() == answer.returns, "nor later")
+    }
+
+    /// It is asked all the time, and one answer may overtake another.
+    @Test(arguments: ["unlocked", "another user", "garbled"], [false, true]) func aNewerAnswerLeavesReturnToThePerson(_ then: String, omarchy: Bool) async throws {
+        let rig = try await rig(omarchy: omarchy), computer = rig.computer
+        defer { rig.model.disconnect() }
+        let isAsked = Mutex(false), goesOn = Mutex(false)
+        rig.clock.isPatient.withLock { $0 = true }
+        computer.whileAnswerIsOnItsWay.withLock {
+            $0 = .init {
+                isAsked.withLock { $0 = true }
+                while !goesOn.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
+            }
+        }
+        rig.model.answerUnlockOffer()
+        try await waitUntil { isAsked.withLock { $0 } }
+        let polls = computer.answers.withLock { $0 }
+        switch then {
+        case "unlocked": computer.set(isLocked: false)
+        case "another user": computer.mac.change { $0.user = "someone" }; computer.desktop.change { $0.user = "someone" }
+        default: computer.mac.change { $0.user = "" }; computer.desktop.change { $0.user = "" }
+        }
+        try await waitUntil { computer.answers.withLock { $0 } > polls }
+        try await settle()
+        goesOn.withLock { $0 = true }
+        try await waitUntil { rig.model.loginPasswordsTyped == 1 && !rig.model.isAnsweringUnlockOffer }
+        #expect(rig.typed() == "demo" && rig.returns() == 0)
+        // Return would go to something else.
+        if then == "unlocked" { #expect(!rig.model.isReturnAwaited) }
+    }
+
+    /// It said Fill Password, and that isn't Unlock. The owner is asked meanwhile.
+    @Test func aMacThatLocksAfterFillPasswordWasTappedGetsNoReturn() async throws {
+        let rig = try await rig()
+        defer { rig.model.disconnect() }
+        let mac = rig.computer.mac
+        mac.change { ($0.isLocked, $0.asksForPassword) = (false, true) }
+        try await waitUntil { rig.model.unlockOffer == nil }
+        rig.session().simulateNotice(.remoteSecureInput(true))
+        try await waitUntil { rig.model.unlockOffer?.reason == .passwordField }
+        mac.change { $0.isLocked = true }
+        #expect(rig.model.unlockOffer?.reason == .passwordField, "it hasn't said so yet")
+        try await answer(rig)
+        try await wait()
+        #expect(rig.typed() == "demo" && rig.returns() == 0 && rig.model.isReturnAwaited)
+    }
+
+    /// Nobody means it for the lock screen, where it would make the password another one.
+    @Test(arguments: [false, true]) func anUnfinishedWordIsNotSentWithThePassword(omarchy: Bool) async throws {
+        let rig = try await rig(omarchy: omarchy)
+        defer { rig.model.disconnect() }
+        var marked = "x"
+        rig.model.takeMarkedText = { defer { marked = "" }; return marked }
+        try await answer(rig)
+        #expect(rig.typed() == "demo" && rig.returns() == 1 && marked.isEmpty)
+    }
+
+    /// A word begun after the tap is something typed in between.
+    @Test func aWordBegunAfterTheTapLeavesReturnToThePerson() async throws {
+        let rig = try await rig()
+        defer { rig.model.disconnect() }
+        var marked = ""
+        rig.model.takeMarkedText = { defer { marked = "" }; return marked }
+        rig.model.answerUnlockOffer()
+        marked = "x"
+        try await waitUntil { rig.model.loginPasswordsTyped == 1 && !rig.model.isAnsweringUnlockOffer }
+        #expect(rig.typed() == "demo" && rig.returns() == 0 && rig.model.isReturnAwaited)
+    }
+
+    /// Another account can have this user's short name for its full name.
+    @Test func anAccountKnownOnlyByItsFullNameGetsNoReturn() async throws {
+        let rig = try await rig()
+        defer { rig.model.disconnect() }
+        rig.computer.mac.change { ($0.user, $0.fullName) = ("someone", "Demo") }
+        try await answer(rig)
+        try await wait()
+        #expect(rig.typed() == "demo" && rig.returns() == 0 && rig.model.isReturnAwaited)
+    }
+
+    /// Neither tells whether another password is being checked.
+    @Test(arguments: ["fingerprint reader", "finger and password", "no shell"]) func anOmarchyThatCannotTellOfAnotherPasswordGetsNoReturn(_ why: String) async throws {
+        let rig = try await rig(omarchy: true)
+        defer { rig.model.disconnect() }
+        rig.computer.desktop.change {
+            $0.hasFingerprintReader = why != "no shell"
+            $0.isChecking = why == "finger and password"
+            $0.hasShell = why != "no shell"
+        }
+        try await answer(rig)
+        try await wait()
+        #expect(rig.typed() == "demo" && rig.returns() == 0 && rig.model.isReturnAwaited)
+    }
+
+    @Test(arguments: [false, true]) func anotherDisplayAfterTypingLeavesReturnToThePerson(omarchy: Bool) async throws {
+        let rig = try await rig(omarchy: omarchy, displays: .twoDisplays), model = rig.model
+        defer { model.disconnect() }
+        let isAsked = Mutex(false), goesOn = Mutex(false)
+        rig.computer.afterTyping.withLock {
+            $0 = .init {
+                isAsked.withLock { $0 = true }
+                while !goesOn.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
+            }
+        }
+        model.answerUnlockOffer()
+        try await waitUntil { isAsked.withLock { $0 } }
+        let other = try #require(model.layout.displays.first { $0.id != model.selectedDisplay?.id })
+        model.selectDisplay(other.id)
+        goesOn.withLock { $0 = true }
+        try await waitUntil { model.loginPasswordsTyped == 1 && !model.isAnsweringUnlockOffer }
+        try await waitUntil { model.acceptsInput }
+        try await wait()
+        #expect(rig.typed() == "demo" && rig.returns() == 0)
+    }
+
+    /// TailRemote has no login of its own, and what is asked over SSH is about another viewer's connection. Not
+    /// with a password left at its address either.
+    @Test(arguments: [false, true]) func tailRemoteNeverOffersOrTypesAPassword(omarchy: Bool) async throws {
+        let rig = try await rig(omarchy: omarchy, tailRemote: true), model = rig.model
+        defer { model.disconnect() }
+        #expect(model.computer.backendID == BackendID.tailRemote && model.showsWindows && model.acceptsInput)
+        for notice in [nil, SessionNotice.remoteScreenLocked(true), .remoteSecureInput(true)] {
+            if let notice { rig.session().simulateNotice(notice) }
+            try await wait()
+            #expect(model.unlockOffer == nil && !model.hasLoginPassword)
+            model.answerUnlockOffer()
+            model.pasteLoginPassword()
+            try await wait()
+            #expect(rig.typed().isEmpty && rig.returns() == 0 && model.prompts.pending == nil && !model.isReturnAwaited)
+        }
+    }
+
+    /// Two windows, each with its own computer. A tap in one is none in the other.
+    @Test(arguments: [false, true]) func twoSessionsEachNeedTheirOwnTap(omarchy: Bool) async throws {
+        let first = try await rig(), second = try await rig(omarchy: omarchy)
+        defer { first.model.disconnect(); second.model.disconnect() }
+        try await answer(first)
+        try await wait()
+        #expect(first.typed() == "demo" && first.returns() == 1)
+        #expect(second.typed().isEmpty && second.returns() == 0 && second.model.unlockOffer?.reason == .lockScreen)
+        try await answer(second)
+        try await wait()
+        #expect(first.typed() == "demo" && first.returns() == 1 && second.typed() == "demo" && second.returns() == 1)
+    }
+
+    /// Both at once, and one of them is unlocked by somebody else.
+    @Test func twoSessionsAtOnceDoNotAnswerForEachOther() async throws {
+        let first = try await rig(), second = try await rig()
+        defer { first.model.disconnect(); second.model.disconnect() }
+        let computer = second.computer
+        computer.afterTyping.withLock { $0 = .init { computer.set(isLocked: false) } }
+        first.model.answerUnlockOffer()
+        second.model.answerUnlockOffer()
+        for rig in [first, second] { try await waitUntil { rig.model.loginPasswordsTyped == 1 && !rig.model.isAnsweringUnlockOffer } }
+        #expect(first.typed() == "demo" && first.returns() == 1)
+        #expect(second.typed() == "demo" && second.returns() == 0)
     }
 
     /// Screen Sharing says that it is locked, but not for whom.

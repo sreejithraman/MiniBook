@@ -234,7 +234,7 @@ struct MiniBookCommands: Commands {
             if let session {
                 Menu(command.title) {
                     ForEach(session.features.qualityPresets, id: \.self) { preset in
-                        Button(preset == .adaptive ? "Adaptive Quality" : "Full Quality") { session.setQuality(preset) }
+                        Button(preset.menuTitle) { session.setQuality(preset) }
                     }
                 }
             }

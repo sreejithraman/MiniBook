@@ -13,10 +13,30 @@ made from the section for its version, so write entries as plain text for tester
   your Mac, for example on a website, then tap Other….
 - Unlock now unlocks your computer in one step: tap it, pass Face ID or Touch ID if you require it, and MiniBook types
   the password and presses Return. It does that only while your computer confirms over SSH that your own lock screen is
-  asking, so turn on Show Apps for a Mac or Show Windows for Omarchy. Otherwise you press Return yourself, as before. A
-  password is sent once for each tap, and MiniBook tells you if the computer is still locked. After the first Unlock that
-  works, it offers once to require Face ID for that computer's passwords. To try it: with Show Apps on, lock your Mac
-  with Control-Command-Q, then tap Unlock.
+  asking, so turn on Show Apps for a Mac or Show Windows for Omarchy. Otherwise you press Return yourself, as before, and
+  also if the answer takes over half a second or Omarchy has a fingerprint reader. A password is sent once for each tap,
+  and MiniBook tells you if the computer is still locked. After the first Unlock that works, it offers once to require
+  Face ID for that computer's passwords. To try it: with Show Apps on, lock your Mac with Control-Command-Q, then tap
+  Unlock.
+- In Computers, choose Set Up a Mac or Set Up Omarchy and tap TailRemote for setup instructions.
+  MiniBook checks for TailRemote when you add a computer by its Tailscale name or IP address.
+  Turn off Use TailRemote to use Apple Screen Sharing or WayShare. For saved computers, MiniBook checks
+  while connecting and can ask once on the next opening. Change your choice in Edit Computer.
+  You can also paste the full HTTPS address ending in .ts.net:7443 from TailRemote.
+- Turn on Play Sound to hear the desktop and use Mute Sound
+  during the session. Turn on Fit This Device to request a virtual display.
+  If TailRemote can’t provide one, MiniBook opens the primary display and shows a brief notice.
+  Rotate the device while connected to a virtual display and check that the desktop fits again.
+  If the host refuses a resize, MiniBook keeps the desktop open and tells you.
+  MiniBook prefers HEVC and falls back to H.264. Check that small text stays sharp in both
+  orientations. Adaptive Quality follows the display refresh rate up to 120 fps.
+- If TailRemote changes video codecs during a session, MiniBook reconnects with H.264.
+  If another viewer takes over, MiniBook waits for you to reconnect. If the computer is
+  locked, unlock it on the computer and try again.
+- For a TailRemote computer, turn on Data Saver to limit video to 30 fps and 3 Mbps.
+  Switch between Adaptive Quality and Data Saver during a session in the Quality menu.
+- Turn on Share Clipboard to copy text between MiniBook and your Mac or Omarchy. The clipboard setting in
+  MiniBook controls when text is sent. Observe Only keeps the clipboards separate.
 - The toolbar is new. It's one bar of glass that stays the same whether the keyboard, the trackpad, your apps or
   nothing is open. The panels come first, then your keys, then Touch Mode, Zoom, Paste and More. Swipe along the
   keys to see them all: Control, Option, Shift and Command, Escape, Tab, the ones you pinned, arrows and shortcuts

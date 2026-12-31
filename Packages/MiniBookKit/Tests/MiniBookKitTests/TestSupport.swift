@@ -18,7 +18,7 @@ final class RecordingBackend: RemoteDesktopBackend {
     let claimedModes: [SessionMode]
     /// What answers at one host, in place of `scenarios`.
     let scenariosByHost: [String: SimulationScenario]
-    private let state = Mutex<(hosts: [String], sessions: [SimulatedSession])>(([], []))
+    private let state = Mutex<(hosts: [String], sessions: [SimulatedSession], options: [SessionOptions])>(([], [], []))
     /// The attempt, counted from 1, that gets no answer until ``answerHeldAttempt()``.
     private let heldAttempt: Int?
     private let hold = AsyncStream.makeStream(of: Void.self)
@@ -41,11 +41,14 @@ final class RecordingBackend: RemoteDesktopBackend {
     /// The host of every attempt, in order.
     var hosts: [String] { state.withLock { $0.hosts } }
 
+    var requestedOptions: [SessionOptions] { state.withLock { $0.options } }
+
     func answerHeldAttempt() { hold.continuation.finish() }
 
     func connect(_ request: ConnectionRequest) async throws(ConnectionFailure) -> any RemoteSession {
         let attempt = state.withLock { state in
             state.hosts.append(request.transport.peer.host)
+            state.options.append(request.options)
             return state.hosts.count
         }
         // Ends when answered, or when the attempt is cancelled.
