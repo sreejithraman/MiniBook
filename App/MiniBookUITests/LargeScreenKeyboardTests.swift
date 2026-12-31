@@ -1,0 +1,144 @@
+// Copyright © 2026 Sree Raman
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import XCTest
+
+/// MiniBook's own keyboard on an iPad or an open iPhone Duo. Which screens have it, and where everything goes on them, is
+/// `SessionLayoutTests`' and `KeyboardChoiceTests`'.
+final class LargeScreenKeyboardTests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    override func tearDown() { XCUIDevice.shared.orientation = .portrait }
+
+    @MainActor
+    private func launch() throws -> XCUIApplication {
+        let app = XCUIApplication.minibook(autoConnect: true)
+        app.remoteDisplay.waitToExist(30)
+        let screen = app.windowFrame.size
+        try XCTSkipUnless(min(screen.width, screen.height) >= 600, "needs an iPad or an open iPhone Duo")
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        return app
+    }
+
+    /// An open iPhone Duo is on its side in what an iPad calls portrait.
+    @MainActor
+    private func turn(_ app: XCUIApplication, upright: Bool) throws {
+        let isThere = { (app.windowFrame.height > app.windowFrame.width) == upright }
+        for orientation in [XCUIDevice.shared.orientation, .portrait, .landscapeRight, .landscapeLeft] where !isThere() {
+            XCUIDevice.shared.orientation = orientation
+            _ = app.wait(6, until: isThere)
+        }
+        try XCTSkipUnless(isThere(), "the interface did not rotate on this device")
+        // iOS takes no touches until the turn is over.
+        Thread.sleep(forTimeInterval: 2)
+    }
+
+    private func settle() { Thread.sleep(forTimeInterval: 0.8) }
+
+    /// One tap for each panel, and upright neither the toolbar nor the desktop moves.
+    @MainActor
+    func testTheKeyboardAndTheTrackpadAreOneTapApart() throws {
+        let app = try launch()
+        try turn(app, upright: true)
+        let keyboard = app.buttons["show-mac-keyboard"].waitToExist(), trackpad = app.buttons["show-trackpad"].waitToExist()
+        keyboard.tap()
+        app.element("mac-keyboard").waitToExist()
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "iOS's keyboard came up as well")
+        settle()
+        let strip = app.element("control-strip").frame, picture = app.element("remote-picture").frame
+        for _ in 0..<2 {
+            trackpad.tap()
+            app.element("deck-trackpad").waitToExist()
+            XCTAssertTrue(app.element("mac-keyboard").waitForNonExistence(timeout: 5))
+            settle()
+            XCTAssertEqual(app.element("control-strip").frame, strip)
+            XCTAssertEqual(app.element("remote-picture").frame, picture)
+            keyboard.tap()
+            app.element("mac-keyboard").waitToExist()
+            settle()
+            XCTAssertEqual(app.element("control-strip").frame, strip)
+            XCTAssertEqual(app.element("remote-picture").frame, picture)
+        }
+        for key in ["h", "i"] { app.element("mac-key-\(key)").tap() }
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “hi”"))
+        keyboard.tap()
+        XCTAssertTrue(app.element("mac-keyboard").waitForNonExistence(timeout: 5))
+        app.expectRemoteDisplay(staysAt: "2 key presses, 0 clicks")
+    }
+
+    /// The choice shows at once, and is still there in the next session.
+    @MainActor
+    func testHoldingTheKeyboardsButtonChoosesTheKeyboard() throws {
+        let app = try launch()
+        XCTAssertTrue(app.chooseKeyboard("Keyboard and Trackpad"))
+        let keys = app.element("mac-keyboard").waitToExist(), pad = app.element("deck-trackpad").waitToExist()
+        settle()
+        XCTAssertFalse(pad.frame.intersects(app.element("mac-key-a").frame))
+        XCTAssertGreaterThanOrEqual(app.element("mac-key-a").frame.height, 36)
+        app.element("mac-key-a").tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “a”"))
+        pad.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clicks"))
+
+        app.disconnectSession()
+        app.buttons["computer-Studio Mac"].waitToExist().tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        if !app.isOpen(.keyboard) { app.press(.keyboard) }
+        keys.waitToExist()
+        pad.waitToExist()
+
+        XCTAssertTrue(app.chooseKeyboard("iOS Keyboard"))
+        XCTAssertTrue(keys.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.isOpen(.keyboard))
+        if !XCUIApplication.isOnDuo { app.keyboards.firstMatch.waitToExist() }
+        app.buttons["show-trackpad"].tap()
+        pad.waitToExist()
+        app.buttons["show-system-keyboard"].tap()
+        XCTAssertTrue(app.wait(5) { app.isOpen(.keyboard) })
+        XCTAssertFalse(keys.exists)
+    }
+
+    /// A place for one way up is not for the other.
+    @MainActor
+    func testTheToolbarKeepsAPlaceForEachWayUp() throws {
+        let app = try launch()
+        try turn(app, upright: true)
+        let strip = app.element("control-strip")
+        strip.waitForFrame("at the bottom to begin with") { $0.width > $0.height && $0.midY > app.windowFrame.midY }
+        try turn(app, upright: false)
+        app.moveToolbar(to: .left)
+        try turn(app, upright: true)
+        strip.waitForFrame("still at the bottom upright", timeout: 20) { $0.width > $0.height && $0.midY > app.windowFrame.midY }
+        try turn(app, upright: false)
+        strip.waitForFrame("on the left again", timeout: 20) { $0.height > $0.width && $0.midX < app.windowFrame.midX }
+    }
+
+    @MainActor
+    func testTheHandlesTipIsSaidOnceAndGoesWithATap() throws {
+        let app = try launch()
+        let tip = app.staticTexts["Tap to shrink. Hold to move."]
+        tip.waitToExist(10)
+        app.buttons["collapse-controls"].tap()
+        app.buttons["expand-controls"].waitToExist().tap()
+        app.buttons["collapse-controls"].waitToExist()
+        XCTAssertFalse(tip.waitForExistence(timeout: 2))
+        app.expectRemoteDisplay(staysAt: " 0 clicks")
+    }
+
+    /// With one button for the panels, on the small toolbar, the choice is in More.
+    @MainActor
+    func testMoreHasTheKeyboardsWhereThePanelsShareAButton() throws {
+        let app = XCUIApplication.minibook(autoConnect: true, extra: ["-session.controlsCollapsed", "YES", "-toolbar.kept.mac", "more"])
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        let screen = app.windowFrame.size
+        try XCTSkipUnless(min(screen.width, screen.height) >= 600, "needs an iPad or an open iPhone Duo")
+        app.openMoreRows()
+        app.tapMoreRow(app.buttons["keyboard-types"])
+        app.buttons["keyboard-choice-keyboardAndTrackpad"].waitToExist().tap()
+        app.element("mac-keyboard").waitToExist()
+        app.element("deck-trackpad").waitToExist()
+    }
+}

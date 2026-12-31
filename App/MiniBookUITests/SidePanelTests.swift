@@ -36,14 +36,15 @@ final class SidePanelTests: XCTestCase {
             let start = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: dx, dy: 0)))
         }
-        drag(-80)
-        pad.waitForFrame("wider") { $0.width > usual.width + 50 && abs($0.maxX - usual.maxX) < 1 }
+        let screen = app.windowFrame.width
+        drag(-600)
+        // Half of the room, and no more.
+        pad.waitForFrame("held to the widest") { $0.width > usual.width + 10 && $0.width <= screen / 2 && abs($0.maxX - usual.maxX) < 1 }
         handle.doubleTap()
         pad.waitForFrame("as before") { abs($0.width - usual.width) < 1 }
         drag(400)
-        // A panel of 68 points, less its margins, and up to the toolbar where that has the column of an open iPhone
-        // Duo.
-        pad.waitForFrame("held to the narrowest") { $0.width > 51 && $0.width < 80 && abs($0.maxX - usual.maxX) < 1 }
+        // A panel of 300 points, less its margins.
+        pad.waitForFrame("held to the narrowest") { $0.width > 275 && $0.width <= 300 && abs($0.maxX - usual.maxX) < 1 }
     }
 
     /// On an open iPhone Duo, or an iPad that stands for one.

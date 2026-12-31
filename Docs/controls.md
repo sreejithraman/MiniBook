@@ -10,7 +10,12 @@
   to close it. If one button stands for all the panels, tap it to open or close the last one, or hold it,
   slide to a panel and let go.
   In landscape the trackpad can sit beside the desktop. Drag the handle at its inner edge to make it wider
-  or narrower, and double-tap the handle for the usual width.
+  or narrower, up to half of the room, and double-tap the handle for the usual width.
+- **Choose the keyboard on iPad and an open iPhone Duo.** The keyboard button opens MiniBook's own keyboard, with the
+  computer's keys. Hold the button to choose **Keyboard**, **Keyboard and Trackpad** or **iOS Keyboard**. While the
+  toolbar is small, **More → Keyboard Type** has the same choice. The iPad and the iPhone Duo each remember theirs. Choose the iOS
+  keyboard to write in another language or with accents, swipe across the keys, or type emoji. With a hardware
+  keyboard attached, MiniBook's own stays out of the way until you tap its button.
   Hold iPhone Duo like a book to put the desktop on one side and the trackpad on the other. The fold is
   then the edge between them.
 - **Use the trackpad.** Tap to click, tap with two fingers to right-click, or slide two fingers
@@ -46,11 +51,12 @@
   Omarchy desktops and other computers each keep their own set, on this device. At the largest text
   sizes holding a key shows its name large, so use More there.
 - **Shrink or move the toolbar.** Tap the handle to shrink the toolbar to a small pill, and tap it again to bring it
-  back. Hold the handle until the toolbar lifts, then drag it to another edge. An outline shows where it will land.
+  back. Hold the handle until its dots become arrows, then drag it to another edge. Outlines show where it can go, and
+  the filled one is where it will land. MiniBook remembers one place for upright and one for sideways.
   With **Scale to Fit**, the desktop can use the space behind the small toolbar.
-- **On an iPhone Duo**, the toolbar stands beside the camera while the Duo is shut, on its side or held like a book.
+- **On an iPhone Duo**, the toolbar starts at the bottom while the Duo is open and upright, and beside the camera while it is shut, on its side or held like a book.
   It keeps clear of the camera and clock, and gets shorter when the Dynamic Island grows. Hold its handle to
-  move it to another edge, or back. It remembers one place for a shut Duo and one for an open Duo.
+  move it to another edge, or back. A shut Duo has places of its own.
 - **Choose what stays when the toolbar is small.** In **More → Edit Toolbar**, tap **When
   Collapsed**. The default is the button for the panels. Pick a different one, including a shortcut
   you've added, or choose **Nothing** to leave just the handle. Transfer progress still

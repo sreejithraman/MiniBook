@@ -51,14 +51,23 @@ made from the section for its version, so write entries as plain text for tester
   when you tap it. To try it: with the iOS keyboard open, tap More, scroll, then tap More again.
 - Paste's choices and the extra keys open over the desktop, and the iOS keyboard stays up.
 - The handle at the end of the toolbar shrinks it to a small pill when you tap it, and brings it back when you tap it again.
-  Hold it until the toolbar lifts, then drag to move the toolbar. An outline shows where it will land. To try it: hold
-  the handle, then drag to each edge of the screen.
+  It's the lighter end with six dots. Hold it until the dots become arrows, then drag to move the toolbar. Outlines show
+  the places it can go, and the filled one is where it will land. To try it: hold the handle, then drag to each edge of
+  the screen.
+- iPad and an open iPhone Duo now have MiniBook's own keyboard, with your computer's keys. The keyboard and trackpad each
+  have a button that's always there, one tap apart. Upright, the toolbar and the desktop stay where they are as you
+  switch. Hold the keyboard button to choose Keyboard, Keyboard and Trackpad, or iOS Keyboard. While the toolbar is
+  small, it's More → Keyboard Type. iPad and iPhone Duo each remember their choice. Choose the iOS keyboard for other
+  languages, accents, emoji and swipe typing. With a hardware keyboard attached, MiniBook's stays hidden until you tap
+  its button. To try it: tap the keyboard, then the trackpad, then hold the keyboard.
+- With the trackpad beside the desktop, drag its edge to give it from just enough for its buttons up to half of the room.
+  A width saved before is brought into that range. The current workspace stays in view at the top of a narrow trackpad.
 - Fixed: moving the toolbar up from the bottom of an iPhone could swipe you out of MiniBook. The toolbar is now clear of
   the area iOS uses for that swipe.
 - The toolbar starts where it leaves the most room for the desktop: at the bottom on an upright iPhone, iPad or open
   iPhone Duo, at the side on a sideways iPhone, and beside the camera on a shut or sideways iPhone Duo. It keeps clear of
   the camera and the clock, and gives way when the Dynamic Island grows. A place you choose is remembered, for a shut
-  iPhone Duo separately. On a shut Duo, Files and Displays are in More.
+  iPhone Duo separately, and for upright and sideways separately. On a shut Duo, Files and Displays are in More.
 - The space around the desktop now shows a soft, blurred version of it. It stays black with Reduce Transparency or Low Power
   Mode on.
 - In More → Edit Toolbar, choose which keys to pin and what stays beside the handle when the toolbar is small. It has a
@@ -70,6 +79,8 @@ made from the section for its version, so write entries as plain text for tester
 - Fixed: on an open iPhone Duo held upright, the toolbar could float high above the trackpad with an empty gap below it.
 - Fixed: with the iOS keyboard open, turning an iPhone or iPad sideways and back could leave the toolbar behind the
   keyboard. To try it: open the keyboard, then turn the device sideways and quickly back.
+- Fixed: a toolbar moved to the side while an iPad or an open iPhone Duo was sideways stayed there when you turned it
+  upright, where it made the desktop much smaller.
 - Fixed: after turning the device, the "Hold to switch panels" tip could cover the button it's about, so taps on it did
   nothing. To try it: on an iPhone, tap that button until the tip shows, turn the phone sideways, then tap it again.
 - Fixed: Open Settings on the tip beside Paste was hard to read.
