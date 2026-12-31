@@ -83,7 +83,9 @@ A locked desktop turns its display off, and WayShare can’t share it until the 
 turns it on over SSH, if you connect through SSH or have used Show Windows. It doesn’t unlock anything.
 
 With SSH, MiniBook also offers **Unlock** while the desktop is at its lock screen. It asks once for the
-password you unlock that computer with, then types it. You press Return.
+password you unlock that computer with, then types it and presses Return. It does the same for a Mac with
+**Show Apps** on. You press Return without SSH, if the lock screen changes or answers slowly, or with a
+fingerprint reader or without `omarchy-shell` on Omarchy.
 
 **Connections and files**
 

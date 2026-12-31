@@ -8,6 +8,9 @@ struct HyprlandLock: Sendable, Hashable {
     var screen: ScreenLock
     /// The Linux user whose desktop it is, and whose password unlocks it.
     var user: String
+    /// Whether it would have said that another password is being checked. Only Omarchy's shell can, and with a
+    /// fingerprint reader it can't tell that from waiting for a finger.
+    var tellsOfChecks: Bool
 
     /// A command line for any login shell. The desktop's own answer comes last, since the others take longer.
     /// - Parameter thoroughly: Also asks Omarchy's shell, which draws the lock screen from version 4 on, whether
@@ -47,6 +50,7 @@ struct HyprlandLock: Sendable, Hashable {
     init?(from output: Data) {
         guard let answer = try? JSONDecoder().decode(Answer.self, from: output), !answer.user.isEmpty else { return nil }
         user = answer.user
+        tellsOfChecks = answer.shell.map { !$0.fingerprint } ?? false
         screen = if answer.viewers < 1 {
             .elsewhere
         } else if !answer.desktop.locked {

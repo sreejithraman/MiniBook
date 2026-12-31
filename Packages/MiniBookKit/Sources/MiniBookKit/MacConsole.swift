@@ -23,15 +23,20 @@ enum ScreenLock: Sendable, Hashable {
 enum MacConsole {
     /// Whether the Mac's screen is locked with the session of `user` on it, who may go by the full name too.
     /// `nil` where the answer doesn't say so clearly.
-    static func lock(for user: String, from output: Data) -> ScreenLock? {
+    /// - Parameter byAccountName: A full name says nothing then. Unlike the account's own, several can have the same,
+    ///   or one that is another account's name.
+    static func lock(for user: String, byAccountName: Bool = false, from output: Data) -> ScreenLock? {
         guard !user.isEmpty, let sessions = try? PropertyListSerialization.propertyList(from: output, format: nil) as? [[String: Any]]
         else { return nil }
         let shown = sessions.filter { $0["kCGSSessionOnConsoleKey"] as? Bool == true }
         guard shown.count == 1, let session = shown.first, let isSignedIn = session["kCGSessionLoginDoneKey"] as? Bool else { return nil }
         guard isSignedIn else { return .elsewhere }
         guard let name = session["kCGSSessionUserNameKey"] as? String else { return nil }
-        guard [name, session["kCGSessionLongUserNameKey"] as? String].contains(where: { $0?.caseInsensitiveCompare(user) == .orderedSame })
-        else { return .elsewhere }
+        if name.caseInsensitiveCompare(user) != .orderedSame {
+            guard let fullName = session["kCGSessionLongUserNameKey"] as? String, fullName.caseInsensitiveCompare(user) == .orderedSame
+            else { return .elsewhere }
+            if byAccountName { return nil }
+        }
         // Either is left out where it isn't so.
         let isLocked = session["CGSSessionScreenIsLocked"] as? Bool == true, hasField = session["kCGSSessionSecureInputPID"] != nil
         return isLocked ? hasField ? .asking : .locked : hasField ? .field : .unlocked

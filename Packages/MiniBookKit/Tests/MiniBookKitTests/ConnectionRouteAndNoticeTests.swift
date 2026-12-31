@@ -736,8 +736,9 @@ private extension SimulatedSession {
         model.answerUnlockOffer()
         try await waitUntil { model.loginPasswordsTyped == 1 }
         let typed = typed(in: fixture.backend.sessions[1])
-        #expect(omarchy ? typed == ["\(KeyCode.escape)", "tux"] : typed.last == "demo")
-        #expect(model.isReturnAwaited)
+        let sent = [omarchy ? "tux" : "demo", "\(KeyCode.returnOrEnter)"]
+        #expect(omarchy ? typed == ["\(KeyCode.escape)"] + sent : typed.suffix(2) == sent)
+        #expect(!model.isReturnAwaited)
     }
 
     /// The picture goes to a monitor that has yet to get its new one while the password is on its way.
@@ -764,8 +765,8 @@ private extension SimulatedSession {
         #expect(typed(in: fixture.backend.sessions[1]).isEmpty)
         typeIt()
         try await waitUntil { model.loginPasswordsTyped == 1 }
-        #expect(typed(in: fixture.backend.sessions[1]).last == (omarchy ? "tux" : "demo"))
-        #expect(model.isReturnAwaited == omarchy, "only the Omarchy fixture is locked")
+        #expect(typed(in: fixture.backend.sessions[1]).suffix(omarchy ? 2 : 1) == (omarchy ? ["tux", "\(KeyCode.returnOrEnter)"] : ["demo"]), "only the Omarchy fixture is locked")
+        #expect(!model.isReturnAwaited)
     }
 
     // MARK: Notices

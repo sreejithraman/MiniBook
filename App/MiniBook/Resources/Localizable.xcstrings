@@ -21,6 +21,7 @@
     "%@, let go to copy" : {},
     "%@, on power" : {},
     "%@: %@" : {},
+    "%@?" : {},
     "%lld computers" : {
       "comment" : "A number of saved computers, in Shortcuts."
     },
@@ -325,6 +326,7 @@
     "Manage SSH Keys" : {},
     "Menu" : {},
     "MiniBook" : {},
+    "MiniBook can ask for it before it uses the passwords for “%@”." : {},
     "MiniBook checks these fingerprints when you reconnect to a remembered SSH server." : {},
     "MiniBook is free software under the GNU General Public License, version 3 or later. It comes with no warranty." : {},
     "MiniBook removes the saved connection and its passwords. The computer itself isn’t affected." : {},
@@ -374,6 +376,7 @@
     "Not available in this session" : {},
     "Not available on this computer" : {},
     "Not available right now." : {},
+    "Not Now" : {},
     "Not Secure" : {},
     "Nothing" : {},
     "Nothing is pinned. Choose Add to pin keys and actions." : {},
