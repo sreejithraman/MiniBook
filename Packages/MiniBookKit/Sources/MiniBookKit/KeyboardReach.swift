@@ -154,6 +154,7 @@ extension SessionModel {
     /// else is chosen.
     public func keyboardWentAway() {
         guard uiState.isKeyboardRequested else { return }
+        keepKeyboardSwitch()
         if uiState.panelContext == .standard { uiState.panelStore.hold(.systemKeyboard) }
         uiState.applyPanel { setInputPanel(.hidden) }
     }

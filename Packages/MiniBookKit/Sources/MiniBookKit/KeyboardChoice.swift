@@ -178,6 +178,12 @@ extension SessionModel {
         uiState.keyboardSwitch = screen
     }
 
+    /// The keyboard is about to go and the person need not have closed it. Then this time does not count.
+    func keepKeyboardSwitch() {
+        guard showsKeyboardSwitch, let screen = uiState.largeScreen else { return }
+        setKeyboardSwitchTimes(max(0, keyboardSwitchTimes(on: screen) - 1), on: screen)
+    }
+
     /// Done, or a choice made elsewhere: it does not come back on this kind of screen.
     public func endKeyboardSwitch() {
         guard let screen = uiState.largeScreen else { return }
@@ -187,7 +193,7 @@ extension SessionModel {
 
     private func keyboardSwitchTimes(on screen: LargeScreen) -> Int {
         // Another session may have shown it since.
-        max(uiState.keyboardSwitchTimes[screen] ?? 0, savedDefaults?.integer(forKey: screen.switchPreferenceKey) ?? 0)
+        savedDefaults?.integer(forKey: screen.switchPreferenceKey) ?? uiState.keyboardSwitchTimes[screen] ?? 0
     }
 
     private func setKeyboardSwitchTimes(_ times: Int, on screen: LargeScreen) {

@@ -188,6 +188,32 @@ import Testing
         #expect(shows(pad), "the iPad has its own")
     }
 
+    /// iOS can take its keyboard away by itself, right after it was chosen as well. The switch comes back with it however
+    /// often that happens, until Done, and then no more.
+    @Test func aKeyboardThatIOSTakesAwayDoesNotUseItUp() throws {
+        let fixture = try Fixture(), model = fixture.makeModel()
+        model.setLargeScreen(.pad)
+        model.setDeckPage(.keyboard)
+        #expect(shows(model))
+        model.setKeyboardChoice(.system, isOnSwitch: true)
+        for time in 1...4 {
+            #expect(shows(model), "time \(time)")
+            model.keyboardWentAway()
+            #expect(!shows(model) && model.uiState.inputPanel == .hidden && model.uiState.keyboardChoice == .system)
+            model.setDeckPage(.keyboard)
+        }
+        #expect(shows(model))
+        model.keyboardWentAway()
+        let next = fixture.makeModel()
+        next.setLargeScreen(.pad)
+        next.setDeckPage(.keyboard)
+        #expect(shows(next), "nor in another session")
+        next.endKeyboardSwitch()
+        next.keyboardWentAway()
+        next.setDeckPage(.keyboard)
+        #expect(!shows(next))
+    }
+
     @Test func aChoiceInAMenuNeedsNoSwitch() throws {
         for choice in KeyboardChoice.allCases {
             for isShowing in [false, true] {
