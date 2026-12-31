@@ -50,8 +50,8 @@ public struct LaunchOptions: Sendable, Hashable {
     /// `-MiniBookLongDictation`: the scripted sentence takes 20.7 s, so that a test can stop it in time.
     /// Only in UI-test mode.
     public var wantsLongDictation = false
-    /// `-MiniBookSharedName`: the first seeded computer has no typed name, and another one calls itself the same,
-    /// so that questions tell them apart by address (UI tests).
+    /// `-MiniBookSharedName`: the first seeded computer has no typed name, and once it is connected another one
+    /// calls itself the same, so that questions tell them apart by address (UI tests).
     public var sharesName = false
     /// `-MiniBookDiagnostics`: the remote display's accessibility value carries what tests read
     /// (zoom, display size, input received), also against a real computer, and the Apple back end

@@ -121,7 +121,7 @@ final class SessionFlowTests: XCTestCase {
                 found.tap()
             }
             let identity = app.element("prompt-identity").waitToExist().label
-            XCTAssertEqual(identity.contains("kitchen-imac.local"), hasAddress, identity)
+            XCTAssertEqual(identity, hasAddress ? "Kitchen iMac, kitchen-imac.local, Screen Sharing" : "Studio Mac, Screen Sharing")
             return app
         }
         for (isLarge, hasAddress) in [(false, true), (true, false)] {
@@ -1536,13 +1536,22 @@ final class SessionFlowTests: XCTestCase {
         app.workspaceMap.buttons["window-0xd3"].waitToExist()
     }
 
+    /// Another computer takes the same name during the session, so both steps say which one gets the key.
     @MainActor
     func testAnOmarchyDesktopIsSetUpToShowItsWindows() {
-        let app = XCUIApplication.minibook(scenario: "omarchy-new", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"])
+        let app = XCUIApplication.minibook(
+            scenario: "omarchy-new", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked", "-MiniBookSharedName"]
+        )
+        func isNamed(in words: String) -> Bool {
+            app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch.waitForExistence(timeout: 5)
+        }
         app.buttons["strip-show-windows"].tapAtRest()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
-        app.buttons["window-setup-begin"].waitToExist().tap()
+        let begin = app.buttons["window-setup-begin"].waitToExist()
+        XCTAssertTrue(isNamed(in: "“Omarchy (studio-mac.local)” doesn’t know this iPhone yet."))
+        begin.tap()
         let add = app.buttons["window-setup-add"].waitToExist()
+        XCTAssertTrue(isNamed(in: "A terminal is opening on “Omarchy (studio-mac.local)”."))
         wait(for: [expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: add)], timeout: 10)
         add.tap()
         app.buttons["window-0xa1"].waitToExist()

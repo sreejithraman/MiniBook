@@ -58,7 +58,12 @@ enum SeedData {
             }
         }
         if sharesName {
-            for id in [studioMacID, macBookID] { repository.learnName("Studio Mac", id: id) }
+            repository.learnName("Studio Mac", id: studioMacID)
+            // The other one takes the name that the first gives on connecting.
+            Task {
+                while repository.record(id: studioMacID)?.remoteName == nil { try? await Task.sleep(for: .milliseconds(50)) }
+                if let name = repository.record(id: studioMacID)?.remoteName { repository.learnName(name, id: macBookID) }
+            }
         }
     }
 

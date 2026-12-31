@@ -60,7 +60,7 @@ struct SSHStartupBar: View {
     private var message: String {
         if let problem = startup.problem { return problem }
         return startup.isCopied
-            ? String(localized: "Paste the command in a terminal on “\(session.title)” and run it. When it says that the SSH server is running, tap Connect.")
+            ? String(localized: "Paste the command in a terminal on “\(session.asked.text)” and run it. When it says that the SSH server is running, tap Connect.")
             : String(localized: "Read the command and press Return. When it says that the SSH server is running, tap Connect.")
     }
 }

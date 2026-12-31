@@ -1955,8 +1955,8 @@ public final class SessionModel: Identifiable {
         show(SessionBanner(
             kind: .information, title: String(localized: "Command Copied", bundle: #bundle),
             message: setup.isForFiles
-                ? String(localized: "Run it in a terminal on “\(title)”, then open Files again.", bundle: #bundle)
-                : String(localized: "Run it in a terminal on “\(title)”, then tap Show Windows.", bundle: #bundle)
+                ? String(localized: "Run it in a terminal on “\(asked.text)”, then open Files again.", bundle: #bundle)
+                : String(localized: "Run it in a terminal on “\(asked.text)”, then tap Show Windows.", bundle: #bundle)
         ))
     }
 
