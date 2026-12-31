@@ -33,6 +33,7 @@ public enum LargeScreen: String, Sendable, Hashable, CaseIterable {
     }
 
     static let preferencePrefix = "session.keyboard."
+    var switchPreferenceKey: String { preferenceKey + ".switchTimes" }
     var preferenceKey: String { Self.preferencePrefix + rawValue }
 }
 
@@ -112,9 +113,11 @@ extension SessionModel {
         putKeyboardAwayIfUnasked()
     }
 
-    /// The person chose what the keyboard button brings up on this kind of screen, and it comes up.
-    public func setKeyboardChoice(_ choice: KeyboardChoice) {
+    /// The person chose what the keyboard button brings up on this kind of screen, and it comes up. Choosing anywhere but on
+    /// the switch (`isOnSwitch`) they have found the menu, and need no switch.
+    public func setKeyboardChoice(_ choice: KeyboardChoice, isOnSwitch: Bool = false) {
         guard let screen = uiState.largeScreen, offersInput else { return }
+        if !isOnSwitch { endKeyboardSwitch() }
         if uiState.keyboardChoice != choice {
             uiState.keyboardChoices[screen] = choice
             savedDefaults?.set(choice.rawValue, forKey: screen.preferenceKey)
@@ -147,5 +150,48 @@ extension SessionModel {
         if uiState.panelContext == .standard { uiState.panelStore.hold(.systemKeyboard) }
         uiState.applyPanel { setInputPanel(.hidden) }
         uiState.isKeyboardPutAway = true
+    }
+}
+
+/// The switch between MiniBook's keyboard and iOS's beside the toolbar, the first time a keyboard opens on each kind of screen.
+extension SessionModel {
+    /// Once more after a keyboard that was closed without an answer.
+    private static let keyboardSwitchTimes = 2
+
+    public var showsKeyboardSwitch: Bool {
+        mayShowKeyboardSwitch && uiState.keyboardSwitch != nil && uiState.keyboardSwitch == uiState.largeScreen
+    }
+
+    /// A keyboard is open that the person can choose. Changes are for ``updateKeyboardSwitch()``.
+    public var mayShowKeyboardSwitch: Bool {
+        uiState.largeScreen != nil && !uiState.isDeckDocked && !uiState.hasHardwareKeyboard && offersInput && uiState.inputPanel == .systemKeyboard
+    }
+
+    /// Reported by the view layer: ``mayShowKeyboardSwitch``, the open panel or the screen changed.
+    public func updateKeyboardSwitch() {
+        // Shut or folded with the keyboard open, the Duo has the same switch once it is open again.
+        if uiState.inputPanel != .systemKeyboard { uiState.keyboardSwitch = nil }
+        guard mayShowKeyboardSwitch, let screen = uiState.largeScreen, uiState.keyboardSwitch != screen else { return }
+        let times = keyboardSwitchTimes(on: screen)
+        guard times < Self.keyboardSwitchTimes else { return }
+        setKeyboardSwitchTimes(times + 1, on: screen)
+        uiState.keyboardSwitch = screen
+    }
+
+    /// Done, or a choice made elsewhere: it does not come back on this kind of screen.
+    public func endKeyboardSwitch() {
+        guard let screen = uiState.largeScreen else { return }
+        setKeyboardSwitchTimes(Self.keyboardSwitchTimes, on: screen)
+        uiState.keyboardSwitch = nil
+    }
+
+    private func keyboardSwitchTimes(on screen: LargeScreen) -> Int {
+        // Another session may have shown it since.
+        max(uiState.keyboardSwitchTimes[screen] ?? 0, savedDefaults?.integer(forKey: screen.switchPreferenceKey) ?? 0)
+    }
+
+    private func setKeyboardSwitchTimes(_ times: Int, on screen: LargeScreen) {
+        uiState.keyboardSwitchTimes[screen] = times
+        savedDefaults?.set(times, forKey: screen.switchPreferenceKey)
     }
 }

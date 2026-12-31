@@ -14,8 +14,8 @@ final class LargeScreenKeyboardTests: XCTestCase {
     override func tearDown() { XCUIDevice.shared.orientation = .portrait }
 
     @MainActor
-    private func launch(_ scenario: String? = nil) throws -> XCUIApplication {
-        let app = XCUIApplication.minibook(scenario: scenario, autoConnect: true)
+    private func launch(_ scenario: String? = nil, extra: [String] = []) throws -> XCUIApplication {
+        let app = XCUIApplication.minibook(scenario: scenario, autoConnect: true, extra: extra)
         app.remoteDisplay.waitToExist(30)
         let screen = app.windowFrame.size
         try XCTSkipUnless(min(screen.width, screen.height) >= 600, "needs an iPad or an open iPhone Duo")
@@ -121,6 +121,54 @@ final class LargeScreenKeyboardTests: XCTestCase {
         settle()
         XCTAssertEqual(places(), onKeyboard)
         XCTAssertFalse(app.buttons["strip-escape"].exists)
+    }
+
+    /// The first keyboard has a switch beside the toolbar. It changes the keyboard where it is, sends nothing to the
+    /// computer and moves nothing. Closed without Done it comes back once.
+    @MainActor
+    func testTheFirstKeyboardOffersTheOther() throws {
+        // A simulator can count as having a hardware keyboard, with which there is no switch.
+        let app = try launch(extra: ["-MiniBookAccessories", "none"])
+        try turn(app, upright: true)
+        let offer = app.element("keyboard-switch"), ours = app.buttons["keyboard-switch-minibook"], theirs = app.buttons["keyboard-switch-ios"]
+        let handleTip = app.staticTexts["Tap to shrink. Hold to move."]
+        XCTAssertFalse(offer.exists)
+        app.press(.keyboard)
+        offer.waitToExist()
+        settle()
+        XCTAssertTrue(ours.isSelected && !theirs.isSelected)
+        XCTAssertFalse(handleTip.exists)
+        let picture = app.element("remote-picture"), strip = app.element("control-strip"), before = picture.frame
+        XCTAssertFalse(offer.frame.intersects(strip.frame), "\(offer.frame) \(strip.frame)")
+        for button in [ours, theirs, app.buttons["keyboard-switch-done"]] {
+            XCTAssertTrue(button.isHittable && button.frame.height >= 43.5 && button.frame.width >= 43.5, "\(button.frame)")
+        }
+
+        theirs.tap()
+        XCTAssertTrue(app.element("mac-keyboard").waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.isOpen(.keyboard) && theirs.isSelected && !ours.isSelected)
+        settle()
+        XCTAssertFalse(offer.frame.intersects(strip.frame), "\(offer.frame) \(strip.frame)")
+        ours.tap()
+        app.element("mac-keyboard").waitToExist()
+        settle()
+        XCTAssertTrue(ours.isSelected)
+        XCTAssertEqual(picture.frame, before)
+
+        app.press(.trackpad)
+        XCTAssertTrue(offer.waitForNonExistence(timeout: 5))
+        app.press(.keyboard)
+        offer.waitToExist()
+        settle()
+        app.buttons["keyboard-switch-done"].tap()
+        XCTAssertTrue(offer.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(picture.frame, before)
+        app.press(.trackpad)
+        app.element("deck-trackpad").waitToExist()
+        app.press(.keyboard)
+        app.element("mac-keyboard").waitToExist()
+        XCTAssertFalse(offer.waitForExistence(timeout: 2))
+        app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
     }
 
     /// The choice shows at once, and is still there in the next session.

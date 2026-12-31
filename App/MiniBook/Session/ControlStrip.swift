@@ -90,6 +90,7 @@ struct ControlStrip: View {
                     .transition(.opacity)
             }
             bar
+            keyboardSwitch
             tips
             if let panelList { PanelChoices(session: session, list: panelList).transition(.opacity) }
             // A second tap can reach a key or the desktop even after the toolbar has gone.
@@ -114,6 +115,8 @@ struct ControlStrip: View {
         .environment(\.colorScheme, .dark)
         .leadsToMore(session, plan: layout.isCollapsed ? .collapsed : layout.plan)
         .onChange(of: arrangement.screen.size) { putBack() }
+        .onChange(of: KeyboardSwitch.Reason(session), initial: true) { session.updateKeyboardSwitch() }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: session.showsKeyboardSwitch)
         .onChange(of: SessionControls.Toolbar(length: layout.edge.isVertical ? layout.slot.height : layout.slot.width, isVertical: layout.edge.isVertical,
                                               plan: layout.plan, contents: contents), initial: true) { _, toolbar in session.controls.toolbar = toolbar }
         .animation(session.uiState.isSidePanelDragged ? nil : motion, value: layout)
@@ -407,6 +410,21 @@ struct ControlStrip: View {
         }
     }
 
+    // MARK: Keyboard switch
+
+    /// Beside the toolbar and over the desktop, which keeps its size and place.
+    @ViewBuilder private var keyboardSwitch: some View {
+        let isShown = session.showsKeyboardSwitch && drag == nil && !isPickedUp && panelList == nil && zoomSlider == nil
+            && !session.controls.isMoreOpen && !session.controls.isShortcutsOpen && !session.uiState.isPasswordEntryPresented
+        if isShown {
+            Placed(width: max(0, layout.desktop.width - 16), centre: { layout.centre(beside: layout.keys ?? layout.bar, size: $0) }) {
+                KeyboardSwitch(session: session)
+                    .environment(\.layoutDirection, layoutDirection)
+            }
+            .transition(.opacity)
+        }
+    }
+
     // MARK: Tips
 
     /// On the stage, beside the toolbar: the bar takes no touches outside its own shape. One at a time.
@@ -415,7 +433,7 @@ struct ControlStrip: View {
         let hasZoom = isCollapsed ? kept == .zoom : layout.plan.showsZoom
         let hasFolded = isCollapsed ? kept == .panels : layout.plan.panels == .folded
         let hasPaste = isCollapsed ? kept == .pasteMenu : layout.plan.showsPaste
-        if drag == nil, panelList == nil, !session.controls.isShortcutsOpen, !session.controls.isMoreOpen {
+        if drag == nil, panelList == nil, !session.showsKeyboardSwitch, !session.controls.isShortcutsOpen, !session.controls.isMoreOpen {
             if hasPaste, let pasteFrame, PasteSettingTip().shouldDisplay {
                 tip(PasteSettingTip(), beside: pasteFrame)
             } else if hasFolded, let panelFrame, PanelHoldTip().shouldDisplay {
@@ -453,14 +471,16 @@ struct ControlStrip: View {
     /// Puts its content where its size at that moment says. A size that is kept can be of another moment, such as the middle
     /// of a turn, and then a tip lies over the button it is about and takes its taps.
     private struct Placed: Layout {
+        /// The most it may take of the width, for what can do with less.
+        var width: CGFloat?
         let centre: (CGSize) -> CGPoint
 
         func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { proposal.replacingUnspecifiedDimensions() }
 
         func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
             for view in subviews {
-                let centre = centre(view.sizeThatFits(.unspecified))
-                view.place(at: CGPoint(x: bounds.minX + centre.x, y: bounds.minY + centre.y), anchor: .center, proposal: .unspecified)
+                let proposal = ProposedViewSize(width: width, height: nil), centre = centre(view.sizeThatFits(proposal))
+                view.place(at: CGPoint(x: bounds.minX + centre.x, y: bounds.minY + centre.y), anchor: .center, proposal: proposal)
             }
         }
     }
@@ -960,7 +980,7 @@ struct ToolbarFill: View {
 }
 
 extension View {
-    func toolbarGlass() -> some View { modifier(ToolbarGlass()) }
+    func toolbarGlass(in shape: some InsettableShape = .capsule) -> some View { modifier(ToolbarGlass(shape: shape)) }
 
     /// Preserve the hit area of controls that move the strip when tapped.
     func controlStripTarget() -> some View {
@@ -969,7 +989,8 @@ extension View {
 }
 
 /// The system's own glass, or an opaque surface for those who asked for less transparency.
-private struct ToolbarGlass: ViewModifier {
+private struct ToolbarGlass<Outline: InsettableShape>: ViewModifier {
+    let shape: Outline
     @Environment(\.accessibilityReduceTransparency) private var isOpaque
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -978,17 +999,17 @@ private struct ToolbarGlass: ViewModifier {
         // it would be gone for as long.
         content.background {
             if isOpaque {
-                Capsule().fill(Color(white: 0.13))
+                shape.fill(Color(white: 0.13))
             } else {
                 // Just enough of it for white symbols over a white window.
-                Color.clear.glassEffect(.regular.tint(.black.opacity(contrast == .increased ? 0.45 : 0.12)), in: .capsule)
+                Color.clear.glassEffect(.regular.tint(.black.opacity(contrast == .increased ? 0.45 : 0.12)), in: shape)
             }
         }
         .overlay {
             if isOpaque || contrast == .increased {
-                Capsule().strokeBorder(.white.opacity(contrast == .increased ? 0.7 : 0.25)).allowsHitTesting(false)
+                shape.strokeBorder(.white.opacity(contrast == .increased ? 0.7 : 0.25)).allowsHitTesting(false)
             }
         }
-        .contentShape(.capsule)
+        .contentShape(shape)
     }
 }

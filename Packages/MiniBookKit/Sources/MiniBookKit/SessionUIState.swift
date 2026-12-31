@@ -497,6 +497,9 @@ public final class SessionUIState {
     public internal(set) var largeScreen: LargeScreen?
     /// See ``SessionPreferences/keyboardChoices``.
     public internal(set) var keyboardChoices: [LargeScreen: KeyboardChoice]
+    /// The kind of screen whose open keyboard has the switch beside the toolbar, and how often each has had it.
+    var keyboardSwitch: LargeScreen?
+    @ObservationIgnored var keyboardSwitchTimes: [LargeScreen: Int] = [:]
     @ObservationIgnored var hasHardwareKeyboard = false
     /// Since the hardware keyboard was attached.
     @ObservationIgnored var hasAskedForKeyboard = false

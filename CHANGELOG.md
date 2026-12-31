@@ -60,6 +60,8 @@ made from the section for its version, so write entries as plain text for tester
   small, and at the largest text sizes, it's More → Keyboard Type. iPad and iPhone Duo each remember their choice. Choose the iOS keyboard for other
   languages, accents, emoji and swipe typing. With a hardware keyboard attached, MiniBook's stays hidden until you tap
   its button. To try it: tap the keyboard, then the trackpad, then hold the keyboard.
+- The first time you open the keyboard on iPad or an open iPhone Duo, a small switch beside the toolbar lets you choose
+  MiniBook's keyboard or iOS's. Tap Done to put it away. You can change your choice later by holding the keyboard button.
 - With the trackpad beside the desktop, drag its edge to give it from just enough for its buttons up to half of the room.
   A width saved before is brought into that range. The current workspace stays in view at the top of a narrow trackpad.
 - Fixed: moving the toolbar up from the bottom of an iPhone could swipe you out of MiniBook. The toolbar is now clear of

@@ -134,4 +134,108 @@ import Testing
         model.setSidePanelWidth(330)
         #expect(!model.uiState.isSidePanelDragged && model.uiState.sidePanelWidth == 330)
     }
+
+    // MARK: The switch beside the toolbar
+
+    /// As the view layer does after each change.
+    private func shows(_ model: SessionModel) -> Bool {
+        model.updateKeyboardSwitch()
+        return model.showsKeyboardSwitch
+    }
+
+    @Test func theFirstKeyboardOnEachScreenHasTheSwitchUntilDone() throws {
+        let fixture = try Fixture(), model = fixture.makeModel()
+        for screen in LargeScreen.allCases {
+            model.setInputPanel(.hidden)
+            #expect(!shows(model))
+            model.setLargeScreen(screen)
+            #expect(!shows(model), "no keyboard is open")
+            model.setDeckPage(.keyboard)
+            #expect(shows(model) && model.uiState.keyboardChoice == .keyboard)
+            // It stays while the keyboard under it changes, and changes nothing else.
+            model.setKeyboardChoice(.system, isOnSwitch: true)
+            #expect(shows(model) && model.uiState.keyboardChoice == .system && model.shownPage == .keyboard)
+            model.setKeyboardChoice(.keyboard, isOnSwitch: true)
+            #expect(shows(model) && model.uiState.deckSurface == .keyboard)
+            model.endKeyboardSwitch()
+            #expect(!shows(model) && model.uiState.deckSurface == .keyboard)
+            for model in [model, fixture.makeModel()] {
+                model.setLargeScreen(screen)
+                model.setInputPanel(.hidden)
+                #expect(!shows(model))
+                model.setDeckPage(.keyboard)
+                #expect(!shows(model), "Done is for good")
+            }
+        }
+    }
+
+    @Test func closedWithoutDoneItComesBackOnce() throws {
+        let fixture = try Fixture()
+        for time in 1...4 {
+            // In a session of its own each time.
+            let model = fixture.makeModel()
+            model.setLargeScreen(.duo)
+            #expect(model.uiState.keyboardChoice == (time == 1 ? .keyboard : .system))
+            model.setDeckPage(.keyboard)
+            #expect(shows(model) == (time <= 2), "time \(time)")
+            if time == 1 { model.setKeyboardChoice(.system, isOnSwitch: true) }
+            model.setDeckPage(.trackpad)
+            #expect(!shows(model))
+        }
+        let pad = fixture.makeModel()
+        pad.setLargeScreen(.pad)
+        pad.setDeckPage(.keyboard)
+        #expect(shows(pad), "the iPad has its own")
+    }
+
+    @Test func aChoiceInAMenuNeedsNoSwitch() throws {
+        for choice in KeyboardChoice.allCases {
+            for isShowing in [false, true] {
+                let fixture = try Fixture(), model = fixture.makeModel()
+                model.setLargeScreen(.pad)
+                if isShowing {
+                    model.setDeckPage(.keyboard)
+                    #expect(shows(model))
+                }
+                model.setKeyboardChoice(choice)
+                #expect(!shows(model) && model.uiState.keyboardChoice == choice)
+                let next = fixture.makeModel()
+                next.setLargeScreen(.pad)
+                next.setDeckPage(.keyboard)
+                #expect(!shows(next))
+            }
+        }
+    }
+
+    /// Shut, folded or with a hardware keyboard there is none, and the turn is not used up by a fold.
+    @Test func itNeedsAScreenWithAChoice() throws {
+        let model = try Fixture().makeModel()
+        model.setDeckPage(.keyboard)
+        #expect(!shows(model), "an iPhone, or a shut Duo")
+        model.setLargeScreen(.duo)
+        #expect(shows(model))
+        model.setDeckDocked(true)
+        #expect(!shows(model))
+        model.setDeckDocked(false)
+        #expect(shows(model))
+        model.setLargeScreen(nil)
+        #expect(!shows(model))
+        model.setLargeScreen(.duo)
+        #expect(shows(model))
+
+        let typing = try Fixture().makeModel()
+        typing.setLargeScreen(.pad)
+        typing.setInputContext(isBook: false, accessories: .keyboard)
+        typing.setDeckPage(.keyboard)
+        #expect(typing.uiState.deckSurface == .keyboard && !shows(typing))
+    }
+
+    @Test func aSessionThatOnlyShowsTheDesktopHasNoSwitch() throws {
+        var fixture = try Fixture()
+        fixture.computer.observeOnly = true
+        let model = fixture.makeModel()
+        model.setLargeScreen(.pad)
+        model.setDeckPage(.keyboard)
+        #expect(!shows(model))
+    }
 }

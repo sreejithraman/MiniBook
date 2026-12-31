@@ -276,6 +276,7 @@
     "Hide" : {},
     "Hides this panel" : {},
     "High Performance creates a virtual display sized for this device." : {},
+    "Hold the keyboard button to choose again." : {},
     "Hold to switch panels" : {},
     "Host" : {},
     "Icon" : {
@@ -292,6 +293,7 @@
     "Include in Encrypted Backups" : {},
     "Include in iCloud Keychain" : {},
     "Input" : {},
+    "iOS Keyboard" : {},
     "It only unlocks this key, and isn’t saved." : {},
     "Its screen goes dark and the session ends." : {},
     "Keep Editing" : {},
@@ -331,6 +333,7 @@
     "MiniBook can ask for it before it uses the passwords for “%@”." : {},
     "MiniBook checks these fingerprints when you reconnect to a remembered SSH server." : {},
     "MiniBook is free software under the GNU General Public License, version 3 or later. It comes with no warranty." : {},
+    "MiniBook Keyboard" : {},
     "MiniBook removes the saved connection and its passwords. The computer itself isn’t affected." : {},
     "MiniBook signed in, but the Mac didn’t say which apps are open. It may be at its login window, or someone else may be using its screen. Meanwhile, the keys below act on the app in front." : {},
     "MiniBook still has the %@ icon. %@" : {},
