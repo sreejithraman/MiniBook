@@ -14,6 +14,8 @@ read-only requests and preserve other people's changes.
   [simulated sessions](Docs/testing.md#launch-arguments). Never erase a device to clear app state.
 - On a Mac, start with `Scripts/test.sh --filter <suite-or-test>`. Expand to the
   [checks affected by the change](CONTRIBUTING.md#choosing-checks). Report what passed and any gaps.
+- For a pull request of the owner's that needs a Mac, record a
+  [local pass](CONTRIBUTING.md#when-github-has-no-mac) while it is a draft, then mark it ready.
 - If people using the app will notice a change, add it to [CHANGELOG.md](CHANGELOG.md), which becomes
   the TestFlight notes. Otherwise put `Changelog: none` on its own line in the pull request
   description. Check the [release branch and version](Docs/releases.md#work-on-two-versions)
