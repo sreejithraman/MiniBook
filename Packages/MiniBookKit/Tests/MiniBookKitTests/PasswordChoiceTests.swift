@@ -603,6 +603,26 @@ import Testing
         try await waitUntil { rig.typed == "demo" }
     }
 
+    /// Any computer but Omarchy.
+    @Test(arguments: [false, true]) func plainVNCIsAskedAbout(types: Bool) async throws {
+        var fixture = try Fixture([fastScenario(.genericVNC)])
+        fixture.computer.backendID = BackendID.vnc
+        fixture.repository.save(fixture.computer, now: Date())
+        fixture.vnc = RecordingBackend([fastScenario(.genericVNC)], id: BackendID.vnc)
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        #expect(model.commandContext.desktop == .other && model.hasLoginPassword)
+        model.pasteLoginPassword()
+        try await settle()
+        #expect(model.uiState.asksBeforeLoginPassword && model.loginPasswordsTyped == 0)
+        try await Task.sleep(for: .seconds(SessionModel.questionPatience))
+        model.answerLoginPasswordQuestion(types: types)
+        try await waitUntil { !model.isAnsweringUnlockOffer }
+        try await settle()
+        #expect(!model.uiState.asksBeforeLoginPassword && model.loginPasswordsTyped == (types ? 1 : 0))
+        #expect(model.banner?.title != "Password Not Typed")
+    }
+
     // MARK: Whose field it is
 
     @Test func theFieldIsReadLast() async throws {
