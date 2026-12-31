@@ -78,6 +78,10 @@ struct SessionScreen: View {
             WindowModeProbe(override: launchOptions.isWindowedOverride) { session.setWindowed($0) }
         }
         .background { TransferAnnouncer(session: session) }
+        // Over the title and the controls too.
+        .overlay {
+            if session.uiState.asksBeforeLoginPassword { LoginPasswordQuestion(session: session) }
+        }
 
         .titlePanelSheet(in: $titlePanels, isSheet: showsPanelsAsSheets, taps: titlePanelTaps, onClose: panelClosed) { panel($0) }
         .sheet(item: afterPanels(session.promptForSheet(inFiles: false))) { pending in

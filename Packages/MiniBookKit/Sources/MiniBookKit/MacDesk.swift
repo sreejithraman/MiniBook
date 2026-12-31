@@ -603,10 +603,15 @@ public final class MacDesk: Desk {
     /// answer within `patience`. Waits for nothing else that was asked.
     /// - Parameter byAccountName: See ``MacConsole/lock(for:byAccountName:from:)``.
     func screenLock(for user: String, byAccountName: Bool = false, within patience: Duration = MacDesk.patience) async -> ScreenLock? {
+        await console(for: user, byAccountName: byAccountName, within: patience)?.lock
+    }
+
+    /// The same, with the process whose password field is open.
+    func console(for user: String, byAccountName: Bool = false, within patience: Duration = MacDesk.patience) async -> MacConsole.Answer? {
         guard let line, !isGoingToSleep, case .output(let output) = await reply(to: .console, on: line, within: patience),
               line === self.line
         else { return nil }
-        return MacConsole.lock(for: user, byAccountName: byAccountName, from: output)
+        return MacConsole.answer(for: user, byAccountName: byAccountName, from: output)
     }
 
     /// Waits for the changes on their way, and says whether another request would still be sent.
@@ -1315,6 +1320,10 @@ final class ScriptedMac: Sendable {
         /// Whether a password field is open: the lock screen's, or an app's.
         /// The lock screen's opens by itself unless this says otherwise.
         var asksForPassword: Bool?
+        /// The process whose password field that is.
+        var fieldOwner = 168
+        /// A second session, and the process whose password field is open there.
+        var behind: (user: String, fieldOwner: Int?)?
         /// The Spaces of each display, and the windows on them.
         var displays = [Display()]
         /// Which display the pointer is on.
@@ -1376,8 +1385,14 @@ final class ScriptedMac: Sendable {
                 var session: [String: Any] = ["kCGSSessionOnConsoleKey": true, "kCGSessionLoginDoneKey": true, "kCGSSessionUserNameKey": mac.user]
                 session["kCGSessionLongUserNameKey"] = mac.fullName
                 if mac.isLocked { session["CGSSessionScreenIsLocked"] = true }
-                if mac.asksForPassword ?? mac.isLocked { session["kCGSSessionSecureInputPID"] = 168 }
-                return (try? PropertyListSerialization.data(fromPropertyList: [session], format: .xml, options: 0)) ?? Data()
+                if mac.asksForPassword ?? mac.isLocked { session["kCGSSessionSecureInputPID"] = mac.fieldOwner }
+                var sessions = [session]
+                if let behind = mac.behind {
+                    var other: [String: Any] = ["kCGSSessionOnConsoleKey": false, "kCGSessionLoginDoneKey": true, "kCGSSessionUserNameKey": behind.user]
+                    other["kCGSSessionSecureInputPID"] = behind.fieldOwner
+                    sessions.append(other)
+                }
+                return (try? PropertyListSerialization.data(fromPropertyList: sessions, format: .xml, options: 0)) ?? Data()
             }
             if command.contains("CGWindowListCopyWindowInfo") {
                 let everySpace = MacSpacesScript.source.map(command.contains) ?? false

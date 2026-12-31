@@ -753,7 +753,7 @@ private extension SimulatedSession {
         try await waitUntil {
             fixture.backend.sessions.count == 2 && model.hasFirstFrame && model.acceptsInput && (!omarchy || model.unlockOffer != nil)
         }
-        func typeIt() { if omarchy { model.answerUnlockOffer() } else { model.pasteLoginPassword() } }
+        func typeIt() { if omarchy { model.answerUnlockOffer() } else { model.pasteLoginPasswordKnowingly() } }
         typeIt()
         model.setExternalDisplayMode(.externalOnly)
         #expect(!model.acceptsInput)
@@ -876,7 +876,7 @@ private extension SimulatedSession {
         let fixture = try Fixture()
         let model = try await fixture.connectedModel()
         defer { model.disconnect() }
-        model.pasteLoginPassword()
+        model.pasteLoginPasswordKnowingly()
         try await waitUntil { model.loginPasswordsTyped == 1 }
         #expect(!model.isReturnAwaited)
         model.setPasswordEntryPresented(true)
@@ -910,8 +910,7 @@ private extension SimulatedSession {
         model.clipboard.connected(sync, isEncrypted: true)
         model.paste("first", changeCount: nil)
         try await waitUntil { sync.isHoldingASend }
-        model.setPasswordEntryPresented(true)
-        model.submitPasswordEntry("chosen")
+        model.typePassword("chosen")
         #expect(!model.isReturnAwaited && model.loginPasswordsTyped == 0)
         let point = ViewPoint(x: 200, y: 150)
         switch then {

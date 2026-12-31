@@ -738,7 +738,7 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
             guard !Task.isCancelled, let self, let session else { return }
             let size = ViewSize(width: bounds.width, height: bounds.height)
             if let guidedReach { return session.setKeyboardHeight(guidedReach, in: size) }
-            if session.uiState.isKeyboardRequested, !session.uiState.isPasswordEntryPresented, !isFirstResponder { return }
+            if session.uiState.isKeyboardRequested, !session.uiState.isPasswordEntryPresented, !session.uiState.asksBeforeLoginPassword, !isFirstResponder { return }
             if unlessReported, session.uiState.keyboardHeight != nil { return }
             session.setKeyboardHeight(0, in: size)
         }

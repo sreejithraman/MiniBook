@@ -26,19 +26,36 @@ enum MacConsole {
     /// - Parameter byAccountName: A full name says nothing then. Unlike the account's own, several can have the same,
     ///   or one that is another account's name.
     static func lock(for user: String, byAccountName: Bool = false, from output: Data) -> ScreenLock? {
+        answer(for: user, byAccountName: byAccountName, from: output)?.lock
+    }
+
+    struct Answer: Sendable {
+        var lock: ScreenLock
+        /// The process whose password field is open in the user's session.
+        var field: Int?
+    }
+
+    static func answer(for user: String, byAccountName: Bool = false, from output: Data) -> Answer? {
         guard !user.isEmpty, let sessions = try? PropertyListSerialization.propertyList(from: output, format: nil) as? [[String: Any]]
         else { return nil }
         let shown = sessions.filter { $0["kCGSSessionOnConsoleKey"] as? Bool == true }
         guard shown.count == 1, let session = shown.first, let isSignedIn = session["kCGSessionLoginDoneKey"] as? Bool else { return nil }
-        guard isSignedIn else { return .elsewhere }
-        guard let name = session["kCGSSessionUserNameKey"] as? String else { return nil }
-        if name.caseInsensitiveCompare(user) != .orderedSame {
-            guard let fullName = session["kCGSessionLongUserNameKey"] as? String, fullName.caseInsensitiveCompare(user) == .orderedSame
-            else { return .elsewhere }
+        func isNamed(_ key: String, in session: [String: Any]) -> Bool {
+            (session[key] as? String)?.caseInsensitiveCompare(user) == .orderedSame
+        }
+        func field(in session: [String: Any]) -> Int? { session["kCGSSessionSecureInputPID"] as? Int }
+        var elsewhere: Answer {
+            let own = sessions.filter { isNamed("kCGSSessionUserNameKey", in: $0) || isNamed("kCGSessionLongUserNameKey", in: $0) }
+            return Answer(lock: .elsewhere, field: own.count == 1 ? field(in: own[0]) : nil)
+        }
+        guard isSignedIn else { return elsewhere }
+        guard session["kCGSSessionUserNameKey"] is String else { return nil }
+        if !isNamed("kCGSSessionUserNameKey", in: session) {
+            guard isNamed("kCGSessionLongUserNameKey", in: session) else { return elsewhere }
             if byAccountName { return nil }
         }
         // Either is left out where it isn't so.
         let isLocked = session["CGSSessionScreenIsLocked"] as? Bool == true, hasField = session["kCGSSessionSecureInputPID"] != nil
-        return isLocked ? hasField ? .asking : .locked : hasField ? .field : .unlocked
+        return Answer(lock: isLocked ? hasField ? .asking : .locked : hasField ? .field : .unlocked, field: field(in: session))
     }
 }

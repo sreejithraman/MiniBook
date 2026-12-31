@@ -24,6 +24,7 @@ final class LandscapeReachTests: XCTestCase {
         let page = app.element("more-panel").collectionViews.firstMatch.waitToExist()
         for item in [XCUIApplication.PasteItem.other, .login] { reveal(app.pasteItem(item), in: page, under: back, of: app) }
         app.pasteItem(.login).tap()
+        app.buttons["login-password-type"].tapAtRest()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 passwords"), "\(app.remoteDisplay.value ?? "")")
     }
 
