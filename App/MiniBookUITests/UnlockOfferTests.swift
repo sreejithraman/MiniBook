@@ -66,7 +66,8 @@ final class UnlockOfferTests: XCTestCase {
     @MainActor
     func testTheOwnerCheckCanBeDeclinedAndTheDesktopUsedMeanwhile() {
         let app = unlockTheMacThatCanBeAsked()
-        app.remoteDisplay.tap()
+        // The display is the whole window, where XCTest may choose a point under the offer.
+        app.element("remote-picture").waitToExist().coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clicks"), "\(app.remoteDisplay.value ?? "")")
         app.buttons["owner-check-decline"].tap()
         XCTAssertTrue(app.element("owner-check-offer").waitForNonExistence(timeout: 5))
@@ -206,8 +207,12 @@ final class UnlockOfferTests: XCTestCase {
     func testTypingOnAsTheConnectionDropsReachesNothing() {
         let app = openPasswordField("password-field-drops")
         let tap = tapKeys(app), press = hardwareKeys(app), onScreen = app.keyboards.keys["c"].firstMatch
+        // Asked once, before the first key: XCTest can't always tell while the box changes.
+        var isOnScreen: Bool?
         typeAsTheFieldCloses(app, saying: "ended. Nothing was typed.") { key in
-            if onScreen.exists, onScreen.isHittable { tap(key) } else { press(key) }
+            let taps = isOnScreen ?? (onScreen.exists && onScreen.isHittable)
+            isOnScreen = taps
+            if taps { tap(key) } else { press(key) }
         }
     }
 
