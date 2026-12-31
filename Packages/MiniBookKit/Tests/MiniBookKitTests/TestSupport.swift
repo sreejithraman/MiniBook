@@ -64,7 +64,8 @@ func fastScenario(_ base: SimulationScenario = .highPerformance) -> SimulationSc
     var scenario = base
     scenario.phaseDelay = .milliseconds(1)
     scenario.reconfigurationDelay = .milliseconds(5)
-    scenario.frameRate = 30
+    // The simulator publishes a frame on every layout change. Only animate when a test needs it.
+    scenario.frameRate = 0
     scenario.playsTone = false
     scenario.fileDrags?.refusalDelay = .milliseconds(20)
     scenario.displays = scenario.displays.map {

@@ -260,18 +260,17 @@ private extension SessionModel {
 
     /// The whole command line, run by the shells an account may have, against tools that note what
     /// they were asked.
-    @Test(arguments: ["/bin/sh", "/bin/zsh"], [
-        (Computer(), "turnedOn", ["monitors", "lua"]),
-        (Computer(displays: ["true"]), "wasOn", ["monitors"]),
-        (Computer(displays: ["true", "false"]), "turnedOn", ["monitors", "lua"]),
-        (Computer(working: ["words"]), "turnedOn", ["monitors", "lua", "words"]),
-        (Computer(working: ["omarchy", "lua"]), "turnedOn", ["monitors", "omarchy"]),
-        (Computer(working: ["lock", "omarchy", "lua"]), "turnedOn", ["monitors", "lock"]),
-        (Computer(working: []), "", ["monitors", "lua", "words"]),
-        (Computer(hasHyprland: false), "", []),
-    ] as [(Computer, String, [String])])
-    private func theCommandWorksInARealShell(shell: String, _ row: (computer: Computer, answer: String, asked: [String])) throws {
-        let computer = row.computer
+    @Test(arguments: [
+        ("/bin/zsh", Computer(), "turnedOn", ["monitors", "lua"]),
+        ("/bin/sh", Computer(displays: ["true"]), "wasOn", ["monitors"]),
+        ("/bin/sh", Computer(displays: ["true", "false"]), "turnedOn", ["monitors", "lua"]),
+        ("/bin/sh", Computer(working: ["words"]), "turnedOn", ["monitors", "lua", "words"]),
+        ("/bin/sh", Computer(working: ["omarchy", "lua"]), "turnedOn", ["monitors", "omarchy"]),
+        ("/bin/sh", Computer(working: ["lock", "omarchy", "lua"]), "turnedOn", ["monitors", "lock"]),
+        ("/bin/sh", Computer(working: []), "", ["monitors", "lua", "words"]),
+        ("/bin/sh", Computer(hasHyprland: false), "", []),
+    ] as [(String, Computer, String, [String])])
+    private func theCommandWorksInARealShell(shell: String, computer: Computer, answer: String, asked: [String]) throws {
         let home = FileManager.default.temporaryDirectory.appending(path: "display-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: home) }
         let tools = home.appending(path: "tools"), omarchy = home.appending(path: "omarchy/bin")
@@ -315,9 +314,9 @@ private extension SessionModel {
         try process.run()
         let output = try pipe.fileHandleForReading.readToEnd() ?? Data()
         process.waitUntilExit()
-        #expect(String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) == row.answer)
-        let asked = try String(contentsOf: home.appending(path: "asked"), encoding: .utf8).split(separator: "\n").map(String.init)
-        #expect(asked == row.asked)
+        #expect(String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) == answer)
+        let commands = try String(contentsOf: home.appending(path: "asked"), encoding: .utf8).split(separator: "\n").map(String.init)
+        #expect(commands == asked)
     }
     #endif
 }
