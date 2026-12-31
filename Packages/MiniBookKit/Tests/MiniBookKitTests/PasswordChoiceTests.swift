@@ -355,6 +355,24 @@ import Testing
         try await Task.sleep(for: .milliseconds(200))
     }
 
+    /// Heard before the password is sent, or only as it is.
+    @Test(arguments: [false, true]) func anotherUsersScreenIsReported(isHeardFirst: Bool) async throws {
+        let owner = HeldOwner(), rig = try await rig(ssh: true, owner: owner, asks: .remoteScreenLocked(true)), model = rig.model, mac = try #require(rig.mac)
+        defer { model.disconnect() }
+        try await waitUntil { model.isLockedAtItsScreen }
+        model.prompts.lockProtectedSecrets()
+        owner.agrees.withLock { $0 = false }
+        owner.isAsked.withLock { $0 = false }
+        model.answerUnlockOffer()
+        try await waitUntil { owner.isAsked.withLock { $0 } }
+        mac.change { $0.user = "someone" }
+        if isHeardFirst { try await waitUntil { !model.isLockedAtItsScreen } }
+        owner.agrees.withLock { $0 = true }
+        try await waitUntil { !model.isAnsweringUnlockOffer }
+        #expect(rig.typed.isEmpty && rig.returns == 0)
+        #expect(model.unlockOffer == nil && model.banner?.title == "Password Not Typed")
+    }
+
     /// What the Mac hasn't said yet as the password is sent.
     @Test(arguments: ["closed", "locked", "another app", "another user", "silent"]) func theMacIsAskedRightBeforeTyping(state: String) async throws {
         let rig = try await rig(ssh: true), model = rig.model

@@ -5157,6 +5157,8 @@ public final class SessionModel: Identifiable {
             var isAtLockScreen = false
             // By then it may be out of reach.
             var hasSaidSo = desktopUser != nil
+            // The offer may be gone already for that, but the person hasn't been told.
+            var isForAnother = false
             if desktopUser != nil {
                 asks = await self.hyprlandStillAsks(as: user, for: turn)
                 isAtLockScreen = asks == true
@@ -5164,6 +5166,7 @@ public final class SessionModel: Identifiable {
                 let lock = await self.readyLockScreen(as: user, for: turn)?.lock
                 asks = lock == .locked || lock == nil ? nil : lock == .asking
                 hasSaidSo = lock != nil
+                isForAnother = lock == .elsewhere
                 // Something typed there before would make it another password.
                 isAtLockScreen = lock == .asking && !self.mayFieldHoldText
             } else if self.canAskWhetherLocked {
@@ -5173,7 +5176,7 @@ public final class SessionModel: Identifiable {
                 asks = await self.readyLockScreenUnasked(for: turn)
             }
             // Meanwhile the person may have left MiniBook or typed it in another way.
-            guard self.loginPasswordTurn == turn, self.acceptsInput, !self.isInBackground, !self.isPasswordRequestAnswered else { return }
+            guard self.loginPasswordTurn == turn, self.acceptsInput, !self.isInBackground, !self.isPasswordRequestAnswered || isForAnother else { return }
             if offered == .passwordField, asks != true || !self.isStillAsked(target) {
                 self.endLoginPassword(turn)
                 self.showNotTyped(for: offered)
