@@ -508,7 +508,7 @@ extension XCUIApplication {
             return
         }
         let isBarAtBottom = element("control-strip").frame.midY > windowFrame.midY
-        coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: isBarAtBottom ? 0.2 : 0.9)).tap()
+        remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: isBarAtBottom ? 0.2 : 0.9)).tap()
         XCTAssertTrue(pasteItem(.other).waitForNonExistence(timeout: 5))
     }
 

@@ -778,7 +778,8 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 key presses"))
         // ⌘ down and A down: two more key presses, and nothing more typed. The simulators sometimes lose the whole
         // combination, so it is pressed again only if nothing of it arrived.
-        for _ in 0..<3 {
+        for attempt in 1...3 {
+            if attempt > 1 { XCTContext.runActivity(named: "⌘A was lost, attempt \(attempt)") { _ in print("⌘A was lost, attempt \(attempt)") } }
             app.typeKey("a", modifierFlags: .command)
             if app.waitForRemoteDisplay(containing: "3 key presses", timeout: 4) { break }
             guard (app.remoteDisplay.value as? String)?.contains(", 1 key presses") == true else { break }
