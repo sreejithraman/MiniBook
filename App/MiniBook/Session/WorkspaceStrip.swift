@@ -16,22 +16,17 @@ struct WorkspaceStrip: View {
     @Namespace private var places
     @Environment(\.sessionAccent) private var accent
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var marksWithoutColor
+    @Environment(\.layoutDirection) private var layoutDirection
 
     init(session: SessionModel, hasKeys: Bool = true) {
         self.session = session
         self.hasKeys = hasKeys
     }
 
-    private struct InView: Equatable {
-        let workspace: Int?
-        let width: CGFloat
-    }
-
     static let height: CGFloat = 44
-    private static let spacing: CGFloat = 4
+    private static let spacing: CGFloat = WorkspaceRowLayout.spacing
     private static let button: CGFloat = 44
-    /// The narrowest the current workspace can be and still show one window beside its number.
-    private static let minimumCurrent: CGFloat = 140
 
     var body: some View {
         let context = session.commandContext
@@ -40,6 +35,7 @@ struct WorkspaceStrip: View {
                 Button { act { session.run(command) } } label: {
                     Text(command.keyCap ?? command.title).font(.system(.footnote, design: .rounded))
                 }
+                .buttonStyle(KeyCapButtonStyle())
                 .frame(width: 50)
                 .accessibilityLabel(command.title)
                 .accessibilityIdentifier(command.stripIdentifier ?? "")
@@ -53,7 +49,7 @@ struct WorkspaceStrip: View {
                 }
             }
         }
-        .buttonStyle(KeyCapButtonStyle())
+        .buttonStyle(TintedButtonStyle())
         .frame(height: Self.height)
         // The row cannot grow with the text.
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
@@ -68,22 +64,20 @@ struct WorkspaceStrip: View {
         GeometryReader { proxy in
             let state = session.desk.state
             let numbers = session.desk.shownWorkspaces
-            let gaps = Self.spacing * CGFloat(numbers.count - 1)
-            let others = Self.button * CGFloat(numbers.count - 1)
-            let current = max(Self.minimumCurrent, proxy.size.width - others - gaps)
-            let even = max(Self.button, (proxy.size.width - gaps) / CGFloat(numbers.count))
+            let current = state?.currentWorkspace.flatMap(numbers.firstIndex)
+            let layout = WorkspaceRowLayout(width: proxy.size.width, count: numbers.count, currentIndex: current,
+                                            windows: current.flatMap { state?.windows[numbers[$0]]?.count } ?? 0)
             ScrollViewReader { scroller in
                 ScrollView(.horizontal) {
                     HStack(spacing: Self.spacing) {
                         ForEach(numbers, id: \.self) { number in
                             Group {
                                 if let state, number == state.currentWorkspace {
-                                    CurrentWorkspace(number: number, state: state, width: current) { window in
+                                    CurrentWorkspace(number: number, state: state, width: layout.current) { window in
                                         act { session.focusWindow(window) }
                                     }
                                 } else {
-                                    workspace(number, windows: state?.windows[number] ?? [])
-                                        .frame(width: state?.currentWorkspace == nil ? even : Self.button)
+                                    workspace(number, windows: state?.windows[number] ?? []).frame(width: layout.other)
                                 }
                             }
                             .matchedGeometryEffect(id: number, in: places)
@@ -92,18 +86,27 @@ struct WorkspaceStrip: View {
                     }
                     // One tile, which moves to the workspace on screen.
                     .background {
-                        if let number = state?.currentWorkspace, numbers.contains(number) {
-                            RoundedRectangle(cornerRadius: KeyTone.cornerRadius).fill(accent.tile).flatOutline()
-                                .matchedGeometryEffect(id: number, in: places, isSource: false)
+                        if let current {
+                            RoundedRectangle(cornerRadius: KeyTone.cornerRadius).fill(accent.fill)
+                                .overlay {
+                                    if marksWithoutColor {
+                                        RoundedRectangle(cornerRadius: KeyTone.cornerRadius).strokeBorder(.primary, lineWidth: 2)
+                                    }
+                                }
+                                .matchedGeometryEffect(id: numbers[current], in: places, isSource: false)
                                 .accessibilityHidden(true)
                         }
                     }
                 }
                 .scrollIndicators(.hidden)
                 .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                .scrollTargetBehavior(RestingPlaces(layout: layout))
+                .clipShape(.rect(cornerRadius: KeyTone.cornerRadius))
                 // In view from the start, and as the row gets narrower.
-                .onChange(of: InView(workspace: state?.currentWorkspace, width: proxy.size.width), initial: true) { _, now in
-                    if let number = now.workspace { scroller.scrollTo(number) }
+                .onChange(of: layout, initial: true) { _, layout in
+                    if let current, let anchor = layout.anchorOfCurrent {
+                        scroller.scrollTo(numbers[current], anchor: UnitPoint(x: layoutDirection == .leftToRight ? anchor : 1 - anchor, y: 0.5))
+                    }
                 }
             }
             .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: state?.currentWorkspace)
@@ -119,10 +122,11 @@ struct WorkspaceStrip: View {
                     HStack(spacing: 3) {
                         ForEach(windows.prefix(4)) { _ in Circle().frame(width: 4, height: 4) }
                     }
-                    .foregroundStyle(.secondary)
+                    .opacity(0.75)
                     .padding(.bottom, 5)
                 }
         }
+        .buttonStyle(TintedButtonStyle(hasTile: true))
         .accessibilityLabel("Workspace \(number)")
         .accessibilityValue(session.desk.state == nil ? Text(verbatim: "") : Text("^[\(windows.count) window](inflect: true)"))
         .accessibilityIdentifier("workspace-\(number)")
@@ -165,6 +169,30 @@ struct WorkspaceStrip: View {
     }
 }
 
+/// Where part of the next workspace shows at each edge with more behind it.
+private struct RestingPlaces: ScrollTargetBehavior {
+    let layout: WorkspaceRowLayout
+
+    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+        if layout.scrolls { target.rect.origin.x = layout.rest(near: target.rect.minX) }
+    }
+}
+
+/// In the theme's colour, so that nothing in the row is taken for a key. `hasTile`: on a faint tile of it.
+private struct TintedButtonStyle: ButtonStyle {
+    var hasTile = false
+    @Environment(\.sessionAccent) private var accent
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .foregroundStyle(accent.mark)
+            .background(accent.solid.opacity(configuration.isPressed ? 0.4 : hasTile ? 0.2 : 0), in: .rect(cornerRadius: KeyTone.cornerRadius))
+            .flatOutline(hasTile)
+            .contentShape(.rect)
+    }
+}
+
 /// The workspace on screen, with a button for each window on it. Those that do not fit are in a
 /// menu at the end; the focused window is always among the buttons.
 private struct CurrentWorkspace: View {
@@ -173,6 +201,8 @@ private struct CurrentWorkspace: View {
     let width: CGFloat
     let focus: (HyprlandState.Window) -> Void
     @Environment(\.sessionAccent) private var accent
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var marksWithoutColor
+    @Environment(\.colorSchemeContrast) private var contrast
 
     private static let label: CGFloat = 32
     private static let more: CGFloat = 40
@@ -181,19 +211,19 @@ private struct CurrentWorkspace: View {
     var body: some View {
         let windows = state.windows[number] ?? []
         let shown = shown(of: windows)
+        // One name is beside the number in the middle. More share the room.
+        let isSpread = windows.count > 1
         HStack(spacing: 2) {
             Text(verbatim: "\(number)")
                 .font(.system(.callout, design: .rounded).weight(.semibold))
-                .foregroundStyle(accent.glyph)
-                .frame(width: Self.label - 4)
+                .frame(width: isSpread ? Self.label - 4 : nil)
                 .accessibilityLabel("Workspace \(number)")
                 .accessibilityAddTraits(.isSelected)
                 .accessibilityIdentifier("workspace-\(number)")
             if windows.isEmpty {
                 Text("Empty")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 6)
             }
             ForEach(shown) { window in
                 Button { focus(window) } label: {
@@ -202,9 +232,13 @@ private struct CurrentWorkspace: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .padding(.horizontal, 6)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .foregroundStyle(window.id == state.focusedWindow ? accent.glyph : .primary)
-                        .background(window.id == state.focusedWindow ? accent.highlight : .clear, in: .rect(cornerRadius: KeyTone.cornerRadius - 3))
+                        .frame(maxWidth: isSpread ? .infinity : nil, maxHeight: .infinity)
+                        .background(.white.opacity(isSpread && window.id == state.focusedWindow ? 0.35 : 0), in: .rect(cornerRadius: KeyTone.cornerRadius - 3))
+                        .overlay {
+                            if isSpread, marksWithoutColor || contrast == .increased, window.id == state.focusedWindow {
+                                RoundedRectangle(cornerRadius: KeyTone.cornerRadius - 3).strokeBorder(lineWidth: 1.5)
+                            }
+                        }
                         .contentShape(.rect)
                 }
                 .buttonStyle(StripButtonStyle())
@@ -227,12 +261,13 @@ private struct CurrentWorkspace: View {
                         .frame(maxHeight: .infinity)
                         .contentShape(.rect)
                 }
-                .tint(.primary)
+                .tint(accent.onFill)
                 .buttonStyle(StripButtonStyle())
                 .accessibilityLabel("All Windows")
                 .accessibilityIdentifier("all-windows")
             }
         }
+        .foregroundStyle(accent.onFill)
         .padding(3)
         .frame(width: width, height: WorkspaceStrip.height)
         .accessibilityElement(children: .contain)

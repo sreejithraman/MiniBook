@@ -1,0 +1,71 @@
+// Copyright © 2026 Sree Raman
+// SPDX-License-Identifier: Apache-2.0
+
+import RemoteDesktopInteraction
+import Testing
+@testable import MiniBookKit
+
+/// The row's width beside esc and three buttons, on an open iPhone Duo upright and sideways and on an 11 and a 13-inch iPad.
+@Suite struct WorkspaceRowLayoutTests {
+    static let widths = [455.0, 737, 620, 818, 1162]
+
+    @Test(arguments: widths) func fiveFillTheRowWithTheCurrentOneTheWidest(width: Double) {
+        for current in 0..<5 {
+            let row = WorkspaceRowLayout(width: width, count: 5, currentIndex: current)
+            #expect(!row.scrolls && row.offsetOfCurrent == nil)
+            #expect(abs(row.current + 4 * row.other + 4 * WorkspaceRowLayout.spacing - width) < 0.01)
+            #expect(row.other >= 70 && row.current >= row.other * 1.5)
+        }
+        let unknown = WorkspaceRowLayout(width: width, count: 5, currentIndex: nil)
+        #expect(!unknown.scrolls && abs(5 * unknown.other + 4 * WorkspaceRowLayout.spacing - width) < 0.01)
+    }
+
+    @Test(arguments: widths) func eightGetNarrowerAndStillFit(width: Double) {
+        let five = WorkspaceRowLayout(width: width, count: 5, currentIndex: 3), eight = WorkspaceRowLayout(width: width, count: 8, currentIndex: 3)
+        #expect(!eight.scrolls && eight.other >= 44 && eight.other < five.other && eight.current >= 112)
+        #expect(abs(eight.current + 7 * eight.other + 7 * WorkspaceRowLayout.spacing - width) < 0.01)
+    }
+
+    @Test func tenScrollOnlyWhereTheyDoNotFit() {
+        #expect(Self.widths.map { WorkspaceRowLayout(width: $0, count: 10, currentIndex: 3).scrolls } == [true, false, false, false, false])
+    }
+
+    /// Wherever the row comes to rest, no button is narrower than a finger, an edge with more behind it cuts one, and
+    /// the current one is whole.
+    @Test(arguments: [455.0, 300, 233, 179, 160], [10, 13]) func partOfTheNextOneAlwaysShows(width: Double, count: Int) throws {
+        for current in [nil] + (0..<count).map(Optional.some) {
+            let row = WorkspaceRowLayout(width: width, count: count, currentIndex: current, windows: 2)
+            #expect(row.scrolls && row.other >= 44)
+            var edges: [Range<Double>] = [], x = 0.0
+            for index in 0..<count {
+                let own = index == current ? row.current : row.other
+                edges.append(x..<x + own)
+                x += own + WorkspaceRowLayout.spacing
+            }
+            #expect(abs(x - WorkspaceRowLayout.spacing - width - row.end) < 0.01)
+            func isCut(at place: Double) -> Bool { edges.contains { $0.lowerBound + 6 < place && place < $0.upperBound - 6 } }
+            for offset in stride(from: -20, through: row.end + 20, by: 7) {
+                let rest = row.rest(near: offset)
+                #expect((0...row.end).contains(rest) && row.rest(near: rest) == rest)
+                #expect(rest == 0 || isCut(at: rest), "\(rest) of \(row.end)")
+                #expect(rest == row.end || isCut(at: rest + width), "\(rest) of \(row.end)")
+            }
+            guard let current else { continue }
+            let offset = try #require(row.offsetOfCurrent), anchor = try #require(row.anchorOfCurrent)
+            #expect(offset <= edges[current].lowerBound + 0.01 && edges[current].upperBound <= offset + width + 0.01)
+            #expect((-0.001...1.001).contains(anchor))
+            #expect(abs(row.rest(near: offset) - offset) < 0.01)
+        }
+    }
+
+    /// The room between the row and the keys comes from the keys, which keep their rows and their trackpad.
+    @Test(arguments: [(653.0, 300.0), (935, 300), (1008, 380), (1350, 380)]) func theGapCostsNoRowOfKeys(width: Double, height: Double) {
+        let above = Double(SessionLayout.appRow), more = WorkspaceRowLayout.gapBelow - (above - 44)
+        for docked in [false, true] {
+            let before = DeckLayout(in: ViewSize(width: width, height: height - above), docked: docked, functionRow: false)
+            let after = DeckLayout(in: ViewSize(width: width, height: height - above - more), docked: docked, functionRow: false)
+            #expect(before.keyboard == after.keyboard && before.trackpadRegions.count == after.trackpadRegions.count)
+            #expect(zip(before.keyFrames, after.keyFrames).allSatisfy { $0.frame.height - $1.frame.height <= more / 4 })
+        }
+    }
+}

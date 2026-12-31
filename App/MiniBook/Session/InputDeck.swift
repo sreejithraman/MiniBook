@@ -257,12 +257,13 @@ private struct DeckPanel: View {
             // The map says all that the row does, and has its place.
             let workspacesHeight = wantsMap && !isApps ? WorkspaceMapLayout.workspacesHeight(inDeckOf: area.size.height) : nil
             let showsRow = showsRow && workspacesHeight == nil
-            let height = area.size.height - (showsRow ? AppRow.height : 0)
+            let rowGap = session.showsWorkspaceStrip ? WorkspaceRowLayout.gapBelow : AppRow.height - WorkspaceStrip.height
+            let height = area.size.height - (showsRow ? WorkspaceStrip.height + rowGap : 0)
             let compactApps = !docked && wantsMap && isApps && WorkspaceMapLayout.cardsHeight(inDeckOf: height) == nil
                 ? DeckLayout.compactAppsHeight(inDeckOf: height) : nil
             let cardsHeight = !wantsMap ? nil : !isApps ? workspacesHeight
                 : compactApps ?? spacesHeight(inDeckOf: height) ?? WorkspaceMapLayout.appsHeight(inDeckOf: height)
-            VStack(spacing: AppRow.height - WorkspaceStrip.height) {
+            VStack(spacing: rowGap) {
                 if showsRow { AppRow(session: session, hasKeys: surface == .keyboard || docked || hasKeyboardsPlace) }
                 touchSurface(cardsHeight: cardsHeight, isCompactApps: compactApps != nil, isShort: wantsMap && cardsHeight == nil && !docked, showsRow: showsRow)
             }

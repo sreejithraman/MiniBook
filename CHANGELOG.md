@@ -64,6 +64,9 @@ made from the section for its version, so write entries as plain text for tester
   MiniBook's keyboard or iOS's. Tap Done to put it away. You can change your choice later by holding the keyboard button.
 - With the trackpad beside the desktop, drag its edge to give it from just enough for its buttons up to half of the room.
   A width saved before is brought into that range. The current workspace stays in view at the top of a narrow trackpad.
+- Your Omarchy workspaces above the keyboard and trackpad are now in your theme's color, so they no longer look like number
+  keys, and there's a little more room below them. The one you're on is solid and names its app. With more than fit, swipe
+  the row for the rest. To try it: open the keyboard, then tap another workspace.
 - Fixed: moving the toolbar up from the bottom of an iPhone could swipe you out of MiniBook. The toolbar is now clear of
   the area iOS uses for that swipe.
 - The toolbar starts where it leaves the most room for the desktop: at the bottom on an upright iPhone, iPad or open

@@ -15,11 +15,14 @@ struct SessionAccent: Equatable {
     let glyph: Color
     /// The bottom of it, for faint washes.
     let solid: Color
+    /// What is lit as a whole, with ``onFill`` on it. Brighter with Increase Contrast.
+    let fill: Color
+    var onFill: Color { Color(DesktopColor.onAccentSolid) }
     /// The lit colour at any contrast, for a dot or an outline that is on the deck or the picture and not on a ``tile``.
     let mark: Color
     /// What ``mark`` is lit on, also at any contrast.
     let body: Color
-    /// Marks one thing on a ``tile`` that is lit as a whole, such as a window of the current workspace.
+    /// Marks one thing on a ``tile`` that is lit as a whole, such as a window of the current Space.
     var highlight: Color { glyph.opacity(0.18) }
 
     /// What the colours are made from. Those that follow the contrast setting never equal each other.
@@ -30,6 +33,7 @@ struct SessionAccent: Equatable {
         self.tile = tile.highContrast(glyph)
         self.glyph = glyph.highContrast(tile)
         self.solid = solid
+        fill = solid.highContrast(glyph)
         mark = glyph
         body = tile
     }

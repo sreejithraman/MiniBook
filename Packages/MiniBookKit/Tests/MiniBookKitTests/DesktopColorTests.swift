@@ -21,6 +21,11 @@ import Testing
                     func mixed(_ part: KeyPath<DesktopColor, Double>) -> Double { tile[keyPath: part] * 0.82 + glyph[keyPath: part] * 0.18 }
                     let lit = DesktopColor(red: mixed(\.red), green: mixed(\.green), blue: mixed(\.blue))
                     #expect(glyph.contrast(with: tile) >= 6 && glyph.contrast(with: lit) >= 4.5, "\(color.hex)")
+                    // The row of workspaces: the current one solid with a window lit on it, and the others faint on a dark panel.
+                    let (solid, ink) = (color.accentSolid, DesktopColor.onAccentSolid), panel = DesktopColor(red: 0.11, green: 0.11, blue: 0.118)
+                    #expect(ink.contrast(with: solid) >= 4.5 && ink.contrast(with: glyph) >= 7, "\(color.hex)")
+                    let faint = DesktopColor(red: panel.red * 0.6 + solid.red * 0.4, green: panel.green * 0.6 + solid.green * 0.4, blue: panel.blue * 0.6 + solid.blue * 0.4)
+                    #expect(glyph.contrast(with: faint) >= 4.5 && solid.contrast(with: panel) >= 3, "\(color.hex)")
                 }
             }
         }

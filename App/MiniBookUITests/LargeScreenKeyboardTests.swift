@@ -102,6 +102,39 @@ final class LargeScreenKeyboardTests: XCTestCase {
         XCTAssertFalse(app.buttons["strip-escape"].exists)
     }
 
+    /// More workspaces than fit: the row scrolls between Escape and the window buttons, with part of the next one in view,
+    /// and the one on screen comes into view.
+    @MainActor
+    func testTenWorkspacesScrollBetweenEscapeAndTheWindowButtons() throws {
+        let app = try launch("omarchy-ten")
+        try turn(app, upright: true)
+        app.press(.keyboard)
+        app.buttons["strip-show-windows"].tapAtRest()
+        app.buttons["Trust"].firstMatch.waitToExist().tap()
+        app.buttons["workspace-10"].waitToExist()
+        settle()
+        let escape = app.buttons["strip-escape"], end = app.buttons["strip-fullScreen"], menu = app.buttons["strip-menu"]
+        let (first, last) = (escape.frame, end.frame)
+        func current(_ number: Int) -> CGRect { app.staticTexts["workspace-\(number)"].waitToExist().frame }
+        XCTAssertTrue(current(1).minX > first.maxX)
+        for button in [escape, end, app.buttons["strip-close"], menu] { XCTAssertTrue(button.isHittable && button.frame.width >= 43.5 && button.frame.height >= 43.5) }
+        if app.buttons["workspace-10"].frame.maxX > last.minX {
+            app.buttons["workspace-4"].swipeLeft()
+            settle()
+            XCTAssertLessThanOrEqual(app.buttons["workspace-10"].frame.maxX, last.minX)
+        }
+        XCTAssertEqual(escape.frame, first)
+        XCTAssertEqual(end.frame, last)
+        app.buttons["workspace-8"].tap()
+        settle()
+        let eighth = current(8)
+        XCTAssertTrue(eighth.minX > first.maxX && eighth.maxX < last.minX, "\(eighth)")
+        app.press(.trackpad)
+        app.element("deck-trackpad").waitToExist()
+        settle()
+        XCTAssertEqual(current(8), eighth)
+    }
+
     /// A Mac's keyboard has the row of apps over its Escape and function keys, and the trackpad has the same row.
     @MainActor
     func testAMacsRowOfAppsStaysStill() throws {
