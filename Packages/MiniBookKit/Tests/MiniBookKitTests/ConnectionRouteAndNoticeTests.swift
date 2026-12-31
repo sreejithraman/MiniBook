@@ -753,8 +753,8 @@ private extension SimulatedSession {
         try await waitUntil {
             fixture.backend.sessions.count == 2 && model.hasFirstFrame && model.acceptsInput && (!omarchy || model.unlockOffer != nil)
         }
-        func typeIt() { if omarchy { model.answerUnlockOffer() } else { model.pasteLoginPasswordKnowingly() } }
-        typeIt()
+        func typeIt() async throws { if omarchy { model.answerUnlockOffer() } else { try await model.pasteLoginPasswordKnowingly() } }
+        try await typeIt()
         model.setExternalDisplayMode(.externalOnly)
         #expect(!model.acceptsInput)
         try await Task.sleep(for: .milliseconds(600))
@@ -763,7 +763,7 @@ private extension SimulatedSession {
         backend.late[0].sendPictures()
         try await waitUntil { model.acceptsInput && (!omarchy || model.unlockOffer != nil) }
         #expect(typed(in: fixture.backend.sessions[1]).isEmpty)
-        typeIt()
+        try await typeIt()
         try await waitUntil { model.loginPasswordsTyped == 1 }
         #expect(typed(in: fixture.backend.sessions[1]).suffix(omarchy ? 2 : 1) == (omarchy ? ["tux", "\(KeyCode.returnOrEnter)"] : ["demo"]), "only the Omarchy fixture is locked")
         #expect(!model.isReturnAwaited)
@@ -876,7 +876,7 @@ private extension SimulatedSession {
         let fixture = try Fixture()
         let model = try await fixture.connectedModel()
         defer { model.disconnect() }
-        model.pasteLoginPasswordKnowingly()
+        try await model.pasteLoginPasswordKnowingly()
         try await waitUntil { model.loginPasswordsTyped == 1 }
         #expect(!model.isReturnAwaited)
         model.setPasswordEntryPresented(true)

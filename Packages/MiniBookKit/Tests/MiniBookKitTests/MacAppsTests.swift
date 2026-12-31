@@ -1211,6 +1211,7 @@ import Testing
         if cancelled { model.pressKey(.tab) }
         hold.withLock { $0 = false }
         try await waitUntil { !model.isAnsweringUnlockOffer }
+        try await Task.sleep(for: .seconds(SessionModel.questionPatience))
         model.answerLoginPasswordQuestion(types: true)
         try await waitUntil { !model.isAnsweringUnlockOffer }
         _ = await model.macDesk.look()

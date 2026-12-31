@@ -392,8 +392,10 @@ extension SessionModel {
 
 extension SessionModel {
     /// Login Password from the Paste menu, and yes if it is asked first.
-    func pasteLoginPasswordKnowingly() {
+    func pasteLoginPasswordKnowingly() async throws {
         pasteLoginPassword()
+        guard uiState.asksBeforeLoginPassword else { return }
+        try await Task.sleep(for: .seconds(Self.questionPatience))
         answerLoginPasswordQuestion(types: true)
     }
 }

@@ -29,7 +29,7 @@ enum MacConsole {
         answer(for: user, byAccountName: byAccountName, from: output)?.lock
     }
 
-    struct Answer: Sendable {
+    struct Answer: Sendable, Equatable {
         var lock: ScreenLock
         /// The process whose password field is open in the user's session.
         var field: Int?

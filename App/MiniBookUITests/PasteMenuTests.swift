@@ -42,7 +42,7 @@ final class PasteMenuTests: XCTestCase {
         let login = app.openPaste(.login)
         XCTAssertTrue(app.pasteItem(.other).isEnabled)
         login.tap()
-        app.buttons["login-password-type"].tapAtRest()
+        app.typeLoginPassword()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 passwords"), "\(app.remoteDisplay.value ?? "")")
         // The session's own tally does not spell a password out.
         app.expectRemoteDisplay(staysAt: "typed “”")
@@ -59,6 +59,7 @@ final class PasteMenuTests: XCTestCase {
         for button in [type, cancel] {
             XCTAssertTrue(button.frame.height >= 44 && app.windowFrame.contains(button.frame), "\(button.frame)")
         }
+        XCTAssertFalse(app.buttons["more-menu"].isHittable, "what is behind can't be reached")
         // Let it arrive.
         Thread.sleep(forTimeInterval: 1)
         let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
@@ -74,10 +75,11 @@ final class PasteMenuTests: XCTestCase {
         type.waitToExist()
         app.pressHardwareKey(0x28)
         app.typeKey("x", modifierFlags: [])
-        app.expectRemoteDisplay(staysAt: "typed “”, 0 key presses, 0 clicks")
+        Thread.sleep(forTimeInterval: 1)
         XCTAssertTrue(type.exists && cancel.exists)
         app.pressEscape()
         XCTAssertTrue(type.waitForNonExistence(timeout: 5))
+        app.expectRemoteDisplay(staysAt: "typed “”, 0 key presses, 0 clicks")
         app.expectRemoteDisplay(staysAt: "0 passwords")
         app.typeFirstHardwareKey()
     }
@@ -111,7 +113,7 @@ final class PasteMenuTests: XCTestCase {
         app.showInputPanel("System Keyboard")
         app.openPasswordsInMore()
         app.pasteItem(.login).tap()
-        app.buttons["login-password-type"].tapAtRest()
+        app.typeLoginPassword()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 passwords"), "\(app.remoteDisplay.value ?? "")")
 
         // The password field borrows the keyboard, and System Keyboard is still on after it.

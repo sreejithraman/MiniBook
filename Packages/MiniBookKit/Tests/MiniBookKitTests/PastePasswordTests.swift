@@ -55,7 +55,7 @@ import Testing
         let model = try await fixture.connectedModel()
         let session = fixture.backend.sessions[0]
         #expect(model.hasLoginPassword)
-        model.pasteLoginPasswordKnowingly()
+        try await model.pasteLoginPasswordKnowingly()
         try await waitUntil { text(sentTo: session) == "demo" }
         #expect(model.clipboard.sendCount == 0)
         model.disconnect()
@@ -70,7 +70,7 @@ import Testing
         model.prompts.reply(.credentials(username: "demo", password: "demo"), remember: false)
         try await waitUntil { model.phase == .connected }
         #expect(model.hasLoginPassword)
-        model.pasteLoginPasswordKnowingly()
+        try await model.pasteLoginPasswordKnowingly()
         try await waitUntil { text(sentTo: fixture.backend.sessions[0]) == "demo" }
         #expect(!fixture.secrets.hasSecret(for: .remoteDesktopPassword(for: fixture.computer)))
         model.disconnect()
@@ -86,7 +86,7 @@ import Testing
         let model = try await fixture.connectedModel()
         let session = fixture.backend.sessions[0]
         #expect(owner.asked == 1)
-        model.pasteLoginPasswordKnowingly()
+        try await model.pasteLoginPasswordKnowingly()
         try await waitUntil { text(sentTo: session) == "demo" }
         #expect(owner.asked == 1, "unlocked when signing in")
 
@@ -101,7 +101,7 @@ import Testing
         #expect(await model.prompts.loginPassword() == nil)
         #expect(owner.asked == 2)
         owner.agrees = true
-        model.pasteLoginPasswordKnowingly()
+        try await model.pasteLoginPasswordKnowingly()
         try await waitUntil { owner.asked == 3 }
         try await waitUntil { fixture.backend.sessions.map { text(sentTo: $0) }.joined() == "demodemo" }
         model.disconnect()
@@ -154,7 +154,7 @@ import Testing
         #expect(await model.prompts.loginPassword() == nil)
         #expect(owner.asked == 1)
         owner.agrees = true
-        model.pasteLoginPasswordKnowingly()
+        try await model.pasteLoginPasswordKnowingly()
         try await waitUntil { text(sentTo: fixture.backend.sessions[0]) == "demo" }
         #expect(owner.asked == 2)
 
@@ -241,7 +241,7 @@ import Testing
         try await waitUntil { model.prompts.pending != nil }
         model.prompts.reply(.credentials(username: "demo", password: "demo"), remember: false)
         try await waitUntil { model.phase == .connected }
-        model.pasteLoginPasswordKnowingly()
+        try await model.pasteLoginPasswordKnowingly()
         try await waitUntil { text(sentTo: fixture.backend.sessions[0]) == "demo" }
         #expect(owner.asked == 0)
         model.disconnect()

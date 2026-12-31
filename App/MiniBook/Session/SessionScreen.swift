@@ -78,6 +78,8 @@ struct SessionScreen: View {
             WindowModeProbe(override: launchOptions.isWindowedOverride) { session.setWindowed($0) }
         }
         .background { TransferAnnouncer(session: session) }
+        // Full Keyboard Access starts on Cancel then.
+        .accessibilityHidden(session.uiState.asksBeforeLoginPassword)
         // Over the title and the controls too.
         .overlay {
             if session.uiState.asksBeforeLoginPassword { LoginPasswordQuestion(session: session) }

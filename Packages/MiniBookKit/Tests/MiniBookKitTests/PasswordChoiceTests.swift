@@ -14,13 +14,14 @@ import Testing
 @MainActor
 @Suite(.timeLimit(.minutes(10))) struct PasswordChoiceTests {
     private final class Line: Sendable {
-        let isSilent = Mutex(false), lostMaps = Mutex(0)
+        let isSilent = Mutex(false), lostMaps = Mutex(0), onLoss = Mutex<(@Sendable () -> Void)?>(nil)
 
         func loses(_ command: String) -> Bool {
             if isSilent.withLock({ $0 }) { return true }
             guard command == MacCommand.map(everySpace: false).commandLine else { return false }
             return lostMaps.withLock { left in
                 defer { left = max(0, left - 1) }
+                if left > 0 { onLoss.withLock { $0 }?() }
                 return left > 0
             }
         }
@@ -314,6 +315,7 @@ import Testing
         model.pasteLoginPassword()
         guard isAsked else { return }
         try await waitUntil { model.uiState.asksBeforeLoginPassword }
+        try await Task.sleep(for: .seconds(SessionModel.questionPatience))
         model.answerLoginPasswordQuestion(types: true)
     }
 
@@ -393,6 +395,7 @@ import Testing
         rig.model.pasteLoginPassword()
         try await waitUntil { rig.model.uiState.asksBeforeLoginPassword }
         #expect(!rig.model.isAnsweringUnlockOffer && !rig.model.isWaitingToTypePassword)
+        try await Task.sleep(for: .seconds(SessionModel.questionPatience))
     }
 
     /// Whether the Mac can't be asked, says that no password field is open, or doesn't answer.
@@ -450,12 +453,12 @@ import Testing
         #expect(rig.typed.isEmpty)
     }
 
-    @Test func anAnswerIsOnlyForWhatWasAsked() async throws {
+    @Test(arguments: ["the field", "the app in front"]) func anAnswerIsOnlyForWhatWasAsked(changed: String) async throws {
         let rig = try await rig(ssh: true, asks: nil), model = rig.model
         defer { model.disconnect() }
         rig.mac?.change { $0.asksForPassword = false }
         try await asked(rig)
-        rig.mac?.change { $0.asksForPassword = true }
+        rig.mac?.change { if changed == "the field" { $0.asksForPassword = true } else { $0.front = "com.apple.mail" } }
         model.answerLoginPasswordQuestion(types: true)
         try await waitUntil { model.banner != nil }
         #expect(rig.typed.isEmpty && model.banner?.title == "Password Not Typed")
@@ -473,7 +476,68 @@ import Testing
         #expect(rig.fixture.backend.sessions[1].receivedInput.isEmpty)
     }
 
+    @Test func aQuestionTakesAYesAfterAMoment() async throws {
+        let rig = try await rig(ssh: false, asks: nil), model = rig.model
+        defer { model.disconnect() }
+        model.pasteLoginPassword()
+        model.answerLoginPasswordQuestion(types: true)
+        #expect(model.uiState.asksBeforeLoginPassword)
+        model.answerLoginPasswordQuestion(types: false)
+        #expect(!model.uiState.asksBeforeLoginPassword, "no is taken at once")
+        try await asked(rig)
+        model.answerLoginPasswordQuestion(types: true)
+        try await waitUntil { rig.typed == "demo" }
+    }
+
+    @Test func appsStayAsTheyAreDuringAQuestion() async throws {
+        let rig = try await rig(ssh: true, asks: nil), model = rig.model, mac = try #require(rig.mac)
+        defer { model.disconnect() }
+        mac.change { $0.asksForPassword = false }
+        model.macDesk.beginWatching()
+        defer { model.macDesk.endWatching() }
+        try await waitUntil { model.frontApp != nil }
+        let front = try #require(model.frontApp?.id), hide = MacCommand.hide(front).commandLine
+        try await asked(rig)
+        #expect(model.run(.remoteAction(.missionControl)) == .disabled)
+        model.hideApp(front)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!mac.current.asked.contains(hide) && model.uiState.asksBeforeLoginPassword)
+        model.answerLoginPasswordQuestion(types: false)
+        #expect(model.run(.remoteAction(.missionControl)) == .done)
+    }
+
+    /// Without SSH the Mac's report counts.
+    @Test(arguments: [false, true]) func aReportedFieldIsLookedForOverSSH(ssh: Bool) async throws {
+        let rig = try await rig(ssh: ssh), model = rig.model
+        defer { model.disconnect() }
+        rig.mac?.change { $0.asksForPassword = false }
+        model.pasteLoginPassword()
+        try await waitUntil { ssh ? model.uiState.asksBeforeLoginPassword : rig.typed == "demo" }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(rig.typed == (ssh ? "" : "demo") && model.uiState.asksBeforeLoginPassword == ssh)
+    }
+
+    @Test func aFieldInASecondSessionIsAskedAbout() async throws {
+        let rig = try await rig(ssh: true, asks: nil), model = rig.model
+        defer { model.disconnect() }
+        rig.mac?.change { ($0.user, $0.asksForPassword, $0.behind) = ("someone", false, ("demo", 501)) }
+        try await asked(rig)
+        #expect(rig.typed.isEmpty)
+        model.answerLoginPasswordQuestion(types: true)
+        try await waitUntil { rig.typed == "demo" }
+    }
+
     // MARK: Whose field it is
+
+    @Test func theFieldIsReadLast() async throws {
+        let rig = try await rig(ssh: true), mac = try #require(rig.mac)
+        defer { rig.model.disconnect() }
+        try await open(rig)
+        rig.line.onLoss.withLock { $0 = { mac.change { $0.fieldOwner = 502 } } }
+        rig.line.lostMaps.withLock { $0 = 1 }
+        try await submitted(rig)
+        #expect(rig.typed.isEmpty && rig.model.banner?.title == "Password Not Typed")
+    }
 
     /// The Mac tells which process has the password field.
     @Test(arguments: ["entry", "offer", "menu"], [("same", false), ("changed", false), ("same", true), ("changed", true)])

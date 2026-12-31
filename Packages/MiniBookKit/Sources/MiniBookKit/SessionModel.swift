@@ -218,8 +218,8 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var entryTarget: PasswordTarget?
     /// When keys go to the desktop again after the person has put the password field away.
     @ObservationIgnored private var keysReturn = 0.0
-    /// What the Mac had said when ``SessionUIState/asksBeforeLoginPassword`` began.
-    @ObservationIgnored private var lockBeforeQuestion: ScreenLock?
+    /// Where the keyboard was when ``SessionUIState/asksBeforeLoginPassword`` began, and when that was.
+    @ObservationIgnored private var question: (place: FieldPlace?, start: TimeInterval)?
     /// What a password is meant for, as far as it is known when the person asks for it.
     private struct PasswordTarget {
         /// `nil` where the remote machine tells of no password field: that is for the person to know.
@@ -228,8 +228,8 @@ public final class SessionModel: Identifiable {
         var changes: Int
         /// ``secureInputNotices`` then.
         var notices: Int
-        /// What the Mac said before the person was asked, if they were.
-        var lockBefore: ScreenLock?
+        /// The same before the person was asked, if they were.
+        var before: FieldPlace?
         /// Where the keyboard was, as far as the Mac can be asked.
         var place: Task<FieldPlace, Never>?
     }
@@ -238,6 +238,18 @@ public final class SessionModel: Identifiable {
         var lock: ScreenLock?, app: MacState.App.ID?
         /// The process whose password field was open.
         var field: Int?
+
+        func fits(_ lock: ScreenLock?) -> Bool { self.lock == nil || lock == nil || self.lock == lock }
+
+        /// Whether nothing known both times has changed.
+        func fits(_ other: FieldPlace?) -> Bool {
+            guard let other, fits(other.lock) else { return other == nil }
+            return (lock == nil || other.lock == nil || field == other.field) && (app == nil || other.app == nil || app == other.app)
+        }
+
+        func completed(by other: FieldPlace?) -> FieldPlace {
+            FieldPlace(lock: lock ?? other?.lock, app: app ?? other?.app, field: lock == nil ? other?.field : field)
+        }
     }
     /// Only a password delivered for what the remote machine is asking for needs the Return reminder.
     public private(set) var isReturnAwaited = false
@@ -3300,20 +3312,27 @@ public final class SessionModel: Identifiable {
     /// only a lock screen that has gone counts.
     private func isTheSame(_ place: FieldPlace?, _ reason: UnlockOffer.Reason?, console: MacConsole.Answer?, turn: PasswordTurn) async -> Bool {
         let lock = console?.lock
-        guard let before = place?.lock else { return reason != .lockScreen || lock != .unlocked && lock != .field }
+        guard let before = place?.lock else {
+            guard reason != .lockScreen || lock != .unlocked && lock != .field else { return false }
+            return await isInFront(place, console: console, turn: turn)
+        }
         guard let lock else { return before.isLocked }
         guard before.isLocked == lock.isLocked, (before == .elsewhere) == (lock == .elsewhere) else { return false }
         guard before != .field || lock == .field else { return false }
         return await isInFront(place, console: console, turn: turn)
     }
 
-    /// Whether the password field and the app in front are still the same. The Mac is asked at most twice.
+    /// Whether the password field and the app in front are still the same. The Mac is asked at most twice, and for its
+    /// field last.
     private func isInFront(_ place: FieldPlace?, console: MacConsole.Answer?, turn: PasswordTurn) async -> Bool {
         guard let place, let console, !console.lock.isLocked else { return true }
         if place.lock != nil, place.field != console.field { return false }
         guard console.lock != .elsewhere, let app = place.app else { return true }
+        let user = prompts.loginUsername
         for _ in 0..<2 {
-            if let front = await macDesk.front(within: Self.lockPatience, while: { self.loginPasswordTurn == turn }) { return front.app == app }
+            guard let front = await macDesk.front(within: Self.lockPatience, while: { self.loginPasswordTurn == turn }) else { continue }
+            guard front.app == app else { return false }
+            if let last = await macDesk.console(for: user, within: Self.lockPatience) { return last == console }
         }
         return false
     }
@@ -5408,8 +5427,10 @@ public final class SessionModel: Identifiable {
         }
         guard hasLoginPassword, loginPasswordTurn == nil, makeWayForPassword() else { return }
         let target = passwordTarget()
-        guard target.reason == nil, desktopKind == .mac else { return typeLoginPassword(for: target) }
-        guard let place = target.place else { return askBeforeLoginPassword(lock: nil) }
+        guard target.reason != .lockScreen, desktopKind == .mac else { return typeLoginPassword(for: target) }
+        guard let place = target.place else {
+            return target.reason == nil ? askBeforeLoginPassword(at: nil) : typeLoginPassword(for: target)
+        }
         guard let turn = beginLoginPassword(from: .loginPassword) else { return }
         isWaitingToTypePassword = true
         Task { [weak self] in
@@ -5417,25 +5438,31 @@ public final class SessionModel: Identifiable {
             defer { self?.endLoginPassword(turn) }
             guard let self, self.loginPasswordTurn == turn, self.acceptsInput, !self.isInBackground else { return }
             self.endLoginPassword(turn)
-            guard self.isStillAsked(target) else { return self.showNotTyped(for: nil) }
-            let isHidden = found.field != nil || found.lock?.isLocked == true || self.passwordRequest != nil
-            if isHidden { self.typeLoginPassword(for: target) } else { self.askBeforeLoginPassword(lock: found.lock) }
+            guard self.isStillAsked(target) else { return self.showNotTyped(for: target.reason) }
+            let isKnown = switch found.lock {
+            case .field, .locked, .asking: true
+            case .unlocked: false
+            // What the computer reports by itself counts then.
+            case .elsewhere, nil: self.passwordRequest != nil
+            }
+            if isKnown { self.typeLoginPassword(for: target) } else { self.askBeforeLoginPassword(at: found) }
         }
     }
 
-    private func askBeforeLoginPassword(lock: ScreenLock?) {
+    private func askBeforeLoginPassword(at place: FieldPlace?) {
         guard !isPasteOnItsWay else { return showWaitingForText() }
         guard uiState.presentedTool == nil, !uiState.isFilesPresented, !uiState.isPasswordEntryPresented, prompts.pending == nil else { return }
         controls.dropMore()
         cancelDictation()
         releaseAllInput()
-        lockBeforeQuestion = lock
+        question = (place, dependencies.clock.uptime)
         uiState.asksBeforeLoginPassword = true
     }
 
     private func closeLoginPasswordQuestion() {
         guard uiState.asksBeforeLoginPassword else { return }
         uiState.asksBeforeLoginPassword = false
+        question = nil
         keysReturn = dependencies.clock.uptime + Self.keysOnTheirWay
     }
 
@@ -5446,13 +5473,17 @@ public final class SessionModel: Identifiable {
         showNotTyped(for: nil)
     }
 
+    /// How long the question is up before it takes a yes, in seconds.
+    static let questionPatience = 0.5
+
     /// The answer to ``SessionUIState/asksBeforeLoginPassword``. What is known now is compared again before typing.
     public func answerLoginPasswordQuestion(types: Bool) {
-        guard uiState.asksBeforeLoginPassword else { return }
+        guard uiState.asksBeforeLoginPassword, let question else { return }
+        if types, dependencies.clock.uptime - question.start < Self.questionPatience { return }
         closeLoginPasswordQuestion()
         guard types, hasLoginPassword, loginPasswordTurn == nil, makeWayForPassword() else { return }
         var target = passwordTarget()
-        target.lockBefore = lockBeforeQuestion
+        target.before = question.place
         typeLoginPassword(for: target)
     }
 
@@ -5480,12 +5511,12 @@ public final class SessionModel: Identifiable {
                 return
             }
             if self.canAskWhetherLocked {
-                let place = await target.place?.value
+                let now = await target.place?.value, place = target.before?.completed(by: now) ?? now
                 let console = await self.readyLockScreen(as: user, for: turn)
                 isTheSame = await self.isTheSame(place, target.reason, console: console, turn: turn)
+                if let before = target.before { isTheSame = isTheSame && before.fits(now) && before.fits(console?.lock) }
                 // SSH may have told of the lock.
                 hasSaidSo = console != nil && (wasLocked || place?.lock?.isLocked == true)
-                if let before = target.lockBefore, let console, console.lock != before { isTheSame = false }
             } else {
                 _ = await self.readyLockScreenUnasked(for: turn)
             }
@@ -5772,6 +5803,7 @@ public final class SessionModel: Identifiable {
     /// SSH and keystrokes travel separately. Never replay a command after waiting for text:
     /// it could act on a different window.
     private func canChangeWindows() -> Bool {
+        guard !uiState.asksBeforeLoginPassword else { return false }
         let message: String?
         switch dictationPhase {
         case .starting, .listening:

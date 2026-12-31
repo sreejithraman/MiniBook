@@ -148,7 +148,7 @@ struct RemoteDisplayStage: View {
                         .accessibilityElement()
                         .accessibilityLabel("Desktop")
                         .accessibilityIdentifier("remote-picture")
-                        .accessibilityHidden(false)
+                        .accessibilityHidden(session.uiState.asksBeforeLoginPassword)
                         .allowsHitTesting(false)
                         .position(x: picture.midX, y: picture.midY)
                         .environment(\.layoutDirection, .leftToRight)
