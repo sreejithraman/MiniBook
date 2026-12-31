@@ -56,6 +56,17 @@ import Testing
         #expect(try Self.lock([other, Self.session(["CGSSessionScreenIsLocked": true, "kCGSSessionOnConsoleKey": false])]) == .elsewhere)
     }
 
+    /// Of this user's own session.
+    @Test func theProcessWithThePasswordFieldIsKnown() throws {
+        func field(_ sessions: [[String: Any]]) throws -> Int? {
+            MacConsole.answer(for: "demo", from: try PropertyListSerialization.data(fromPropertyList: sessions, format: .xml, options: 0))?.field
+        }
+        let other = Self.session(["kCGSSessionUserNameKey": "someone", "kCGSessionLongUserNameKey": "Someone", "kCGSSessionSecureInputPID": 7])
+        #expect(try field([Self.session(["kCGSSessionSecureInputPID": 501])]) == 501)
+        #expect(try field([Self.session()]) == nil && field([other]) == nil)
+        #expect(try field([other, Self.session(["kCGSSessionOnConsoleKey": false, "kCGSSessionSecureInputPID": 501])]) == 501)
+    }
+
     @Test func whateverIsNotClearSaysNothing() throws {
         let locked = Self.session(["CGSSessionScreenIsLocked": true])
         #expect(try Self.lock([locked], for: "") == nil)
@@ -247,7 +258,7 @@ import Testing
 
     /// The script is one single-quoted argument, so nothing in it may end the quotes.
     @Test func commandsAreOneArgumentForAnyShell() {
-        let commands: [MacCommand] = [.look, .activate("com.apple.mail"), .hide("com.apple.mail"), .quit("com.apple.mail"), .sleep, .icons(["com.apple.mail", "com.apple.finder"]), .steps, .console]
+        let commands: [MacCommand] = [.look, .activate("com.apple.mail"), .hide("com.apple.mail"), .quit("com.apple.mail"), .sleep, .icons(["com.apple.mail", "com.apple.finder"]), .steps, .console, .consoleAndLook]
         for command in commands {
             #expect(command.commandLine.hasPrefix("exec sh -c '") && command.commandLine.hasSuffix("'"))
             #expect(command.commandLine.count { $0 == "'" } == 2)
@@ -1199,6 +1210,9 @@ import Testing
         #expect(model.frontApp?.id == front && model.banner?.title == "Waiting for Text")
         if cancelled { model.pressKey(.tab) }
         hold.withLock { $0 = false }
+        try await waitUntil { !model.isAnsweringUnlockOffer }
+        try await Task.sleep(for: .seconds(SessionModel.questionPatience))
+        model.answerLoginPasswordQuestion(types: true)
         try await waitUntil { !model.isAnsweringUnlockOffer }
         _ = await model.macDesk.look()
         #expect(!scripted.current.asked.contains(command))

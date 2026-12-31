@@ -492,6 +492,13 @@ extension XCUIApplication {
         return true
     }
 
+    /// Yes to the question before Login Password, which it takes after a moment.
+    func typeLoginPassword() {
+        let type = buttons["login-password-type"].waitToExist()
+        Thread.sleep(forTimeInterval: 0.6)
+        type.tap()
+    }
+
     /// Closes More with its button, and Paste's menu with a tap beside it, which does nothing else.
     func closeMore() {
         let more = element("more-panel")
@@ -501,7 +508,7 @@ extension XCUIApplication {
             return
         }
         let isBarAtBottom = element("control-strip").frame.midY > windowFrame.midY
-        coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: isBarAtBottom ? 0.2 : 0.9)).tap()
+        remoteDisplay.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: isBarAtBottom ? 0.2 : 0.9)).tap()
         XCTAssertTrue(pasteItem(.other).waitForNonExistence(timeout: 5))
     }
 

@@ -479,6 +479,10 @@ public final class SessionUIState {
     public internal(set) var isPasswordEntryPresented = false
     /// It takes no password any more, but still has the keyboard, until the person puts it away.
     public internal(set) var passwordEntryStop: PasswordEntryStop?
+    /// Whether to type the computer's own password is asked first. Keys go nowhere meanwhile.
+    public internal(set) var asksBeforeLoginPassword = false
+    /// Something on this device has the keys.
+    var keepsKeysHere: Bool { isPasswordEntryPresented || asksBeforeLoginPassword }
 
     init(preferences: SessionPreferences) {
         inputMode = preferences.inputMode

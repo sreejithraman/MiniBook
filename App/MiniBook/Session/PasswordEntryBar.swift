@@ -145,15 +145,27 @@ struct PasswordEntryBar: View {
 }
 
 /// Has the keyboard and lets go of everything typed. It stays up on the screen as for the password field before it.
-private struct KeySink: UIViewRepresentable {
+struct KeySink: UIViewRepresentable {
+    /// Otherwise the keyboard stays as it was, and none comes up.
+    var isForPassword = true
+    var showsKeyboard = true
     let onEscape: () -> Void
 
-    func makeUIView(context: Context) -> SinkView { SinkView() }
+    func makeUIView(context: Context) -> SinkView {
+        let view = SinkView()
+        view.isSecureTextEntry = isForPassword
+        view.returnKeyType = isForPassword ? .send : .default
+        view.showsKeyboard = showsKeyboard
+        return view
+    }
     func updateUIView(_ view: SinkView, context: Context) { view.onEscape = onEscape }
 
     final class SinkView: UIView, UIKeyInput {
         var onEscape: () -> Void = {}
         let hasText = false
+        var showsKeyboard = true
+        private let emptyInputView = UIView(frame: .zero)
+        override var inputView: UIView? { showsKeyboard ? nil : emptyInputView }
         // As the password field's keyboard, which must not change under the fingers.
         var isSecureTextEntry = true
         var autocorrectionType: UITextAutocorrectionType = .no

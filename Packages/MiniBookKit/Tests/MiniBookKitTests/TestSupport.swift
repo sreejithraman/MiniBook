@@ -390,6 +390,16 @@ extension SessionModel {
     }
 }
 
+extension SessionModel {
+    /// Login Password from the Paste menu, and yes if it is asked first.
+    func pasteLoginPasswordKnowingly() async throws {
+        pasteLoginPassword()
+        guard uiState.asksBeforeLoginPassword else { return }
+        try await Task.sleep(for: .seconds(Self.questionPatience))
+        answerLoginPasswordQuestion(types: true)
+    }
+}
+
 /// Lets what the app has under way get done, before a test looks for what should not have come of it.
 func settle() async throws { try await TurnClock().sleep(for: .milliseconds(100)) }
 

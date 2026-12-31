@@ -692,6 +692,8 @@
     "Two fingers to scroll" : {},
     "Type" : {},
     "Type or dictate…" : {},
+    "Type Password" : {},
+    "Type the Password on “%@”?" : {},
     "Types the password for “%@”." : {},
     "Typing" : {},
     "Typing the last words…" : {},
@@ -750,6 +752,7 @@
     "“%@” couldn’t be read." : {},
     "“%@” doesn’t answer over SSH, so it’s probably turned off there. MiniBook can open a terminal and enter Omarchy’s own command to turn it on:" : {},
     "“%@” doesn’t know this iPhone yet. MiniBook can make a key for it, then open a terminal there to add the key. If its screen is locked, unlock it first." : {},
+    "“%@” hasn’t reported that a password field is selected. In any other field, the password will be visible." : {},
     "“%@” isn’t available on “%@”." : {}
   },
   "version" : "1.0"

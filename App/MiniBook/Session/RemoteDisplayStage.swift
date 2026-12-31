@@ -131,7 +131,7 @@ struct RemoteDisplayStage: View {
                     session: session,
                     surface: .stage,
                     takesKeyboard: session.phase == .connected && !session.isShowingEarlierPicture && session.prompts.pending == nil
-                        && !session.uiState.isPasswordEntryPresented && session.uiState.presentedTool == nil
+                        && !session.uiState.isPasswordEntryPresented && !session.uiState.asksBeforeLoginPassword && session.uiState.presentedTool == nil
                         && !session.uiState.isFilesPresented,
                     showsKeyboard: session.uiState.isKeyboardRequested,
                     accessibilityLabel: String(localized: "Remote Display, \(session.selectedDisplay?.name ?? session.title)"),
@@ -148,7 +148,7 @@ struct RemoteDisplayStage: View {
                         .accessibilityElement()
                         .accessibilityLabel("Desktop")
                         .accessibilityIdentifier("remote-picture")
-                        .accessibilityHidden(false)
+                        .accessibilityHidden(session.uiState.asksBeforeLoginPassword)
                         .allowsHitTesting(false)
                         .position(x: picture.midX, y: picture.midY)
                         .environment(\.layoutDirection, .leftToRight)

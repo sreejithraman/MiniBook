@@ -114,7 +114,7 @@ struct MiniBookCommands: Commands {
                     ForEach(groups[index], id: \.self) { sessionItem($0) }
                 }
             }
-            .disabled(session == nil || session?.uiState.presentedTool != nil)
+            .disabled(session == nil || session?.uiState.presentedTool != nil || session?.uiState.asksBeforeLoginPassword == true)
         }
         // For keys iPadOS keeps for itself (⌘Tab, ⌘Space, ⌘H, Globe) or when no keyboard is
         // attached. No shortcuts here: with a keyboard, the real combination goes to the computer.
@@ -138,7 +138,7 @@ struct MiniBookCommands: Commands {
                 }
             }
             }
-            .disabled(session == nil || session?.acceptsInput != true || session?.uiState.presentedTool != nil)
+            .disabled(session == nil || session?.acceptsInput != true || session?.uiState.presentedTool != nil || session?.uiState.asksBeforeLoginPassword == true)
         }
         CommandGroup(replacing: .help) {
             Button(SessionCommand.gestureGuide.title) { session?.run(.gestureGuide) }

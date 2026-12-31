@@ -3,6 +3,7 @@
 
 import Foundation
 import RemoteDesktopCore
+import RemoteDesktopInteraction
 import RemoteDesktopSimulated
 import Synchronization
 import Testing
@@ -12,7 +13,37 @@ import Testing
 /// or nowhere, and Return is never pressed.
 @MainActor
 @Suite(.timeLimit(.minutes(10))) struct PasswordChoiceTests {
-    private final class Line: Sendable { let isSilent = Mutex(false) }
+    private final class Line: Sendable {
+        let isSilent = Mutex(false), lostMaps = Mutex(0), onLoss = Mutex<(@Sendable () -> Void)?>(nil), onAsk = Mutex<(@Sendable (String) -> Void)?>(nil)
+        /// What of the last answer before typing is lost instead, and how often.
+        let cut = Mutex((part: "", times: 0))
+
+        func cut(_ answer: Data, to command: String) -> Data {
+            guard command == MacCommand.consoleAndLook.commandLine else { return answer }
+            let part = cut.withLock { cut in
+                defer { cut.times = max(0, cut.times - 1) }
+                return cut.times > 0 ? cut.part : ""
+            }
+            let text = String(decoding: answer, as: UTF8.self)
+            return switch part {
+            case "all": Data()
+            case "the console": Data(text.replacing("</plist>", with: "").utf8)
+            case "the app": Data(text.replacing("(in front)", with: "").utf8)
+            default: answer
+            }
+        }
+
+        func loses(_ command: String) -> Bool {
+            if isSilent.withLock({ $0 }) { return true }
+            onAsk.withLock { $0 }?(command)
+            guard command == MacCommand.map(everySpace: false).commandLine else { return false }
+            return lostMaps.withLock { left in
+                defer { left = max(0, left - 1) }
+                if left > 0 { onLoss.withLock { $0 }?() }
+                return left > 0
+            }
+        }
+    }
 
     /// Answers when the test says.
     private final class HeldOwner: Sendable {
@@ -52,7 +83,7 @@ import Testing
         var connector: ScriptedSSHConnector?
         if ssh {
             var server = ScriptedSSHConnector.Server()
-            server.shell = { line.isSilent.withLock { $0 } ? Data() : mac.run($0) }
+            server.shell = { line.loses($0) ? Data() : line.cut(mac.run($0), to: $0) }
             let scripted = ScriptedSSHConnector(server)
             connector = scripted
             fixture.ssh = SSHServices(connector: scripted, hostKeys: InMemoryKnownHostsStore(), keys: SSHKeyStore(secrets: fixture.secrets))
@@ -296,6 +327,16 @@ import Testing
         #expect(model.banner?.title == (changed == "nothing" ? nil : "Password Not Typed"))
     }
 
+    /// Yes if it is asked first.
+    private func chooseFromMenu(_ model: SessionModel) async throws {
+        let isAsked = model.unlockOffer == nil
+        model.pasteLoginPassword()
+        guard isAsked else { return }
+        try await waitUntil { model.uiState.asksBeforeLoginPassword }
+        try await Task.sleep(for: .seconds(SessionModel.questionPatience))
+        model.answerLoginPasswordQuestion(types: true)
+    }
+
     /// Chooses the password, and makes `change` before the check.
     private func choose(_ rig: Rig, _ owner: HeldOwner, fromMenu: Bool, change: () -> Void) async throws {
         let model = rig.model
@@ -303,7 +344,7 @@ import Testing
         model.prompts.lockProtectedSecrets()
         owner.agrees.withLock { $0 = false }
         owner.isAsked.withLock { $0 = false }
-        if fromMenu { model.pasteLoginPassword() } else { model.answerUnlockOffer() }
+        if fromMenu { try await chooseFromMenu(model) } else { model.answerUnlockOffer() }
         try await waitUntil { owner.isAsked.withLock { $0 } }
         // Time for the Mac's own answers.
         try await Task.sleep(for: .milliseconds(400))
@@ -312,6 +353,24 @@ import Testing
         owner.agrees.withLock { $0 = true }
         try await waitUntil { !model.isAnsweringUnlockOffer }
         try await Task.sleep(for: .milliseconds(200))
+    }
+
+    /// Heard before the password is sent, or only as it is.
+    @Test(arguments: [false, true]) func anotherUsersScreenIsReported(isHeardFirst: Bool) async throws {
+        let owner = HeldOwner(), rig = try await rig(ssh: true, owner: owner, asks: .remoteScreenLocked(true)), model = rig.model, mac = try #require(rig.mac)
+        defer { model.disconnect() }
+        try await waitUntil { model.isLockedAtItsScreen }
+        model.prompts.lockProtectedSecrets()
+        owner.agrees.withLock { $0 = false }
+        owner.isAsked.withLock { $0 = false }
+        model.answerUnlockOffer()
+        try await waitUntil { owner.isAsked.withLock { $0 } }
+        mac.change { $0.user = "someone" }
+        if isHeardFirst { try await waitUntil { !model.isLockedAtItsScreen } }
+        owner.agrees.withLock { $0 = true }
+        try await waitUntil { !model.isAnsweringUnlockOffer }
+        #expect(rig.typed.isEmpty && rig.returns == 0)
+        #expect(model.unlockOffer == nil && model.banner?.title == "Password Not Typed")
     }
 
     /// What the Mac hasn't said yet as the password is sent.
@@ -363,6 +422,286 @@ import Testing
         try await submitted(rig)
         #expect(rig.typed == (changed == "nothing" ? "another" : "") && rig.returns == 0)
         #expect(model.banner?.title == (changed == "nothing" ? nil : "Password Not Typed"))
+    }
+
+    // MARK: Asking first
+
+    /// Login Password from the menu, up to the question.
+    private func asked(_ rig: Rig) async throws {
+        rig.model.pasteLoginPassword()
+        try await waitUntil { rig.model.uiState.asksBeforeLoginPassword }
+        #expect(!rig.model.isAnsweringUnlockOffer && !rig.model.isWaitingToTypePassword)
+        try await Task.sleep(for: .seconds(SessionModel.questionPatience))
+    }
+
+    /// Whether the Mac can't be asked, says that no password field is open, or doesn't answer.
+    @Test(arguments: ["without SSH", "no field", "silent", "another user"], [false, true])
+    func whereNoPasswordFieldIsKnownThePersonIsAskedFirst(what: String, types: Bool) async throws {
+        let rig = try await rig(ssh: what != "without SSH", asks: nil), model = rig.model
+        defer { model.disconnect() }
+        rig.mac?.change {
+            $0.asksForPassword = false
+            if what == "another user" { $0.user = "someone" }
+        }
+        rig.line.isSilent.withLock { $0 = what == "silent" }
+        try await asked(rig)
+        rig.line.isSilent.withLock { $0 = false }
+        let count = rig.session.receivedInput.count
+        model.pressKey(.returnOrEnter)
+        model.insertText("\n")
+        model.keyDown(.returnOrEnter, source: .hardware)
+        model.keyUp(.returnOrEnter, source: .hardware)
+        #expect(!model.perform(ShortcutCatalog.spotlight))
+        model.pasteLoginPassword()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(model.uiState.asksBeforeLoginPassword && model.holdsKeysBack && rig.session.receivedInput.count == count)
+        model.answerLoginPasswordQuestion(types: types)
+        #expect(!model.uiState.asksBeforeLoginPassword && model.holdsKeysBack)
+        try await waitUntil { types ? !rig.typed.isEmpty : !model.holdsKeysBack }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(rig.typed == (types ? "demo" : "") && rig.returns == 0 && model.banner == nil)
+        model.answerLoginPasswordQuestion(types: true)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(rig.typed == (types ? "demo" : ""), "answered once")
+    }
+
+    /// Whichever way the Mac says it.
+    @Test(arguments: ["its field", "its field over SSH", "its lock over SSH"]) func aKnownPlaceIsNotAskedAbout(what: String) async throws {
+        let rig = try await rig(ssh: what != "its field", asks: what == "its field" ? .remoteSecureInput(true) : nil), model = rig.model
+        defer { model.disconnect() }
+        rig.mac?.change { if what == "its lock over SSH" { $0.isLocked = true } else { $0.asksForPassword = true } }
+        model.pasteLoginPassword()
+        try await waitUntil { !model.isAnsweringUnlockOffer }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(rig.typed == "demo" && rig.returns == 0 && !model.uiState.asksBeforeLoginPassword)
+    }
+
+    @Test(arguments: [SessionNotice.remoteSecureInput(true), .remoteScreenLocked(true)], [false, true])
+    func aQuestionGoesWhenTheMacReportsSomethingElse(notice: SessionNotice, ssh: Bool) async throws {
+        let rig = try await rig(ssh: ssh, asks: nil), model = rig.model
+        defer { model.disconnect() }
+        try await asked(rig)
+        rig.session.simulateNotice(notice)
+        try await waitUntil { !model.uiState.asksBeforeLoginPassword }
+        #expect(model.banner?.title == "Password Not Typed" && model.holdsKeysBack)
+        model.answerLoginPasswordQuestion(types: true)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(rig.typed.isEmpty)
+    }
+
+    @Test(arguments: ["the field", "the app in front"]) func anAnswerIsOnlyForWhatWasAsked(changed: String) async throws {
+        let rig = try await rig(ssh: true, asks: nil), model = rig.model
+        defer { model.disconnect() }
+        rig.mac?.change { $0.asksForPassword = false }
+        try await asked(rig)
+        rig.mac?.change { if changed == "the field" { $0.asksForPassword = true } else { $0.front = "com.apple.mail" } }
+        model.answerLoginPasswordQuestion(types: true)
+        try await waitUntil { model.banner != nil }
+        #expect(rig.typed.isEmpty && model.banner?.title == "Password Not Typed")
+    }
+
+    @Test func aQuestionGoesWithTheConnection() async throws {
+        let rig = try await rig(ssh: false, asks: nil), model = rig.model
+        defer { model.disconnect() }
+        try await asked(rig)
+        rig.session.simulateDisconnect(.connectionLost(detail: ""))
+        try await waitUntil { !model.uiState.asksBeforeLoginPassword }
+        try await waitUntil { rig.fixture.backend.sessions.count == 2 && model.acceptsInput }
+        model.answerLoginPasswordQuestion(types: true)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(rig.fixture.backend.sessions[1].receivedInput.isEmpty)
+    }
+
+    @Test func aQuestionTakesAYesAfterAMoment() async throws {
+        let rig = try await rig(ssh: false, asks: nil), model = rig.model
+        defer { model.disconnect() }
+        model.pasteLoginPassword()
+        model.answerLoginPasswordQuestion(types: true)
+        #expect(model.uiState.asksBeforeLoginPassword)
+        model.answerLoginPasswordQuestion(types: false)
+        #expect(!model.uiState.asksBeforeLoginPassword, "no is taken at once")
+        try await asked(rig)
+        model.answerLoginPasswordQuestion(types: true)
+        try await waitUntil { rig.typed == "demo" }
+    }
+
+    @Test(arguments: ["touch", "trackpad", "mouse", "pencil"])
+    func theDesktopTakesClicksAMomentAfterAQuestionEndsByItself(with input: String) async throws {
+        let rig = try await rig(ssh: false, asks: nil), model = rig.model
+        defer { model.disconnect() }
+        model.stageLayoutChanged(size: CGSize(width: 800, height: 600), safeArea: .zero, deviceScale: 2)
+        let place = ViewPoint(x: 400, y: 300)
+        var presses: Int { rig.session.receivedInput.count { if case .pointer(let event) = $0 { !event.buttons.isEmpty } else { false } } }
+        func send(_ phase: TouchSample.Phase, _ time: Double) {
+            let sample = TouchSample(id: 7, phase: phase, location: place, timestamp: time)
+            switch input {
+            case "mouse": model.pointerButtons(phase == .ended ? [] : .primary, at: place)
+            case "pencil": model.pencil(sample)
+            default: model.handleTouches([sample], on: input == "touch" ? .stage : .deck, hitTested: input == "trackpad")
+            }
+        }
+        func tap(_ time: Double) { send(.began, time); send(.ended, time + 0.05) }
+        try await asked(rig)
+        model.answerLoginPasswordQuestion(types: false)
+        tap(1)
+        try await waitUntil { presses > 0 }
+        try await Task.sleep(for: .milliseconds(600))
+
+        try await asked(rig)
+        rig.session.simulateNotice(.remoteSecureInput(true))
+        try await waitUntil { !model.uiState.asksBeforeLoginPassword }
+        let before = presses
+        tap(10)
+        send(.began, 10.2)
+        #expect(model.holdsKeysBack, "still that moment")
+        try await waitUntil { !model.holdsKeysBack }
+        // Down since then, it is left out until it is lifted.
+        send(.moved, 10.9)
+        send(.ended, 11)
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(presses == before)
+        tap(20)
+        try await waitUntil { presses > before }
+        try await waitUntil { if case .pointer(let last) = rig.session.receivedInput.last(where: { if case .pointer = $0 { true } else { false } }) { last.buttons.isEmpty } else { false } }
+    }
+
+    @Test func appsStayAsTheyAreDuringAQuestion() async throws {
+        let rig = try await rig(ssh: true, asks: nil), model = rig.model, mac = try #require(rig.mac)
+        defer { model.disconnect() }
+        mac.change { $0.asksForPassword = false }
+        model.macDesk.beginWatching()
+        defer { model.macDesk.endWatching() }
+        try await waitUntil { model.frontApp != nil }
+        let front = try #require(model.frontApp?.id), hide = MacCommand.hide(front).commandLine
+        try await asked(rig)
+        #expect(model.run(.remoteAction(.missionControl)) == .disabled)
+        model.hideApp(front)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!mac.current.asked.contains(hide) && model.uiState.asksBeforeLoginPassword)
+        model.answerLoginPasswordQuestion(types: false)
+        #expect(model.run(.remoteAction(.missionControl)) == .done)
+    }
+
+    /// Without SSH the Mac's report counts.
+    @Test(arguments: [false, true]) func aReportedFieldIsLookedForOverSSH(ssh: Bool) async throws {
+        let rig = try await rig(ssh: ssh), model = rig.model
+        defer { model.disconnect() }
+        rig.mac?.change { $0.asksForPassword = false }
+        model.pasteLoginPassword()
+        try await waitUntil { ssh ? model.uiState.asksBeforeLoginPassword : rig.typed == "demo" }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(rig.typed == (ssh ? "" : "demo") && model.uiState.asksBeforeLoginPassword == ssh)
+    }
+
+    @Test func aFieldInASecondSessionIsAskedAbout() async throws {
+        let rig = try await rig(ssh: true, asks: nil), model = rig.model
+        defer { model.disconnect() }
+        rig.mac?.change { ($0.user, $0.asksForPassword, $0.behind) = ("someone", false, ("demo", 501)) }
+        try await asked(rig)
+        #expect(rig.typed.isEmpty)
+        model.answerLoginPasswordQuestion(types: true)
+        try await waitUntil { rig.typed == "demo" }
+    }
+
+    // MARK: Whose field it is
+
+    @Test func theFieldIsReadLast() async throws {
+        let rig = try await rig(ssh: true), mac = try #require(rig.mac)
+        defer { rig.model.disconnect() }
+        try await open(rig)
+        rig.line.onLoss.withLock { $0 = { mac.change { $0.fieldOwner = 502 } } }
+        rig.line.lostMaps.withLock { $0 = 1 }
+        try await submitted(rig)
+        #expect(rig.typed.isEmpty && rig.model.banner?.title == "Password Not Typed")
+    }
+
+    /// The app changes just after it was asked for, before the windows are.
+    @Test(arguments: [false, true]) func theAppInFrontIsReadLast(changes: Bool) async throws {
+        let rig = try await rig(ssh: true, asks: nil), model = rig.model, mac = try #require(rig.mac)
+        defer { model.disconnect() }
+        mac.change { $0.asksForPassword = false }
+        try await asked(rig)
+        // After the yes: where it goes, then the check.
+        let map = MacCommand.map(everySpace: false).commandLine, maps = Mutex(0)
+        rig.line.onAsk.withLock { $0 = { command in
+            guard command == map, maps.withLock({ $0 += 1; return $0 }) == 2, changes else { return }
+            mac.change { $0.front = "com.apple.MobileSMS" }
+        } }
+        model.answerLoginPasswordQuestion(types: true)
+        try await waitUntil { !model.isAnsweringUnlockOffer }
+        #expect(maps.withLock { $0 } == 2 && (mac.current.front == "com.apple.MobileSMS") == changes)
+        #expect(rig.typed == (changes ? "" : "demo") && model.banner?.title == (changes ? "Password Not Typed" : nil))
+    }
+
+    /// Without an answer over SSH at first.
+    @Test func aReportedFieldIsLookedForAgainBeforeTyping() async throws {
+        let owner = HeldOwner(), rig = try await rig(ssh: true, owner: owner), model = rig.model
+        defer { model.disconnect() }
+        rig.mac?.change { $0.asksForPassword = false }
+        rig.line.isSilent.withLock { $0 = true }
+        model.prompts.lockProtectedSecrets()
+        owner.agrees.withLock { $0 = false }
+        owner.isAsked.withLock { $0 = false }
+        model.pasteLoginPassword()
+        try await waitUntil { owner.isAsked.withLock { $0 } }
+        rig.line.isSilent.withLock { $0 = false }
+        owner.agrees.withLock { $0 = true }
+        try await waitUntil { !model.isAnsweringUnlockOffer }
+        #expect(rig.typed.isEmpty && model.banner?.title == "Password Not Typed")
+    }
+
+    /// The Mac tells which process has the password field.
+    @Test(arguments: ["entry", "offer", "menu"], [("same", false), ("changed", false), ("same", true), ("changed", true)])
+    func theFieldIsCheckedAgainBeforeTyping(way: String, _ field: (state: String, inSecondSession: Bool)) async throws {
+        let isBehind = field.inSecondSession, changes = field.state == "changed"
+        let owner = HeldOwner(), rig = try await rig(ssh: true, owner: owner), model = rig.model, mac = try #require(rig.mac)
+        defer { model.disconnect() }
+        if isBehind {
+            mac.change { ($0.user, $0.behind) = ("someone", ("demo", 501)) }
+        } else {
+            mac.change { ($0.front, $0.fieldOwner) = (nil, 501) }
+        }
+        func change() {
+            guard changes else { return }
+            mac.change { if isBehind { $0.behind?.fieldOwner = 502 } else { $0.fieldOwner = 502 } }
+        }
+        if way == "entry" {
+            model.setPasswordEntryPresented(true)
+            try await Task.sleep(for: .milliseconds(400))
+            change()
+            try await submitted(rig)
+        } else {
+            try await choose(rig, owner, fromMenu: way == "menu", change: change)
+        }
+        #expect(rig.typed == (changes ? "" : way == "entry" ? "another" : "demo") && rig.returns == 0)
+        #expect(model.banner?.title == (changes ? "Password Not Typed" : nil))
+    }
+
+    @Test(arguments: ["the windows", "all", "the console", "the app"], [1, 2])
+    func theAppInFrontIsAskedForOnceMore(without part: String, lost: Int) async throws {
+        let rig = try await rig(ssh: true), model = rig.model
+        defer { model.disconnect() }
+        try await open(rig)
+        if part == "the windows" { rig.line.lostMaps.withLock { $0 = lost } } else { rig.line.cut.withLock { $0 = (part, lost) } }
+        try await submitted(rig)
+        #expect(rig.line.cut.withLock { $0.times } == 0)
+        #expect(rig.typed == (lost == 1 ? "another" : "") && model.banner?.title == (lost == 1 ? nil : "Password Not Typed"))
+    }
+
+    @Test(arguments: [SessionNotice?.none, .remoteSecureInput(true), .remoteScreenLocked(true)])
+    func anEntryIsRefusedDuringAPaste(asks: SessionNotice?) async throws {
+        let rig = try await rig(ssh: false, asks: asks), model = rig.model
+        defer { model.disconnect() }
+        let sync = HeldClipboard(succeeds: true)
+        model.clipboard.connected(sync, isEncrypted: true)
+        model.paste("first", changeCount: nil)
+        try await waitUntil { sync.isHoldingASend }
+        try await open(rig)
+        model.submitPasswordEntry("another")
+        #expect(model.banner?.title == "Waiting for Text")
+        sync.finishSend()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(rig.typed.isEmpty)
     }
 
     /// Unlocked by somebody else while the entry is open.
