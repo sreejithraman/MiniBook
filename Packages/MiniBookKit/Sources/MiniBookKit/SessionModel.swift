@@ -4897,8 +4897,10 @@ public final class SessionModel: Identifiable {
 
     private func fillPassword(from source: PasswordTurn.Source) {
         // What it says when it is tapped is what the person agreed to, whatever happens while the owner is asked.
-        guard let offered = unlockOffer?.reason, let turn = beginLoginPassword(from: source) else { return }
-        if offered == .lockScreen { discardMarkedText() }
+        guard let offered = unlockOffer?.reason else { return }
+        // Nor is an unfinished word or a paste still on its way meant for the lock screen.
+        if offered == .lockScreen { leaveTextField() }
+        guard let turn = beginLoginPassword(from: source) else { return }
         // Of a Hyprland desktop, whose password isn't the remote desktop's.
         let desktopUser = lockedUser, user = desktopUser ?? prompts.loginUsername
         unlockAnswer = Task { [weak self] in
