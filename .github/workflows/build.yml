@@ -59,14 +59,18 @@ jobs:
       - name: Select checks for the pull request
         id: changes
         shell: bash
+        env:
+          DRAFT: ${{ github.event.pull_request.draft }}
         run: |
           scope=full
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             # The first parent of the proposed merge is the base branch.
             scope="$(.github/scripts/pr-scope.sh HEAD^1 HEAD)"
             # GitHub's record of a run names only the pull request's head. Scripts/record-local-pass.sh
-            # tests what the run does, so it reads the proposed merge here.
-            echo "::notice title=Proposed merge::$GITHUB_SHA"
+            # tests what the run does, so it reads the proposed merge here, and whether this was a draft.
+            title="Proposed merge"
+            if [[ "$DRAFT" == true ]]; then title="Proposed merge of a draft"; fi
+            echo "::notice title=$title::$GITHUB_SHA"
           fi
           echo "scope=$scope" >> "$GITHUB_OUTPUT"
 

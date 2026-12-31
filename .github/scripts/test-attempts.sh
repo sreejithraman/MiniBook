@@ -314,6 +314,9 @@ STATUSES="$(on abc "$(status failure)" "$(status success)")" early ask "$checked
 STATUSES="$(on topic "$(status success)")" early ask "$checked" "$skipped"
 unset STATUSES
 # The Mac is skipped only on that answer, which only a ready pull request asks for.
+grep -qxF '      recorded: ${{ steps.local.outputs.recorded }}' .github/workflows/build.yml
+grep -qxF '        id: local' .github/workflows/build.yml
+grep -qF 'check-local-pass.sh recorded; then echo "recorded=true" >> "$GITHUB_OUTPUT"; fi' .github/workflows/build.yml
 grep -qxF "      needs.checks.outputs.recorded != 'true' &&" .github/workflows/build.yml
 grep -qF "if: github.event_name == 'pull_request' && !github.event.pull_request.draft && steps.changes" .github/workflows/build.yml
 # What `test` makes of it, with a pass that counts. A draft skips the archive, and must fail all the same.

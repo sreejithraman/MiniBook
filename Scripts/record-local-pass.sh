@@ -48,7 +48,8 @@ check_needed() {
         || fail "a local pass would not count: $why"
 }
 
-# tested_by <run>: the proposed merge that a Build tests, or nothing if it doesn't say.
+# tested_by <run>: the proposed merge that a Build tests, and "draft" if it was one then, or nothing if it
+# doesn't say.
 tested_by() {
     local checks id notes merge=""
     # A job that isn't repeated is listed again without its notes.
@@ -56,7 +57,8 @@ tested_by() {
         | jq -r '.jobs[] | select(.name == "checks" and .conclusion == "success") | .id')" || return
     for id in $checks; do
         notes="$(gh api "$api/check-runs/$id/annotations")" || return
-        merge="$(jq -r 'map(select(.title == "Proposed merge") | .message)[0] // ""' <<<"$notes")" || return
+        merge="$(jq -r '{"Proposed merge": "", "Proposed merge of a draft": " draft"} as $titles
+            | map(select($titles[.title // ""]) | .message + $titles[.title])[0] // ""' <<<"$notes")" || return
         if [[ -n "$merge" ]]; then break; fi
     done
     echo "$merge"
@@ -77,6 +79,7 @@ find_merge() {
     read -r run attempt _ <<<"$(newest)" && [[ -n "$run" ]] || fail "pull request $number has no Build of its newest commit"
     check_needed
     commit="$(tested_by "$run")" || fail "Build $run can't be read"
+    commit="${commit% draft}"
     [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || fail "Build $run doesn't say what it tests. Wait for its checks to pass"
 
     tip="$(gh api "$api/git/ref/heads/$base" --jq .object.sha)" || fail "GitHub does not show the branch $base"
@@ -147,25 +150,42 @@ if [[ -z "$number" ]]; then
     echo "If its Build has already looked for this and isn't restarted, re-run the job Accept the iPhone UI tests there."
     exit 0
 fi
-# A re-run cancels a newer Build of the pull request, so only the newest is touched.
-read -r current attempt status <<<"$(newest)"
-[[ -n "$current" ]] || fail "GitHub does not say how Build is doing. If its job test failed, re-run that by hand"
-# Marking a draft ready starts a Build of its own, usually of the same proposed merge.
-if [[ "$current" != "$run" && "$(tested_by "$current" || true)" != "$commit" ]]; then
-    echo "The pull request has a newer Build, which this pass does not cover."
-elif [[ "$status" != completed ]]; then
-    echo "Build is still running. If GitHub finds no Mac for the archive, its job test looks for this pass."
-else
-    # A draft's Build skips the archive. Starting it again would cancel the one that marking it ready starts.
-    gate="$(gh api "$api/actions/runs/$current/attempts/$attempt/jobs?per_page=100" \
-        | jq -r 'if any(.jobs[]; .name == "archive" and .conclusion == "skipped") then "draft"
-                 else .jobs[] | select(.name == "test" and .conclusion == "failure") | .id end')"
-    if [[ "$gate" == draft ]]; then
-        echo "Mark the pull request ready for review. Unless its base branch has moved on, Build then asks GitHub for no Mac."
-    elif [[ -n "$gate" ]]; then
-        gh run rerun --job "$gate" -R "$repository"
-        echo "Started only the job test again."
-    else
-        echo "Build's job test did not fail, so nothing was started again."
-    fi
-fi
+# Runs the job test again if it failed for want of this pass. That cancels any other Build of the pull
+# request, so it must be the newest one, of the newest commit, and not a draft's, which fails regardless.
+restart_test() {
+    local wait now current attempt status tested ended
+    for wait in 5 10 15 30 0; do
+        now="$(gh api "$api/pulls/$number" --jq .head.sha)" && read -r current attempt status <<<"$(newest)" && [[ -n "$current" ]] || return
+        if [[ "$now" != "$head" ]]; then echo "The pull request has a newer commit, which this pass does not cover."; return; fi
+        tested="$(tested_by "$current")" || return
+        if [[ -z "$tested" && "$status" != completed ]]; then
+            echo "A newer Build has begun. This pass counts there if it tests the same proposed merge."
+            return
+        elif [[ "${tested% draft}" != "$commit" ]]; then
+            echo "The pull request has a newer Build, which this pass does not cover."
+            return
+        elif [[ "$tested" == *" draft" ]]; then
+            echo "Once the pull request is ready for review, Build asks GitHub for no Mac, unless the base branch has moved on."
+            return
+        fi
+        ended="$(gh api "$api/actions/runs/$current/attempts/$attempt/jobs?per_page=100" \
+            | jq -er 'if .total_count == (.jobs | length) then .jobs else halt_error end
+                | map(select(.name == "test") | "\(.id) \(.conclusion)")[0] // "none"')" || return
+        if [[ "$ended" != *" failure" ]]; then
+            if [[ "$status" == completed ]]; then
+                echo "Build's job test did not fail, so nothing was started again."
+            else
+                echo "Build is still running. If GitHub finds no Mac for the archive, its job test looks for this pass."
+            fi
+            return
+        elif [[ "$status" == completed ]]; then
+            gh run rerun --job "${ended% failure}" -R "$repository" || return
+            echo "Started only the job test again."
+            return
+        fi
+        # The job has failed, and its Build is about to end. Until then GitHub can't start it again.
+        sleep "$wait"
+    done
+    return 1
+}
+restart_test || fail "the pass is recorded, but GitHub does not say how Build is doing. If its job test failed, re-run that by hand"
