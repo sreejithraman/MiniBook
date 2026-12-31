@@ -40,6 +40,9 @@ case "$*" in
         [[ ! -f "$here/recorded" || ! -f "$here/later" ]] || { cat "$here/later"; exit; }
         cat "$here/runs" ;;
     "api --paginate repos/example/app/actions/runs/7/jobs?filter=all&per_page=100") cat "$here/jobs" ;;
+    "api --paginate repos/example/app/actions/runs/9/jobs?filter=all&per_page=100") cat "$here/newer" ;;
+    "api repos/example/app/actions/runs/9/attempts/2/jobs?per_page=100") cat "$here/newer" ;;
+    "api repos/example/app/check-runs/20/annotations") cat "$here/newnotes" ;;
     "api repos/example/app/actions/runs/7/attempts/2/jobs?per_page=100") cat "$here/jobs" ;;
     "api repos/example/app/actions/workflows/build.yml/runs?event=pull_request&head_sha="*"&per_page=100") cat "$here/builds" ;;
     "api --paginate repos/example/app/actions/runs/6/jobs?filter=all&per_page=100") cat "$here/earlier" ;;
@@ -250,6 +253,18 @@ pull "$topic" "$(merge "$base" "$topic")"; record recorded --pull-request 5
 pull "$topic"; builds 7 in_progress > "$work/bin/runs"; record recorded --pull-request 5; again ""
 pull "$topic"; lost success > "$work/bin/jobs"; record recorded --pull-request 5; again ""
 pull "$topic"; builds 9 queued > "$work/bin/later"; record recorded --pull-request 5; again ""
+# A draft's Build skipped the archive. Its test must not run again, only the Build of the ready pull request.
+draft() { pull "$topic"; edit pull '.draft = true'; edit jobs '(.jobs[] | select(.name == "archive")).conclusion = "skipped"'; }
+said() { grep -qF "$1" "$work/log" || { cat "$work/log"; fail "It didn't say: $1"; }; }
+draft; record recorded --pull-request 5; again ""; said "Mark the pull request ready"
+grep -qxF "repos/example/app/statuses/$merged" "$work/bin/recorded"
+# Marked ready meanwhile, and that Build has failed for want of a Mac.
+newer() { draft; builds 9 completed > "$work/bin/later"; cp "$work/bin/notes" "$work/bin/newnotes"
+    { job 20 checks success r; job 21 archive "$1"; job 22 "test" "$2" r; } | jq -sc '{total_count: length, jobs: .}' > "$work/bin/newer"; }
+newer cancelled failure; record recorded --pull-request 5; again 22
+newer cancelled success; record recorded --pull-request 5; again ""
+newer cancelled failure; echo '[{"title": "Proposed merge", "message": "other"}]' > "$work/bin/newnotes"
+record recorded --pull-request 5; again ""; said "a newer Build, which this pass does not cover"
 pull "$topic"; builds 9 completed 6 > "$work/bin/runs"; edit runs '.workflow_runs[0].id = 7 | .workflow_runs[0].run_attempt = 2'
 record recorded --pull-request 5; again 13
 
@@ -272,7 +287,6 @@ pull "$topic"; touch "$work/bin/edit"; record "the checkout changed" --pull-requ
 pull "$topic"; echo 41 > "$work/bin/user"; early "only the owner"
 pull "$topic"; edit pull '.head.repo.full_name = "other/app"'; early "from a fork"
 pull "$topic"; edit pull '.head.repo = null'; early "from a fork"
-pull "$topic"; edit pull '.draft = true'; early "is a draft"
 pull "$topic"; edit pull '.state = "closed"'; early "is not open"
 pull "$topic"; echo '{"workflow_runs": []}' > "$work/bin/runs"; early "has no Build"
 pull "$topic"; edit jobs '(.jobs[] | select(.name == "archive")) |= (.runner_name = "r" | .conclusion = "failure")'; early "a Mac in Build 7 and did not pass"

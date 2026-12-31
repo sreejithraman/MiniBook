@@ -225,7 +225,7 @@ same_rule() {
     done
     accept 1 "a Mac in Build 6 and did not pass" "$lost" "$(job 6 1 running r)" "$(job 6 2 failure r)"
     accept 1 local "$lost" "$(job 6 1 success r)" "$(job 5 1 cancelled)" "$(job 4 1 failure r elsewhere)"
-    JOB=other accept 1 "Expected iphone or archive" "$lost"
+    JOB=other accept 1 "Expected iphone, archive or recorded" "$lost"
     accept 1 local "$lost" "$(job 6 1 failure r | jq -c '.name = "checks"')"
     # Doubt, asked again.
     accept 1 "still running in Build 6" "$lost" "$(job 6 1 running r)"
@@ -288,15 +288,47 @@ GITHUB_EVENT_NAME=pull_request
 for HEAD_REPOSITORY in other/app ""; do accept 1 "from a fork" "$lost"; done
 HEAD_REPOSITORY=example/app
 HEAD_SHA="" accept 1 "Unknown head" "$lost"
+# Before GitHub is asked for a Mac: this attempt lists no archive job yet, and a no is neither an error nor
+# worth waiting for.
+early() {
+    local actual=ask
+    : > "$GITHUB_STEP_SUMMARY"; : > "$SLEPT"
+    JOBS="$(printf '%s\n' "${@:2}" | jq -sc .)" GITHUB_RUN_ATTEMPT=1 RESULT="" "$scripts/check-local-pass.sh" recorded > "$work/log" 2>&1 && actual=recorded
+    echo "Before a Mac is asked for, expected $1: $actual"
+    [[ "$actual" == "$1" && ! -s "$GITHUB_STEP_SUMMARY" && ! -s "$SLEPT" ]] || { cat "$work/log"; exit 1; }
+    if grep -F '::' "$work/log"; then echo "It must not annotate the Build." >&2; exit 1; fi
+}
+checked="$(job 7 1 running r | jq -c '.name = "checks"')" skipped="$(job 6 1 skipped)"
+export STATUSES
+STATUSES="$(on abc "$(status success)")"
+early recorded "$checked" "$skipped"
+early recorded "$checked"
+early ask "$checked" "$(job 6 1 failure r)"
+early ask "$checked" "$(job 6 1 running r)"
+HEAD_REPOSITORY=other/app early ask "$checked" "$skipped"
+GITHUB_EVENT_NAME=push early ask "$checked" "$skipped"
+STATUSES='{}' early ask "$checked" "$skipped"
+STATUSES='{"abc": "outage"}' early ask "$checked" "$skipped"
+STATUSES="$(on abc "$(status success 41)")" early ask "$checked" "$skipped"
+STATUSES="$(on abc "$(status failure)" "$(status success)")" early ask "$checked" "$skipped"
+STATUSES="$(on topic "$(status success)")" early ask "$checked" "$skipped"
+unset STATUSES
+# The Mac is skipped only on that answer, which only a ready pull request asks for.
+grep -qxF "      needs.checks.outputs.recorded != 'true' &&" .github/workflows/build.yml
+grep -qF "if: github.event_name == 'pull_request' && !github.event.pull_request.draft && steps.changes" .github/workflows/build.yml
 # What `test` makes of it, with a pass that counts. A draft skips the archive, and must fail all the same.
 gate="$(sed -n '/- name: Verify the selected jobs passed/,/^  [^ ]/p' .github/workflows/build.yml | sed -n 's/^          //p' | sed -n '/^echo /,$p')"
-gated() { CHECKS="$2" SCOPE="$3" ARCHIVE="$4" JOBS="[$lost]" STATUSES="$(on abc "$(status success)")" GITHUB_RUN_ATTEMPT=1 bash -ec "$gate" > "$work/log" 2>&1 && actual=passes || actual=fails
+gated() { DRAFT="${5-false}" CHECKS="$2" SCOPE="$3" ARCHIVE="$4" JOBS="[$lost]" STATUSES="${PASS:-$(on abc "$(status success)")}" GITHUB_RUN_ATTEMPT=1 bash -ec "$gate" > "$work/log" 2>&1 && actual=passes || actual=fails
     echo "Checks $2, scope $3, archive $4: test $actual"; [[ "$actual" == "$1" ]] || exit 1; }
 gated passes success full abandoned
 gated passes success app abandoned
 gated passes success docs skipped
-gated fails success full skipped
-gated fails success app skipped
+gated passes success full skipped
+gated passes success app skipped
+gated fails success full skipped true
+gated fails success app skipped true
+gated fails success full skipped ""
+PASS='{}' gated fails success full skipped
 gated fails failure full abandoned
 gated fails success docs failure
 unset EVENT_IS GITHUB_EVENT_NAME HEAD_REPOSITORY HEAD_SHA

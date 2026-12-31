@@ -42,11 +42,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
+      actions: read
       contents: read
       pull-requests: read
+      statuses: read
     outputs:
       scope: ${{ steps.changes.outputs.scope }}
       superseded: ${{ steps.newest.outputs.superseded }}
+      recorded: ${{ steps.local.outputs.recorded }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -122,6 +125,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: .github/scripts/superseded.sh
 
+      # The owner can do the archive job's work while the pull request is a draft. `test` looks again.
+      - name: Check whether the owner's Mac has already done the archive job
+        id: local
+        if: github.event_name == 'pull_request' && !github.event.pull_request.draft && steps.changes.outputs.scope != 'docs'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PULL_REQUEST: ${{ github.event.pull_request.number }}
+        run: |
+          if .github/scripts/check-local-pass.sh recorded; then echo "recorded=true" >> "$GITHUB_OUTPUT"; fi
+
   # One Mac archives the app, then runs the package tests unless only the app changed. GitHub often
   # never starts a Mac job (actions/runner-images#15291), so every extra Mac job is another chance
   # of a run that waits 15 minutes for nothing.
@@ -129,6 +145,7 @@ jobs:
     needs: checks
     if: >-
       needs.checks.outputs.scope != 'docs' && needs.checks.outputs.superseded != 'true' &&
+      needs.checks.outputs.recorded != 'true' &&
       !(github.event_name == 'pull_request' && github.event.pull_request.draft)
     outputs:
       version: ${{ steps.archive.outputs.version }}
@@ -209,7 +226,8 @@ jobs:
           persist-credentials: false
           sparse-checkout: .github/scripts
 
-      # GitHub often gives a pull request's archive job no Mac. The same work on the owner's Mac then counts.
+      # GitHub often gives a pull request's archive job no Mac. The same work on the owner's Mac then counts,
+      # and if it was recorded before GitHub was asked for a Mac, the archive job was skipped.
       - name: Verify the selected jobs passed
         env:
           GH_TOKEN: ${{ github.token }}
@@ -219,12 +237,16 @@ jobs:
           CHECKS: ${{ needs.checks.result }}
           SCOPE: ${{ needs.checks.outputs.scope }}
           ARCHIVE: ${{ needs.archive.result }}
+          DRAFT: ${{ github.event.pull_request.draft }}
         run: |
           echo "Checks $CHECKS, scope $SCOPE, archive $ARCHIVE"
           [[ "$CHECKS" == success ]] || { echo "::error::The checks job ended in $CHECKS."; exit 1; }
           case "$SCOPE/$ARCHIVE" in
             docs/skipped|app/success|full/success) ;;
-            app/skipped|full/skipped) echo "::error::The archive was skipped. Mark a draft ready for review to start it."; exit 1 ;;
+            app/skipped|full/skipped)
+              [[ "$DRAFT" == false ]] || { echo "::error::The archive was skipped. Mark a draft ready for review to start it."; exit 1; }
+              RESULT="$ARCHIVE" .github/scripts/check-local-pass.sh archive \
+                || { echo "::error::The local pass no longer counts. Re-run all jobs to ask GitHub for a Mac."; exit 1; } ;;
             app/*|full/*) RESULT="$ARCHIVE" .github/scripts/check-local-pass.sh archive ;;
             *) exit 1 ;;
           esac

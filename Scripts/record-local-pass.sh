@@ -3,14 +3,15 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Does the work of one of Build's Mac jobs on this Mac, from a clean checkout, and records on GitHub that
-# it passed. Build then accepts that if GitHub never gives the job a Mac of its own. Records nothing
+# it passed. Build then accepts that if GitHub gives the job no Mac of its own. Records nothing
 # unless everything passes. Needs gh signed in as the repository's owner. It runs the source's own code
 # as you, so all of that must be on branches of this repository, not on a fork's.
 #
 #   Scripts/record-local-pass.sh --pull-request <number>
 #       The archive job, for the proposed merge that the pull request's newest Build tests: the unsigned
-#       archive, the string catalogs and, unless only the app changed, the package tests. Then runs
-#       Build's `test` again if it has already failed.
+#       archive, the string catalogs and, unless only the app changed, the package tests. For a draft,
+#       Build then asks GitHub for no Mac once it is marked ready. Otherwise this runs Build's `test`
+#       again if it has already failed.
 #
 #   Scripts/record-local-pass.sh [--phone <udid> [--set <device set>]] [<commit>]
 #       The iPhone UI tests, for a commit that heads a branch and is to go to TestFlight. <commit> is
@@ -47,30 +48,35 @@ check_needed() {
         || fail "a local pass would not count: $why"
 }
 
+# tested_by <run>: the proposed merge that a Build tests, or nothing if it doesn't say.
+tested_by() {
+    local checks id notes merge=""
+    # A job that isn't repeated is listed again without its notes.
+    checks="$(gh api --paginate "$api/actions/runs/$1/jobs?filter=all&per_page=100" \
+        | jq -r '.jobs[] | select(.name == "checks" and .conclusion == "success") | .id')" || return
+    for id in $checks; do
+        notes="$(gh api "$api/check-runs/$id/annotations")" || return
+        merge="$(jq -r 'map(select(.title == "Proposed merge") | .message)[0] // ""' <<<"$notes")" || return
+        if [[ -n "$merge" ]]; then break; fi
+    done
+    echo "$merge"
+}
+
 # Finds the commit that the pull request's newest Build tests, and brings it here. That commit is on no
 # branch, and anyone with a fork can make one that looks like it, so it must be what Git makes of merging
 # the pull request's head into a commit of its base branch.
 find_merge() {
-    local pull base tip checks id notes parents
+    local pull base tip parents
     [[ "$number" =~ ^[1-9][0-9]*$ ]] || fail "--pull-request needs a number"
     pull="$(gh api "$api/pulls/$number")" || fail "GitHub does not show pull request $number"
     jq -e --arg repository "$repository" '.head.repo.full_name == $repository' <<<"$pull" >/dev/null \
         || fail "pull request $number comes from a fork"
     jq -e '.state == "open"' <<<"$pull" >/dev/null || fail "pull request $number is not open"
-    jq -e '.draft == false' <<<"$pull" >/dev/null || fail "pull request $number is a draft. Mark it ready first"
     head="$(jq -er .head.sha <<<"$pull")" && base="$(jq -er .base.ref <<<"$pull")" || fail "pull request $number can't be read"
 
     read -r run attempt _ <<<"$(newest)" && [[ -n "$run" ]] || fail "pull request $number has no Build of its newest commit"
     check_needed
-    # A job that isn't repeated is listed again without its notes.
-    checks="$(gh api --paginate "$api/actions/runs/$run/jobs?filter=all&per_page=100" \
-        | jq -r '.jobs[] | select(.name == "checks" and .conclusion == "success") | .id')" || fail "Build $run can't be read"
-    commit=""
-    for id in $checks; do
-        notes="$(gh api "$api/check-runs/$id/annotations")" || fail "Build $run doesn't say what it tests"
-        commit="$(jq -r 'map(select(.title == "Proposed merge") | .message)[0] // ""' <<<"$notes")"
-        if [[ -n "$commit" ]]; then break; fi
-    done
+    commit="$(tested_by "$run")" || fail "Build $run can't be read"
     [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || fail "Build $run doesn't say what it tests. Wait for its checks to pass"
 
     tip="$(gh api "$api/git/ref/heads/$base" --jq .object.sha)" || fail "GitHub does not show the branch $base"
@@ -144,14 +150,19 @@ fi
 # A re-run cancels a newer Build of the pull request, so only the newest is touched.
 read -r current attempt status <<<"$(newest)"
 [[ -n "$current" ]] || fail "GitHub does not say how Build is doing. If its job test failed, re-run that by hand"
-if [[ "$current" != "$run" ]]; then
+# Marking a draft ready starts a Build of its own, usually of the same proposed merge.
+if [[ "$current" != "$run" && "$(tested_by "$current" || true)" != "$commit" ]]; then
     echo "The pull request has a newer Build, which this pass does not cover."
 elif [[ "$status" != completed ]]; then
     echo "Build is still running. If GitHub finds no Mac for the archive, its job test looks for this pass."
 else
-    gate="$(gh api "$api/actions/runs/$run/attempts/$attempt/jobs?per_page=100" \
-        | jq -r '.jobs[] | select(.name == "test" and .conclusion == "failure") | .id')"
-    if [[ -n "$gate" ]]; then
+    # A draft's Build skips the archive. Starting it again would cancel the one that marking it ready starts.
+    gate="$(gh api "$api/actions/runs/$current/attempts/$attempt/jobs?per_page=100" \
+        | jq -r 'if any(.jobs[]; .name == "archive" and .conclusion == "skipped") then "draft"
+                 else .jobs[] | select(.name == "test" and .conclusion == "failure") | .id end')"
+    if [[ "$gate" == draft ]]; then
+        echo "Mark the pull request ready for review. Unless its base branch has moved on, Build then asks GitHub for no Mac."
+    elif [[ -n "$gate" ]]; then
         gh run rerun --job "$gate" -R "$repository"
         echo "Started only the job test again."
     else
