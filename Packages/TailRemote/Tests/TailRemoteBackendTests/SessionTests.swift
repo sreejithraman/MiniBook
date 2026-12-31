@@ -155,4 +155,21 @@ import Testing
         await session.disconnect()
         #expect(session.state.isDisconnected)
     }
+
+    /// Closing a WebRTC peer blocks its thread. With a session for every thread of Swift's pool, none
+    /// was left for the work that the closes waited for, and the whole process stopped.
+    @Test func moreSessionsThanCoresCloseAtOnce() async throws {
+        let host = try TailRemoteHost(endpoint: .init(host: "desk.example.ts.net", port: 7443)) { _ in (200, Data()) }
+        let sessions = try (0..<2 * ProcessInfo.processInfo.activeProcessorCount).map { _ in
+            try TailRemoteSession(host: host, platform: .linux, audio: false, control: true)
+        }
+        // A test's time limit needs the pool too, so it can't report this hang.
+        let stuck = DispatchWorkItem { fatalError("TailRemote sessions that closed at once are stuck.") }
+        DispatchQueue(label: "TailRemote shutdown watchdog").asyncAfter(deadline: .now() + 60, execute: stuck)
+        await withTaskGroup(of: Void.self) { group in
+            for session in sessions { group.addTask { await session.disconnect() } }
+        }
+        stuck.cancel()
+        #expect(sessions.allSatisfy { $0.state.isDisconnected })
+    }
 }
