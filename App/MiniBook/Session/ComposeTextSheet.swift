@@ -12,6 +12,8 @@ struct ComposeTextSheet: View {
     @State private var confirmsDiscard = false
     @State private var confirmsLineBreaks = false
     @FocusState private var isEditing: Bool
+    /// How many times the text has asked for the keyboard: once as it opens, and after each question.
+    @State private var requests = 0
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @ScaledMetric(relativeTo: .body) private var lineHeight = 21.0
 
@@ -69,7 +71,7 @@ struct ComposeTextSheet: View {
                     .accessibilityIdentifier("cancel-text")
                     .alert("Discard this draft?", isPresented: $confirmsDiscard) {
                         Button("Discard Draft", role: .destructive) { session.setPresentedTool(nil) }
-                        Button("Keep Editing", role: .cancel) { isEditing = true }
+                        Button("Keep Editing", role: .cancel) { requests += 1 }
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
@@ -84,14 +86,24 @@ struct ComposeTextSheet: View {
                     .accessibilityIdentifier("send-text")
                     .alert("Line breaks can run commands or send messages on \(session.title).", isPresented: $confirmsLineBreaks) {
                         Button("Send") { session.submitComposedText(text) }
-                        Button("Keep Editing", role: .cancel) { isEditing = true }
+                        Button("Keep Editing", role: .cancel) { requests += 1 }
                     }
                 }
             }
-            .onAppear { isEditing = true }
+            .task(id: requests) { await takeKeyboard() }
         }
         .interactiveDismissDisabled(!text.isEmpty)
         .holdsUnsavedWork(!text.isEmpty)
+    }
+
+    /// A request is refused while the text has no window yet or something else holds the keyboard, and iOS may not ask again.
+    /// So this does for a moment, until the text has had it once: from then on hiding it is the person's choice.
+    private func takeKeyboard() async {
+        for _ in 0..<20 {
+            guard !isEditing, !confirmsDiscard, !confirmsLineBreaks, session.uiState.isComposingText else { return }
+            isEditing = true
+            guard (try? await Task.sleep(for: .milliseconds(100))) != nil else { return }
+        }
     }
 
     @ViewBuilder

@@ -652,6 +652,9 @@ extension XCUIElement {
         }
     }
 
+    /// Typing goes to it.
+    var hasFocus: Bool { exists && (value(forKey: "hasKeyboardFocus") as? Bool) == true }
+
     /// Waits until the element's accessibility value contains `text`.
     @discardableResult
     func waitForValue(containing text: String, timeout: TimeInterval = 15) -> Bool {
