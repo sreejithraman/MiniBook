@@ -8,6 +8,7 @@ import SwiftUI
 /// From then on the choice is in the menu of the keyboard's button.
 struct KeyboardSwitch: View {
     let session: SessionModel
+    @Environment(\.colorSchemeContrast) private var contrast
 
     /// What can bring it up or end it.
     @MainActor struct Reason: Equatable {
@@ -41,7 +42,9 @@ struct KeyboardSwitch: View {
         }
         .font(.subheadline.weight(.medium))
         .padding(4)
-        .toolbarGlass(in: .rect(cornerRadius: SessionLayout.thickness / 2, style: .continuous))
+        // The panels' own surface and not glass: it is over the desktop, whose colours would show through the small words.
+        .background(Color(uiColor: .secondarySystemBackground), in: surface)
+        .overlay { surface.strokeBorder(.white.opacity(contrast == .increased ? 0.7 : 0.18)).allowsHitTesting(false) }
         // Whatever misses a button is not for the desktop below.
         .background { Color.clear.contentShape(.rect).onTapGesture {} }
         .disabled(!session.acceptsInput)
@@ -50,7 +53,9 @@ struct KeyboardSwitch: View {
         .accessibilityIdentifier("keyboard-switch")
     }
 
-    private var title: some View { Text("Keyboard").foregroundStyle(.secondary).fixedSize().accessibilityHidden(true) }
+    private var surface: RoundedRectangle { RoundedRectangle(cornerRadius: SessionLayout.thickness / 2, style: .continuous) }
+
+    private var title: some View { Text("Keyboard").foregroundStyle(Color(white: contrast == .increased ? 1 : 0.72)).fixedSize().accessibilityHidden(true) }
 
     private var choices: some View { HStack(spacing: 0) { segments }.background { track } }
 

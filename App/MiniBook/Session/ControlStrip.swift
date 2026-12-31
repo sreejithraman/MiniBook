@@ -983,7 +983,7 @@ struct ToolbarFill: View {
 }
 
 extension View {
-    func toolbarGlass(in shape: some InsettableShape = .capsule) -> some View { modifier(ToolbarGlass(shape: shape)) }
+    func toolbarGlass() -> some View { modifier(ToolbarGlass()) }
 
     /// Preserve the hit area of controls that move the strip when tapped.
     func controlStripTarget() -> some View {
@@ -992,8 +992,7 @@ extension View {
 }
 
 /// The system's own glass, or an opaque surface for those who asked for less transparency.
-private struct ToolbarGlass<Outline: InsettableShape>: ViewModifier {
-    let shape: Outline
+private struct ToolbarGlass: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var isOpaque
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -1002,17 +1001,17 @@ private struct ToolbarGlass<Outline: InsettableShape>: ViewModifier {
         // it would be gone for as long.
         content.background {
             if isOpaque {
-                shape.fill(Color(white: 0.13))
+                Capsule().fill(Color(white: 0.13))
             } else {
                 // Just enough of it for white symbols over a white window.
-                Color.clear.glassEffect(.regular.tint(.black.opacity(contrast == .increased ? 0.45 : 0.12)), in: shape)
+                Color.clear.glassEffect(.regular.tint(.black.opacity(contrast == .increased ? 0.45 : 0.12)), in: .capsule)
             }
         }
         .overlay {
             if isOpaque || contrast == .increased {
-                shape.strokeBorder(.white.opacity(contrast == .increased ? 0.7 : 0.25)).allowsHitTesting(false)
+                Capsule().strokeBorder(.white.opacity(contrast == .increased ? 0.7 : 0.25)).allowsHitTesting(false)
             }
         }
-        .contentShape(shape)
+        .contentShape(.capsule)
     }
 }
