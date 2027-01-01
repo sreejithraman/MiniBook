@@ -1363,7 +1363,7 @@ public final class SessionModel: Identifiable {
     }
 
     /// Handles the events collected so far, in order.
-    private func handleArrivedEvents() {
+    func handleArrivedEvents() {
         while let arrivedEvents, arrivedEvents.attempt == attempt, let event = arrivedEvents.next() { handle(event) }
     }
 
@@ -2193,7 +2193,7 @@ public final class SessionModel: Identifiable {
 
     /// Files can give way to setup or a tool and never reopen. Retry when any of them finishes.
     func showPendingFileNotices() {
-        guard session != nil, phase == .connected, !isInBackground, banner?.comesFirst != true,
+        guard session?.state.isDisconnected == false, phase == .connected, !isInBackground, banner?.comesFirst != true,
               !uiState.isFilesPresented, uiState.presentedTool == nil, filesReturn == nil,
               windowSetup == nil, sshStartup == nil, !isSigningInForWindows || files.shell != nil
         else { return }
@@ -6483,6 +6483,8 @@ extension SessionModel {
 }
 
 extension SessionModel: FileDragHost {
+    var fileDragSessionState: SessionState? { session?.state }
+
     var pictureTakesFileDrags: Bool { acceptsInput && dropWellSurface == .device }
 
     func remotePlace(under point: ViewPoint) -> (display: DisplayID, position: PixelPoint)? {

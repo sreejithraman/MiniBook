@@ -10,6 +10,8 @@ import UniformTypeIdentifiers
 /// What drags of files need from the session they belong to.
 @MainActor
 protocol FileDragHost: AnyObject {
+    /// The screen may have disconnected before its last event reaches the app.
+    var fileDragSessionState: SessionState? { get }
     /// Whether a finger over the remote picture steers the remote pointer: the picture is on this
     /// device and the session sends input. Without that, a drag of this device's files has no
     /// place on the remote machine to be let go at.
@@ -69,7 +71,6 @@ public final class FileDragModel {
     @ObservationIgnored private var firstSessionToMention = 0
 
     private struct LostDrop {
-        let session: Int
         let count: Int
         let unreadable: Int
         /// What the one file dropped is called, if that is known.
@@ -118,11 +119,9 @@ public final class FileDragModel {
 
     /// Says once what was not sent because its session ended. Waits for a session in which it is seen.
     func mentionLostDrops() {
-        guard let host else { return }
-        // The session that is ending may still look connected.
-        let lost = lostDrops.filter { $0.session < endedSessions }
-        guard !lost.isEmpty else { return }
-        lostDrops.removeAll { $0.session < endedSessions }
+        guard let host, !lostDrops.isEmpty else { return }
+        let lost = lostDrops
+        lostDrops.removeAll()
         let count = lost.reduce(0) { $0 + $1.count }, unreadable = lost.reduce(0) { $0 + $1.unreadable }
         guard count > 0 else { return noteUnreadable(unreadable) }
         let message = if unreadable > 0 {
@@ -206,6 +205,8 @@ public final class FileDragModel {
         // Without a place to aim at, the files are for the usual folder there is now. Signing in or out for files
         // can bring another one, of another account, before they are copied and sent.
         let transfer = transfers.transfer
+        // A drop accepted by Files alone belongs to that SSH connection, even across a screen reconnect.
+        let filesOnly = host?.fileDragSessionState == nil ? transfer as? SSHFileTransfer : nil
         Task { [weak self, session = endedSessions] in
             async let copies = files()
             var destination = UploadDestination.usual(shown: nil)
@@ -225,7 +226,9 @@ public final class FileDragModel {
                 destination = .usual(shown: (try? await transfer.usualFolder(shown: nil)) ?? "Downloads")
             }
             let staged = await copies
-            guard let self, self.endedSessions == session else {
+            guard let self, self.endedSessions == session, self.host?.fileDragSessionState?.isDisconnected != true,
+                  filesOnly == nil || filesOnly === (self.transfers.transfer as? SSHFileTransfer)
+            else {
                 for copy in staged { copy.discard() }
                 self?.noteLost(names, staged: staged.count, in: session)
                 return
@@ -249,7 +252,7 @@ public final class FileDragModel {
     private func noteLost(_ names: [String], staged: Int, in session: Int) {
         guard session >= firstSessionToMention else { return }
         let name = names.count == 1 ? names.first.flatMap { DroppedFile.isUnnamed($0) ? nil : $0 } : nil
-        lostDrops.append(LostDrop(session: session, count: staged, unreadable: max(0, names.count - staged), name: name))
+        lostDrops.append(LostDrop(count: staged, unreadable: max(0, names.count - staged), name: name))
         host?.showPendingFileNotices()
     }
 
