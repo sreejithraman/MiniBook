@@ -973,7 +973,7 @@ private extension CGRect {
             (self.from, self.arrange) = (from, arrange)
             handle = from.edge.isVertical ? CGPoint(x: from.bar.midX, y: from.bar.maxY - 20)
                 : CGPoint(x: isLeftToRight ? from.bar.maxX - 20 : from.bar.minX + 20, y: from.bar.midY)
-            landing = .init(edge: from.edge, position: nil)
+            landing = .init(layout: from, position: nil)
         }
 
         func travel(to point: CGPoint) -> CGSize { CGSize(width: point.x - handle.x, height: point.y - handle.y) }
@@ -1040,7 +1040,7 @@ private extension CGRect {
                     if let landing = drag.moved(to: point).landing {
                         let distance = places[landing.edge]?.distance ?? .infinity
                         #expect(distance < 96 && distance <= nearest + 20 && (distance < 76 || landing.edge == drag.from.edge), place)
-                        #expect(landing.position.map(drag.arrange)?.edge == landing.edge, place)
+                        #expect(landing.position.map(drag.arrange) == landing.layout, place)
                     } else {
                         #expect(nearest >= 76, place)
                     }
@@ -1088,6 +1088,27 @@ private extension CGRect {
         }
         #expect(lights(at: 75.9, lit: nil) == .right && lights(at: 76.1, lit: nil) == nil)
         #expect(lights(at: 95.9, lit: .right) == .right && lights(at: 96.1, lit: .right) == nil)
+    }
+
+    @Test func aShortSlipCannotLightADisplacedSlot() {
+        let closed = layout(.phone, at: .init(edge: .bottom))
+        let open = layout(.phone, .trackpad, at: .init(edge: .bottom))
+        let point = CGPoint(x: closed.bar.maxX - 23, y: closed.bar.midY - 10), travel = CGSize(width: 0, height: -10)
+        let slip = closed.landing(at: point, travel: travel, lit: .bottom) { layout(.phone, at: $0) }
+        #expect(slip?.edge == .bottom && slip?.position == nil)
+        #expect(open.landing(at: point, travel: travel, lit: slip?.edge) { layout(.phone, .trackpad, at: $0) } == nil)
+    }
+
+    @Test func switchingPanelsChangesTheSideBeforeTheFirstKeyboardReport() throws {
+        let top = ControlStripPosition(edge: .top), point = CGPoint(x: 34, y: 780)
+        let pad = layout(.phone, .trackpad, at: top), keyboard = layout(.phone, .keyboard, at: top)
+        #expect(pad == keyboard && Device.phone.screen.risen == nil)
+        let travel = CGSize(width: point.x - pad.bar.maxX + 23, height: point.y - pad.bar.midY)
+        let first = try #require(pad.landing(at: point, travel: travel, lit: .top) { layout(.phone, .trackpad, at: $0) })
+        #expect(first.edge == .left)
+        let next = keyboard.landing(at: point, travel: travel, lit: first.edge) { layout(.phone, .keyboard, at: $0) }
+        #expect(next == nil)
+        #expect(layout(.phone, .keyboard, at: next?.position ?? top).bar == pad.bar)
     }
 
     /// The finger is still while the trackpad or a keyboard opens: the same point, asked again.
@@ -1152,9 +1173,68 @@ private extension CGRect {
         return CGPoint(x: shape.handle.x + x * cos(angle) - y * sin(angle), y: shape.handle.y + x * sin(angle) + y * cos(angle))
     }
 
+    @Test func thePillAndTheBarNeverShareTheMoreButton() {
+        for kept in [ToolbarButton.more, .nothing, .panels] {
+            for transfer in [true, false] where kept != .more || !transfer {
+                let contents = ToolbarContents(keptButton: kept, isTransferring: transfer)
+                let more = CGFloat(46)..<CGFloat(90)
+                for length in [contents.pillLength, 138, 182, 200, 369, 182, contents.pillLength] {
+                    let visible = contents.revealedButtons(length: length, beneathPill: true)
+                    if transfer || kept == .more {
+                        #expect(!visible.overlaps(more))
+                    } else if length >= 138 {
+                        #expect(visible.overlaps(more))
+                    }
+                    if kept == .panels { #expect(visible.upperBound <= length - 48) }
+                    if length >= 182 { #expect(visible.contains(110)) }
+                }
+                #expect(contents.revealedButtons(length: 370, beneathPill: false).overlaps(more))
+            }
+        }
+    }
+
+    @Test(arguments: [true, false]) func theEmptyPillKeepsItsEdgeAfterATransfer(_ isLeftToRight: Bool) {
+        let device = isLeftToRight ? Device.phone : Device.phone.fromRightToLeft
+        for edge in DisplayEdge.allCases {
+            var previous: CGPoint?
+            for active in [true, false] {
+                let contents = ToolbarContents(keptButton: .nothing, isTransferring: active)
+                let place = layout(device, at: .init(edge: edge), collapsed: true, contents: contents)
+                let shape = ToolbarShape(of: place.bar, edge: place.edge, isLeftToRight: isLeftToRight)
+                #expect(place.edge == edge)
+                #expect(shape.turn(from: edge.isVertical) == 0)
+                #expect(shape.length == contents.pillLength)
+                #expect(shape.frame(isUpright: edge.isVertical, length: shape.length) == place.bar)
+                let bar = place.bar
+                let handle = edge.isVertical ? CGRect(x: bar.minX, y: bar.maxY - 46, width: 52, height: 46)
+                    : CGRect(x: isLeftToRight ? bar.maxX - 46 : bar.minX, y: bar.minY, width: 46, height: 52)
+                #expect(shape.handleFrame == handle)
+                if let previous { #expect(shape.handle == previous) }
+                previous = shape.handle
+            }
+        }
+    }
+
+    @Test(arguments: [true, false]) func theHandleTurnsWithItsTouchTarget(_ isLeftToRight: Bool) {
+        var shape = ToolbarShape(handle: CGPoint(x: 200, y: 300), length: 94, isUpright: false, isLeftToRight: isLeftToRight)
+        for angle in [CGFloat(0), 30, 45, 90, 45, 30, 0] {
+            shape.angle = angle
+            for upright in [true, false] {
+                let inside = turned(CGPoint(x: 221, y: 321), with: shape, isUpright: upright)
+                #expect(shape.containsHandle(inside))
+            }
+            if angle == 45 {
+                let sign: CGFloat = isLeftToRight ? 1 : -1
+                #expect(!shape.containsHandle(CGPoint(x: 200 - sign * 22, y: 278)))
+                #expect(shape.containsHandle(CGPoint(x: 200 - sign * 28, y: 300)))
+                #expect(shape.containsHandle(CGPoint(x: 200, y: 274)))
+            }
+        }
+    }
+
     @Test(arguments: [true, false]) func atRestTheShapeIsTheToolbar(_ isLeftToRight: Bool) {
         for frame in [Self.row, Self.column] {
-            let shape = ToolbarShape(of: frame, isLeftToRight: isLeftToRight), isUpright = frame == Self.column
+            let shape = ToolbarShape(of: frame, edge: frame == Self.column ? .right : .bottom, isLeftToRight: isLeftToRight), isUpright = frame == Self.column
             #expect(shape.frame(isUpright: isUpright, length: shape.shownLength(shortest: 98)) == frame && shape.turn(from: isUpright) == 0)
             let end = shape.handleFrame
             #expect(isUpright ? end == CGRect(x: 605, y: 850 - ToolbarShape.handleLength, width: 52, height: ToolbarShape.handleLength)
@@ -1171,7 +1251,7 @@ private extension CGRect {
             let far = turned(CGPoint(x: isLeftToRight ? flat.minX : flat.maxX, y: flat.midY), with: shape, isUpright: false)
             let same = turned(CGPoint(x: upright.midX, y: upright.minY), with: shape, isUpright: true)
             #expect(hypot(far.x - same.x, far.y - same.y) < 0.01)
-            #expect(shape.shownLength(shortest: 98) == 98 && shape.handleFrame.contains(shape.handle))
+            #expect(shape.shownLength(shortest: 98) == 98 && shape.containsHandle(shape.handle))
             // Up and over, never through the finger and down.
             #expect(far.y <= 300.01 && (isLeftToRight ? far.x <= 200.01 : far.x >= 199.99))
             if let last { #expect(hypot(far.x - last.x, far.y - last.y) < 5) }
@@ -1180,7 +1260,7 @@ private extension CGRect {
     }
 
     @Test func aLongToolbarGoesInToTheHandleWhileItTurns() {
-        var shape = ToolbarShape(of: Self.column), last: CGFloat = 760
+        var shape = ToolbarShape(of: Self.column, edge: .right), last: CGFloat = 760
         for angle in stride(from: CGFloat(90), through: 45, by: -3) {
             shape.angle = angle
             #expect(shape.shownLength(shortest: 98) <= last)

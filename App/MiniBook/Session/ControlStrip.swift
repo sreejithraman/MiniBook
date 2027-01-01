@@ -22,18 +22,10 @@ struct ControlStrip: View {
         var toolbar: ToolbarDrag
         /// `nil`: it would go back to where it was.
         var landing: SessionLayout.Landing?
-        /// With the toolbar where it would go.
-        var layout: SessionLayout
         /// It lies as it would where it was last near, and turns only as it comes near another place.
         var isUpright: Bool
         /// When it became a pill.
         let began: TimeInterval
-    }
-
-    /// All that the landing places depend on.
-    private struct Surroundings: Equatable {
-        let screen: SessionLayout.Screen
-        let layout: SessionLayout
     }
 
     /// One set of buttons. A row, a column and a pill are not the same buttons, so none makes its own way from one to another.
@@ -90,6 +82,9 @@ struct ControlStrip: View {
     nonisolated static var stage: NamedCoordinateSpace { .named("session-stage") }
 
     private var layout: SessionLayout { arrangement.layout }
+    private var restingShape: ToolbarShape {
+        ToolbarShape(of: layout.bar, edge: layout.edge, isLeftToRight: layoutDirection == .leftToRight)
+    }
 
     var body: some View {
         let layout = layout, contents = arrangement.contents
@@ -126,7 +121,7 @@ struct ControlStrip: View {
                     .accessibilityHidden(true)
             }
             let isSent = isMoving || isPickedUp || drag != nil || session.uiState.isSidePanelDragged
-            TravelGuard(layout.bar, shape: ToolbarShape(of: layout.bar, isLeftToRight: layoutDirection == .leftToRight), isSent: isSent, move: panelMove)
+            TravelGuard(layout.bar, shape: restingShape, isSent: isSent, move: panelMove)
                 .animation(.controls(), value: layout.bar)
             // Always there, and below the screen without them: a view that fades in takes no touches at first.
             let keys = layout.isCollapsed ? nil : layout.keys
@@ -153,13 +148,13 @@ struct ControlStrip: View {
         .environment(\.layoutDirection, .leftToRight)
         .environment(\.colorScheme, .dark)
         .leadsToMore(session, plan: layout.isCollapsed ? .collapsed : layout.plan)
-        .onChange(of: arrangement.screen.size) { putBack() }
-        // A panel or a keyboard that opens moves the landing places, and can take one away, under a finger that is still.
-        .onChange(of: Surroundings(screen: arrangement.screen, layout: layout)) { old, new in
-            guard old.screen.size == new.screen.size, isPickedUp, let point = drag?.toolbar.point else { return }
+        // Switching panels can move a side slot without changing the layout at the current edge.
+        .onChange(of: arrangement) { old, new in
+            guard old.screen.size == new.screen.size else { return putBack() }
+            guard isPickedUp, let point = drag?.toolbar.point else { return }
             follow(point, travel: CGSize(width: point.x - grabbed.x, height: point.y - grabbed.y))
         }
-        .onChange(of: Place(screen: arrangement.screen.size, bar: layout.bar, handle: handleFrame)) { old, new in
+        .onChange(of: Place(screen: arrangement.screen.size, bar: layout.bar, handle: restingShape.handleFrame)) { old, new in
             // Not where the person put it, nor as the screen or the panel beside it takes another size.
             guard session.uiState.usesSystemKeyboard, old.screen == new.screen, !isMoving, drag == nil, !session.uiState.isSidePanelDragged
             else { return shift = nil }
@@ -181,10 +176,10 @@ struct ControlStrip: View {
     // MARK: The bar
 
     private var bar: some View {
-        let layout = drag?.layout ?? self.layout, isLeftToRight = layoutDirection == .leftToRight, face = face(of: drag)
-        let shape = drag.map { ToolbarShape(handle: $0.toolbar.start, length: arrangement.contents.pillLength, isUpright: $0.isUpright, isLeftToRight: isLeftToRight) }
-            ?? ToolbarShape(of: layout.bar, isLeftToRight: isLeftToRight)
-        return Moving(shape: shape, travel: drag?.toolbar.travel ?? .zero) { shape in
+        let layout = drag?.landing?.layout ?? self.layout, isLeftToRight = layoutDirection == .leftToRight, face = face(of: drag)
+        let shape = drag.map { ToolbarShape(handle: $0.toolbar.point, length: arrangement.contents.pillLength, isUpright: $0.isUpright, isLeftToRight: isLeftToRight) }
+            ?? restingShape
+        return Moving(shape: shape) { shape in
             // By itself: once the toolbar is with the finger, its place changes without an animation, and that would end the turn.
             Turning(shape: shape) { bar($0, layout: layout, face: face) }.animation(motion, value: face.vertical)
         }
@@ -199,19 +194,19 @@ struct ControlStrip: View {
         let upright = shape.isLeftToRight ? -turn : turn
         // On the way out of the pill, use the bar's actual length. A separate fade can start after the bar has landed.
         let growing = !face.isPill && formerFaces.contains(where: \.isPill)
-        let full = max(layout.bar.width, layout.bar.height)
+        let full = layout.edge.isVertical ? layout.bar.height : layout.bar.width
         let keepEnd = growing && length < full - 0.5
         let reveal = keepEnd ? min(1, max(0, (length - arrangement.contents.pillLength) / ToolbarPlan.button)) : 1
         return ZStack(alignment: vertical ? .bottom : .trailing) {
             ZStack {
                 ForEach(formerFaces.filter { $0.id != face.id } + [face]) { item in
                     let isShown = item.id == face.id
-                    let opacity = growing ? (isShown ? reveal : item.isPill && keepEnd ? 1 : 0) : (isShown ? 1 : 0)
+                    let opacity = isShown ? reveal : (item.isPill && keepEnd ? 1 : 0)
                     Group {
                         if item.isPill {
                             pill(vertical: vertical, upright: upright).frame(width: frame.width, height: frame.height)
                         } else {
-                            buttons(of: item, in: frame, of: shape, length: length, vertical: vertical, reserveEnd: !isShown || keepEnd)
+                            buttons(of: item, in: frame, of: shape, length: length, vertical: vertical, beneathPill: face.isPill || keepEnd)
                         }
                     }
                     .animation(growing || item.isPill ? nil : .easeOut(duration: 0.18)) { $0.opacity(opacity) }
@@ -258,19 +253,20 @@ struct ControlStrip: View {
     }
 
     /// All the buttons of a row or a column. They stay where they are beside the handle, and the far end passes over them.
-    private func buttons(of item: Face, in frame: CGRect, of shape: ToolbarShape, length: CGFloat, vertical: Bool, reserveEnd: Bool) -> some View {
+    private func buttons(of item: Face, in frame: CGRect, of shape: ToolbarShape, length: CGFloat, vertical: Bool, beneathPill: Bool) -> some View {
         let own = shape.frame(isUpright: item.vertical, length: length), end: Alignment = item.vertical ? .bottom : .trailing
         let pivot = UnitPoint(x: (shape.isLeftToRight ? shape.handle.x - own.minX : own.maxX - shape.handle.x) / own.width,
                               y: (shape.handle.y - own.minY) / own.height)
         let angle: CGFloat = item.vertical == vertical ? 0 : vertical ? 90 : -90
-        // What stays beside the handle has the far end while the others go.
-        let kept = reserveEnd && arrangement.contents.keptButton != .nothing ? ToolbarPlan.button + ToolbarPlan.padding / 2 : 0
+        let visible = arrangement.contents.revealedButtons(length: length, beneathPill: beneathPill)
+        let span = visible.upperBound - visible.lowerBound
         return sections(item.plan, vertical: item.vertical)
             // However long it is, it is laid out from the end that has the handle.
             .frame(width: SessionLayout.thickness, height: SessionLayout.thickness, alignment: end)
             .frame(width: own.width, height: own.height, alignment: end)
             .mask(alignment: end) {
-                Rectangle().frame(width: max(0, own.width - (item.vertical ? 0 : kept)), height: max(0, own.height - (item.vertical ? kept : 0)))
+                Rectangle().frame(width: item.vertical ? own.width : span, height: item.vertical ? span : own.height)
+                    .padding(item.vertical ? .bottom : .trailing, visible.lowerBound)
                     // At once, or a key would show through the button that comes in over it.
                     .transaction { $0.animation = nil }
             }
@@ -281,7 +277,7 @@ struct ControlStrip: View {
 
     private func face(of drag: Drag?) -> Face {
         guard let drag else { return Face(isPill: layout.isCollapsed, vertical: layout.edge.isVertical, plan: layout.plan) }
-        return Face(isPill: true, vertical: drag.isUpright, plan: drag.layout.plan)
+        return Face(isPill: true, vertical: drag.isUpright, plan: (drag.landing?.layout ?? layout).plan)
     }
 
     /// Before the toolbar takes another shape. The paste button is over it and could not fade with it.
@@ -315,11 +311,13 @@ struct ControlStrip: View {
         }
     }
 
-    /// What is kept is at the far end and rides in with it. It stays upright as the toolbar turns.
+    /// More stays beside the handle. Other kept controls ride in with the far end.
     private func pill(vertical: Bool, upright: CGFloat) -> some View {
-        ToolbarStack(vertical: vertical) {
+        let keepsMore = arrangement.contents.keptButton == .more
+        return ToolbarStack(vertical: vertical) {
+            if keepsMore { Spacer(minLength: 0) }
             keptControl(vertical: vertical).rotationEffect(.degrees(upright))
-            Spacer(minLength: 0)
+            if !keepsMore { Spacer(minLength: 0) }
             if arrangement.contents.isTransferring { StripTransferIndicator(session: session).rotationEffect(.degrees(upright)) }
             handlePlace(vertical: vertical)
         }
@@ -413,7 +411,7 @@ struct ControlStrip: View {
         // one before, which may have begun a few frames late.
         let left = began + Animation.controlsTime - now
         withAnimation(left > -0.05 ? motion(for: max(left, 0.03)) : nil) {
-            drag = Drag(toolbar: toolbar, landing: landing, layout: landing?.position.map(arrangement.layout) ?? layout,
+            drag = Drag(toolbar: toolbar, landing: landing,
                         isUpright: landing?.edge.isVertical ?? drag?.isUpright ?? layout.edge.isVertical, began: began)
         }
     }
@@ -450,8 +448,8 @@ struct ControlStrip: View {
     /// The place it would go to, once the finger is near one. Nothing else, or there would be lines all over the desktop.
     private func landing(of drag: Drag?) -> some View {
         ZStack {
-            if let drag, let edge = drag.landing?.edge {
-                LandingOutline(frame: drag.layout.slot).id(edge).transition(.opacity.animation(.easeOut(duration: 0.18)))
+            if let landing = drag?.landing {
+                LandingOutline(frame: landing.layout.slot).id(landing.edge).transition(.identity)
             }
             // Until the toolbar moves. It would cover this under the finger.
             Text("Drag to any side. Let go on the outline.")
@@ -550,17 +548,11 @@ struct ControlStrip: View {
                 tip(PanelHoldTip(), beside: panelFrame)
                 // With a panel open it would be over the middle of the desktop.
             } else if !isPickedUp, !isCollapsed, session.shownPage == nil, HandleTip().shouldDisplay {
-                tip(HandleTip(), beside: handleFrame)
+                tip(HandleTip(), beside: restingShape.handleFrame)
             } else if hasZoom, let zoomFrame {
                 tip(ZoomTip(), beside: zoomFrame)
             }
         }
-    }
-
-    private var handleFrame: CGRect {
-        let bar = layout.bar, length = HandleEnd.length
-        if layout.edge.isVertical { return CGRect(x: bar.minX, y: bar.maxY - length, width: bar.width, height: length) }
-        return CGRect(x: layoutDirection == .leftToRight ? bar.maxX - length : bar.minX, y: bar.minY, width: length, height: bar.height)
     }
 
     private func tip(_ tip: some Tip, beside frame: CGRect) -> some View {
@@ -738,26 +730,17 @@ extension Animation {
 /// there, and lose it with every move of a finger.
 private struct Moving<Content: View>: View, Animatable {
     var shape: ToolbarShape
-    /// How far the finger has taken it. An `offset` has a clock of its own, and after a late frame the toolbar would be off
-    /// the screen until both are there.
-    var travel: CGSize
     @ViewBuilder var content: (ToolbarShape) -> Content
 
-    nonisolated var animatableData: AnimatablePair<CGPoint.AnimatableData, AnimatablePair<CGFloat, CGSize.AnimatableData>> {
-        get { AnimatablePair(shape.handle.animatableData, AnimatablePair(shape.length, travel.animatableData)) }
+    nonisolated var animatableData: AnimatablePair<CGPoint.AnimatableData, CGFloat> {
+        get { AnimatablePair(shape.handle.animatableData, shape.length) }
         set {
             shape.handle.animatableData = newValue.first
-            shape.length = newValue.second.first
-            travel.animatableData = newValue.second.second
+            shape.length = newValue.second
         }
     }
 
-    var body: some View {
-        var shape = shape
-        shape.handle.x += travel.width
-        shape.handle.y += travel.height
-        return content(shape)
-    }
+    var body: some View { content(shape) }
 }
 
 /// The same for the angle alone.

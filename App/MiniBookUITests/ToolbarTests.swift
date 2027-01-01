@@ -505,15 +505,10 @@ final class ToolbarTests: XCTestCase {
         app.moveToolbar(to: .right)
         settle()
         let place = strip.frame, outline = CGPoint(x: pad.frame.midX, y: pad.frame.minY - 34)
-        func drag(to point: CGPoint) {
-            app.buttons["collapse-controls"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-                .press(forDuration: XCUIApplication.toolbarHold, thenDragTo: app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: point.x, dy: point.y)),
-                       withVelocity: .default, thenHoldForDuration: 0.2)
-        }
-        drag(to: CGPoint(x: outline.x + 10, y: outline.y + 140))
+        holdToolbar(at: CGVector(dx: outline.x + 10, dy: outline.y + 140), in: app, for: 0.2)
         settle()
         XCTAssertEqual(strip.frame, place)
-        drag(to: outline)
+        holdToolbar(at: CGVector(dx: outline.x, dy: outline.y), in: app, for: 0.2)
         strip.waitForFrame("on the outline") { $0.width > $0.height && abs($0.midY - outline.y) < 20 }
         app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
     }
@@ -554,20 +549,23 @@ final class ToolbarTests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         settle()
         XCTAssertGreaterThan(strip.frame.width, strip.frame.height)
+        let top = strip.frame
+        XCTAssertLessThan(top.midY, display.midY)
         holdToolbar(at: CGVector(dx: display.minX + 30, dy: display.midY), in: app)
         XCTAssertTrue(app.keyboards.firstMatch.exists)
         app.press(.keyboard)
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         settle()
         XCTAssertGreaterThan(strip.frame.width, strip.frame.height, "\(strip.frame)")
+        XCTAssertEqual(strip.frame, top)
     }
 
     /// Until what opens during the drag is there.
     @MainActor
-    private func holdToolbar(at point: CGVector, in app: XCUIApplication) {
+    private func holdToolbar(at point: CGVector, in app: XCUIApplication, for duration: TimeInterval = 7) {
         app.buttons["collapse-controls"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             .press(forDuration: XCUIApplication.toolbarHold, thenDragTo: app.coordinate(withNormalizedOffset: .zero).withOffset(point),
-                   withVelocity: .default, thenHoldForDuration: 7)
+                   withVelocity: .default, thenHoldForDuration: duration)
     }
 
     /// A control that moves the toolbar takes the next touch where it was, for 400 milliseconds.

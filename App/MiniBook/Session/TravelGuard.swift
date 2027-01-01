@@ -33,14 +33,14 @@ struct TravelGuard: View, Animatable {
     }
 
     var body: some View {
-        // With Reduce Motion the toolbar is at its target at once.
-        Gate(place: place, target: target, handle: (reduceMotion ? targetShape : shape)?.handleFrame ?? .null, isSent: isSent, move: move)
+        Gate(place: place, target: target, handle: ToolbarShape.visibleHandle(moving: shape, target: targetShape, reduceMotion: reduceMotion),
+             isSent: isSent, move: move)
             .accessibilityHidden(true)
     }
 
     private struct Gate: UIViewRepresentable {
         let place: CGRect, target: CGRect
-        let handle: CGRect
+        let handle: ToolbarShape?
         let isSent: Bool
         let move: PanelMove?
 
@@ -55,7 +55,7 @@ struct TravelGuard: View, Animatable {
     final class GateView: UIView {
         var travel = ToolbarTravel(limit: Animation.controlsTime + 1.7)
         var place = CGRect.zero
-        var handle = CGRect.null
+        var handle: ToolbarShape?
         var move: PanelMove?
         private var link: CADisplayLink?
         private var frames = 0
@@ -85,7 +85,7 @@ struct TravelGuard: View, Animatable {
 
         override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
             // Not the pointer as it passes, nor what accessibility asks.
-            guard let event, event.type == .touches, !handle.contains(point) else { return nil }
+            guard let event, event.type == .touches, handle?.containsHandle(point) != true else { return nil }
             let isEarly = place.contains(point) && move?.refuses(point, at: event.timestamp) == true
             return isEarly || travel.refuses(point, at: event.timestamp) ? self : nil
         }

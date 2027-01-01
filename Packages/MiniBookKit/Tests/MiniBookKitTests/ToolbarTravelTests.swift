@@ -7,6 +7,16 @@ import Testing
 
 /// From the bottom of an iPhone to above its keyboard, unless a test says otherwise.
 @Suite struct ToolbarTravelTests {
+    @Test func theHandleJumpsWithReduceMotionAndTheKeyRowHasNone() {
+        let moving = ToolbarShape(of: low, edge: .bottom), target = ToolbarShape(of: side, edge: .right)
+        for jumps in [false, true] {
+            let handle = ToolbarShape.visibleHandle(moving: moving, target: target, reduceMotion: jumps)
+            #expect(handle?.containsHandle(moving.handle) == !jumps)
+            #expect(handle?.containsHandle(target.handle) == jumps)
+            #expect(ToolbarShape.visibleHandle(moving: nil, target: nil, reduceMotion: jumps) == nil)
+        }
+    }
+
     private let low = CGRect(x: 16, y: 796, width: 370, height: 52), high = CGRect(x: 16, y: 513, width: 370, height: 52)
     private let side = CGRect(x: 392, y: 91, width: 52, height: 193)
     private let key = CGPoint(x: 150, y: 539), old = CGPoint(x: 150, y: 822), between = CGPoint(x: 150, y: 700), desktop = CGPoint(x: 150, y: 200)

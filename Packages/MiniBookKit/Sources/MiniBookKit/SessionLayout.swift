@@ -480,7 +480,8 @@ public struct SessionLayout: Sendable, Hashable {
     /// What a toolbar that is let go of would do.
     public struct Landing: Sendable, Hashable {
         /// Whose outline is lit.
-        public let edge: DisplayEdge
+        public var edge: DisplayEdge { layout.edge }
+        public let layout: SessionLayout
         /// `nil`: it stays where it is.
         public let position: ControlStripPosition?
     }
@@ -500,15 +501,19 @@ public struct SessionLayout: Sendable, Hashable {
     /// back to where it was. An edge that can't have the toolbar has none.
     /// - Parameter lit: The edge whose outline is lit, and at first its own.
     public func landing(at point: CGPoint, travel: CGSize, lit: DisplayEdge?, arrange: (ControlStripPosition) -> SessionLayout) -> Landing? {
-        guard hypot(travel.width, travel.height) >= Self.leastTravel else { return Landing(edge: edge, position: nil) }
+        func distance(to slot: CGRect, at edge: DisplayEdge) -> CGFloat {
+            hypot(max(slot.minX - point.x, 0, point.x - slot.maxX), max(slot.minY - point.y, 0, point.y - slot.maxY)) - (edge == lit ? Self.lead : 0)
+        }
+        guard hypot(travel.width, travel.height) >= Self.leastTravel else {
+            return distance(to: slot, at: edge) < Self.nearness ? Landing(layout: self, position: nil) : nil
+        }
         var (nearest, least): (Landing?, CGFloat) = (nil, Self.nearness)
         // The bottom before the others where it is a tie, as in a corner.
         for edge in [DisplayEdge.bottom, .right, .left, .top] {
             let position = position(at: edge, point: point, travel: travel, arrange: arrange), place = arrange(position)
             guard place.edge == edge else { continue }
-            let slot = place.slot
-            let distance = hypot(max(slot.minX - point.x, 0, point.x - slot.maxX), max(slot.minY - point.y, 0, point.y - slot.maxY)) - (edge == lit ? Self.lead : 0)
-            if distance < least { (nearest, least) = (Landing(edge: edge, position: position), distance) }
+            let score = distance(to: place.slot, at: edge)
+            if score < least { (nearest, least) = (Landing(layout: place, position: position), score) }
         }
         return nearest
     }
@@ -581,10 +586,10 @@ public struct ToolbarShape: Sendable, Hashable {
     }
 
     /// At rest. A row has its handle at the trailing end and a column at the lower one.
-    public init(of frame: CGRect, isLeftToRight: Bool = true) {
-        let isUpright = frame.height > frame.width, half = Self.handleLength / 2
+    public init(of frame: CGRect, edge: DisplayEdge, isLeftToRight: Bool = true) {
+        let isUpright = edge.isVertical, half = Self.handleLength / 2
         let handle = isUpright ? CGPoint(x: frame.midX, y: frame.maxY - half) : CGPoint(x: isLeftToRight ? frame.maxX - half : frame.minX + half, y: frame.midY)
-        self.init(handle: handle, length: max(frame.width, frame.height), isUpright: isUpright, isLeftToRight: isLeftToRight)
+        self.init(handle: handle, length: isUpright ? frame.height : frame.width, isUpright: isUpright, isLeftToRight: isLeftToRight)
     }
 
     /// A long one goes in to the handle while it turns, and out again, instead of sweeping across the screen.
@@ -603,11 +608,20 @@ public struct ToolbarShape: Sendable, Hashable {
     /// Clockwise, in degrees. From right to left a row goes out to the other side, and stands up the other way round.
     public func turn(from isUpright: Bool) -> CGFloat { (angle - (isUpright ? 90 : 0)) * (isLeftToRight ? 1 : -1) }
 
-    /// The place of the handle, in which ``ToolbarShift`` has the say.
-    public var handleFrame: CGRect {
-        let part = angle / 90, more = (SessionLayout.thickness - Self.handleLength) * part
-        let (width, height) = (Self.handleLength + more, SessionLayout.thickness - more)
-        return CGRect(x: handle.x - width / 2, y: handle.y - height / 2, width: width, height: height)
+    /// At rest, for the tip and for ``ToolbarShift``.
+    public var handleFrame: CGRect { frame(isUpright: angle == 90, length: Self.handleLength) }
+
+    /// Undo the turn about the handle, into the coordinates of a horizontal bar.
+    public func containsHandle(_ point: CGPoint) -> Bool {
+        let radians = turn(from: false) * .pi / 180
+        let x = point.x - handle.x, y = point.y - handle.y
+        return abs(x * cos(radians) + y * sin(radians)) < Self.handleLength / 2
+            && abs(y * cos(radians) - x * sin(radians)) < SessionLayout.thickness / 2
+    }
+
+    /// The separate key row has no handle. With Reduce Motion the bar is at its destination immediately.
+    public static func visibleHandle(moving: Self?, target: Self?, reduceMotion: Bool) -> Self? {
+        reduceMotion ? target : moving
     }
 }
 
