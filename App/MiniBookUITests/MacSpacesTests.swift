@@ -59,16 +59,34 @@ final class MacSpacesTests: XCTestCase {
         app.toolbarKey("pinned-keys").tap()
         let edit = app.buttons["edit-from-shortcuts"].waitToExist()
         let grid = edit.frame.union(app.element("shortcut-pages").waitToExist().frame).insetBy(dx: -16, dy: -16)
-        let (presses, card) = try XCTUnwrap(cards.first { !grid.intersects($0.card.frame) }, "Shortcuts covers the Spaces: \(grid)")
+        let map = app.scrollViews.containing(.button, identifier: "space-1").firstMatch
+        let viewport = map.frame.intersection(app.windowFrame)
+        // The bottom 44 points select the Space even when the card has window buttons.
+        func visibleFoot(_ frame: CGRect, in viewport: CGRect) -> CGRect {
+            let foot = CGRect(x: frame.minX, y: frame.maxY - 44, width: frame.width, height: 44)
+            return foot.intersection(frame).intersection(viewport).insetBy(dx: 8, dy: 8)
+        }
+        let candidates = cards.map { entry in
+            let frame = entry.card.frame
+            let point = CGPoint(x: frame.midX, y: frame.maxY - 22)
+            return (entry.presses, entry.card, frame: frame, point: point)
+        }
+        let (presses, card, _, point) = try XCTUnwrap(candidates.first {
+            visibleFoot($0.frame, in: viewport).contains($0.point) && !grid.contains($0.point)
+        }, "No Space clear of Shortcuts \(grid) in \(viewport), cards \(candidates.map { $0.frame })")
+        let origin = app.frame.origin
+        let target = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: point.x - origin.x, dy: point.y - origin.y))
 
-        tapFoot(of: card)
+        target.tap()
         XCTAssertTrue(edit.waitForNonExistence(timeout: 5))
         // As long as the Mac takes to follow a card.
         Thread.sleep(forTimeInterval: 2)
         app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks", timeout: 5)
         XCTAssertTrue(first.isSelected && !card.isSelected)
 
-        tapFoot(of: card)
+        let foot = visibleFoot(card.frame, in: map.frame.intersection(app.windowFrame))
+        guard foot.contains(point) else { return XCTFail("The Space's foot \(foot) no longer contains \(point)") }
+        target.tap()
         app.expectRemoteDisplay(staysAt: " \(presses) key presses, 0 clicks", timeout: 10)
         XCTAssertTrue(card.wait(for: \.isSelected, toEqual: true, timeout: 5))
     }
