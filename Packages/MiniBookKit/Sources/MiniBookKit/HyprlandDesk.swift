@@ -25,6 +25,9 @@ public struct HyprlandState: Sendable, Hashable {
         public var appID: String?
         /// Where it is on its monitor. `nil` where that is not known.
         public var place: Place?
+        /// The same for all the windows that share a frame as tabs.
+        public var group: Window.ID?
+        public var isFrontTab = false
     }
 
     /// Where a window is on its monitor, and what it covers.
@@ -40,9 +43,6 @@ public struct HyprlandState: Sendable, Hashable {
         public var isOverFullScreen = false
         /// Not drawn at all, as a terminal whose place the app started from it has taken.
         public var isConcealed = false
-        /// The same for all the windows that share a frame as tabs.
-        public var group: Window.ID?
-        public var isFrontTab = false
     }
 
     /// Where Omarchy keeps windows that are on no workspace. Its console is another such place, with
@@ -89,7 +89,7 @@ public struct HyprlandState: Sendable, Hashable {
               let window = windows[source]?.first(where: { $0.id == id })
         else { return }
         // Hyprland moves all the tabs of a group together.
-        let isMoved = { (other: Window) in other.id == id || window.place?.group != nil && other.place?.group == window.place?.group }
+        let isMoved = { (other: Window) in other.id == id || window.group != nil && other.group == window.group }
         var moved = windows[source]?.filter(isMoved) ?? []
         windows[source]?.removeAll(where: isMoved)
         if windows[source]?.isEmpty == true { windows[source] = nil }
@@ -264,6 +264,7 @@ enum HyprlandCommand {
             var acceptsInput: Lenient<Bool>?
             /// Every tab of its group, in order, itself among them. Empty without one.
             var grouped: Lenient<[String]>?
+            var group: String? { grouped?.value.flatMap { $0.count > 1 ? $0.first : nil } }
             /// 0 for the last one that had the focus.
             var focusHistoryID: Lenient<Int>?
 
@@ -368,7 +369,6 @@ enum HyprlandCommand {
                       let area = monitor.usableFrame
                 else { continue }
                 let isFloating = client.floating == true, isPinned = isFloating && client.pinned?.value == true
-                let group = client.grouped?.value.flatMap { $0.count > 1 ? $0.first : nil }
                 places[client.address] = HyprlandState.Place(
                     frame: ViewRect(x: (Double(at[0]) - area.minX) / area.width, y: (Double(at[1]) - area.minY) / area.height,
                                     width: Double(size[0]) / area.width, height: Double(size[1]) / area.height),
@@ -376,15 +376,8 @@ enum HyprlandCommand {
                     isFullScreen: (client.fullscreen?.value ?? 0) > 0,
                     isOverFullScreen: isPinned || isFloating && client.allowedOverFullscreen?.value == true,
                     // Some versions say so of the tabs behind the one in view, too.
-                    isConcealed: client.hidden?.value == true && group == nil, group: group
+                    isConcealed: client.hidden?.value == true && client.group == nil
                 )
-            }
-            for tabs in Dictionary(grouping: clients.filter { places[$0.address]?.group != nil }, by: { places[$0.address]?.group }).values {
-                let inView = tabs.filter { $0.acceptsInput?.value != false && $0.hidden?.value != true }
-                // Behind a full-screen window none of them takes any input.
-                func age(_ client: Client) -> Int { client.focusHistoryID?.value.flatMap { $0 >= 0 ? $0 : nil } ?? .max }
-                let front = inView.count == 1 ? inView[0] : (inView.isEmpty ? tabs : inView).min { age($0) < age($1) }
-                if let front { places[front.address]?.isFrontTab = true }
             }
             return places
         }
@@ -422,6 +415,14 @@ enum HyprlandCommand {
         }
         let places = answer.places
         func named(_ clients: [Answer.Client]) -> [HyprlandState.Window] {
+            let groups = Dictionary(grouping: clients.filter { $0.group != nil }, by: \.group)
+            let frontTabs = Set(groups.values.compactMap { tabs in
+                let visible = tabs.filter { $0.hidden?.value != true }
+                let takingInput = visible.filter { $0.acceptsInput?.value != false }
+                // Behind a full-screen window none of them takes input.
+                func age(_ client: Answer.Client) -> Int { client.focusHistoryID?.value.flatMap { $0 >= 0 ? $0 : nil } ?? .max }
+                return (takingInput.isEmpty ? visible : takingInput).min { age($0) < age($1) }?.address
+            })
             let apps = clients.map { $0.isMessage ? String(localized: "Hyprland Message", bundle: #bundle) : appName(class: $0.class ?? "") }
             let counts = Dictionary(grouping: apps, by: \.self).mapValues(\.count)
             return zip(clients, apps).map { client, app in
@@ -430,7 +431,7 @@ enum HyprlandCommand {
                 let label = counts[app] == 1 ? app ?? fullTitle : fullTitle
                 return HyprlandState.Window(id: client.address, label: label, title: fullTitle, app: app == fullTitle ? nil : app, isMessage: client.isMessage,
                                             appID: client.class.flatMap { !client.isMessage && HyprlandIcons.isClass($0) ? $0 : nil },
-                                            place: places[client.address])
+                                            place: places[client.address], group: client.group, isFrontTab: frontTabs.contains(client.address))
             }
         }
         let currentWorkspace = number(monitor?.activeWorkspace.id)
@@ -889,6 +890,8 @@ public enum OmarchyShortcut: Sendable, CaseIterable {
 /// A Hyprland desktop that exists only in memory, for tests and the simulated environment. It
 /// answers ``HyprlandCommand``s as `hyprctl` would.
 final class ScriptedHyprland: Sendable {
+    typealias Frame = (x: Int, y: Int, width: Int, height: Int)
+
     struct Client: Sendable {
         var address: String
         var app: String
@@ -901,6 +904,11 @@ final class ScriptedHyprland: Sendable {
         /// The windows with the same are tabs in one place, the first of them in view.
         var group: String?
         var isFullScreen = false
+        var floatingFrame: Frame?
+
+        func sharesTabs(with other: Client) -> Bool {
+            group != nil && group == other.group && workspace == other.workspace && hidden == other.hidden
+        }
     }
 
     struct Desk: Sendable {
@@ -959,10 +967,11 @@ final class ScriptedHyprland: Sendable {
             let frames = Self.frames(on: desk)
             let answer: [String: Any] = [
                 "clients": desk.clients.map { client in
-                    ["address": client.address, "class": client.app, "title": client.title, "mapped": true,
-                     "at": Array((frames[client.address] ?? []).prefix(2)), "size": Array((frames[client.address] ?? []).suffix(2)),
-                     "floating": client.isOffScreen || desk.layouts[client.workspace] == .floating, "monitor": 0, "fullscreen": client.isFullScreen ? 2 : 0,
-                     "grouped": client.group.map { group in desk.clients.filter { $0.group == group }.map(\.address) } ?? [],
+                    guard let frame = frames[client.address] else { preconditionFailure("Missing simulated window frame") }
+                    return ["address": client.address, "class": client.app, "title": client.title, "mapped": true,
+                     "at": [frame.x, frame.y], "size": [frame.width, frame.height],
+                     "floating": client.isOffScreen || client.floatingFrame != nil || desk.layouts[client.workspace] == .floating, "monitor": 0, "fullscreen": client.isFullScreen ? 2 : 0,
+                     "grouped": desk.clients.filter { client.sharesTabs(with: $0) }.map(\.address),
                      "workspace": client.hidden.map { ["type": "special", "name": "special:\($0.rawValue)"] } ?? ["id": client.workspace]] as [String: Any]
                 },
                 "monitors": [["id": 0, "name": "HEADLESS-1", "reserved": [0, 26, 0, 0], "focused": true, "activeWorkspace": ["id": desk.current],
@@ -980,39 +989,40 @@ final class ScriptedHyprland: Sendable {
     }
 
     /// The left, top, width and height of each window, as the layout of its workspace has them.
-    private static func frames(on desk: Desk) -> [String: [Int]] {
-        var frames: [String: [Int]] = [:]
+    private static func frames(on desk: Desk) -> [String: Frame] {
+        var frames: [String: Frame] = [:]
         let gap = 10, area = (x: 10, y: 36, width: 1900, height: 1034)
         for (workspace, clients) in Dictionary(grouping: desk.clients, by: \.workspace) {
             var places: [[ScriptedHyprland.Client]] = []
             for client in clients where !client.isOffScreen && client.hidden == nil {
-                if let group = client.group, let index = places.firstIndex(where: { $0[0].group == group }) { places[index].append(client) } else { places.append([client]) }
+                if let frame = client.floatingFrame { frames[client.address] = frame; continue }
+                if let index = places.firstIndex(where: { client.sharesTabs(with: $0[0]) }) { places[index].append(client) } else { places.append([client]) }
             }
             var rest = area
             // The one with the focus is in view.
             let column = area.width * 2 / 5, focus = places.firstIndex { $0.contains { $0.address == desk.focused } } ?? 0
             let offset = max(0, (focus + 1) * (column + gap) - gap - area.width)
             for (index, tabs) in places.enumerated() {
-                var frame: [Int]
+                var frame: Frame
                 switch desk.layouts[workspace] {
-                case .scrolling where places.count > 1: frame = [area.x + index * (column + gap) - offset, area.y, column, area.height]
-                case .floating: frame = [160 + index % 5 * 330, 110 + index % 3 * 190, 900, 560]
+                case .scrolling where places.count > 1: frame = (area.x + index * (column + gap) - offset, area.y, column, area.height)
+                case .floating: frame = (160 + index % 5 * 330, 110 + index % 3 * 190, 900, 560)
                 default:
-                    frame = [rest.x, rest.y, rest.width, rest.height]
+                    frame = rest
                     if index < places.count - 1 {
                         if rest.width >= rest.height {
-                            frame[2] = (rest.width - gap) / 2
-                            rest = (rest.x + frame[2] + gap, rest.y, rest.width - frame[2] - gap, rest.height)
+                            frame.width = (rest.width - gap) / 2
+                            rest = (rest.x + frame.width + gap, rest.y, rest.width - frame.width - gap, rest.height)
                         } else {
-                            frame[3] = (rest.height - gap) / 2
-                            rest = (rest.x, rest.y + frame[3] + gap, rest.width, rest.height - frame[3] - gap)
+                            frame.height = (rest.height - gap) / 2
+                            rest = (rest.x, rest.y + frame.height + gap, rest.width, rest.height - frame.height - gap)
                         }
                     }
                 }
-                for client in tabs { frames[client.address] = client.isFullScreen ? [0, 0, 1920, 1080] : frame }
+                for client in tabs { frames[client.address] = client.isFullScreen ? (0, 0, 1920, 1080) : frame }
             }
-            for client in clients where client.isOffScreen { frames[client.address] = [-40_000, 0, 550, 150] }
-            for client in clients where client.hidden != nil && !client.isOffScreen { frames[client.address] = [area.x, area.y, area.width, area.height] }
+            for client in clients where client.isOffScreen { frames[client.address] = (-40_000, 0, 550, 150) }
+            for client in clients where client.hidden != nil && !client.isOffScreen { frames[client.address] = area }
         }
         return frames
     }
@@ -1048,10 +1058,15 @@ final class ScriptedHyprland: Sendable {
             }
         } else if let match = plain.firstMatch(of: /window\.move\({ workspace = "(\d+)", follow = false, window = "address:(0x[0-9a-f]+)" }\)/),
                   let index = desk.clients.firstIndex(where: { $0.address == match.2 }), let workspace = Int(match.1) {
-            desk.clients[index].workspace = workspace
-            desk.clients[index].hidden = nil
-            if desk.focused == desk.clients[index].address {
-                desk.focused = desk.clients.first { $0.workspace == desk.current }?.address
+            let source = desk.clients[index]
+            var movedFocus = false
+            for member in desk.clients.indices where member == index || source.sharesTabs(with: desk.clients[member]) {
+                if desk.focused == desk.clients[member].address { movedFocus = true }
+                desk.clients[member].workspace = workspace
+                desk.clients[member].hidden = nil
+            }
+            if movedFocus {
+                desk.focused = desk.clients.first { $0.workspace == desk.current && $0.hidden == nil && !$0.isOffScreen }?.address
             }
         } else if let match = plain.firstMatch(of: /window\.center\({ window = "address:(0x[0-9a-f]+)" }\)/),
                   let index = desk.clients.firstIndex(where: { $0.address == match.1 }) {

@@ -1376,8 +1376,8 @@ final class SessionFlowTests: XCTestCase {
 
     /// Use the Duo’s own posture. Dividing even its open screen in half can leave room for only the strip.
     @MainActor
-    private func showWindowsOnTheMap() throws -> XCUIApplication {
-        let app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true)
+    private func showWindowsOnTheMap(scenario: String = "omarchy") throws -> XCUIApplication {
+        let app = XCUIApplication.minibook(scenario: scenario, autoConnect: true)
         // The toolbar slides to its place as the session starts, and a tap meanwhile misses.
         app.buttons["more-menu"].waitToExist().waitForFrame("at rest") { !$0.isEmpty }
         app.openWorkspaceMap()
@@ -1452,13 +1452,8 @@ final class SessionFlowTests: XCTestCase {
 
     /// Each window has its own place and share on its workspace's card, whatever arranges them.
     @MainActor
-    func testWindowsAreOnTheMapWhereTheyAreOnTheDesktop() {
-        let app = XCUIApplication.minibook(scenario: "omarchy-layouts", autoConnect: true)
-        app.openWorkspaceMap()
-        app.buttons["map-show-windows"].tapAtRest()
-        app.buttons["Trust"].firstMatch.waitToExist().tap()
-        XCTAssertTrue(app.buttons["Trust"].firstMatch.waitForNonExistence(timeout: 5))
-        app.showWorkspaceMap()
+    func testWindowsAreOnTheMapWhereTheyAreOnTheDesktop() throws {
+        let app = try showWindowsOnTheMap(scenario: "omarchy-layouts")
         let map = app.workspaceMap
         func window(_ id: String) -> XCUIElement { map.buttons["window-\(id)"].waitToExist() }
         let shot = XCTAttachment(screenshot: app.screenshot())
@@ -1492,16 +1487,44 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertTrue(map.buttons["workspace-3"].isSelected)
     }
 
+    @MainActor
+    func testACoveredWindowCannotTakeATapOrDrag() throws {
+        let app = try showWindowsOnTheMap(scenario: "omarchy-overlap")
+        let map = app.workspaceMap, card = map.buttons["workspace-1"].waitToExist()
+        let behind = map.buttons["window-0xa1"].waitToExist(), front = map.buttons["window-0xa3"].waitToExist()
+        XCTAssertFalse(map.buttons["window-0xa2"].exists)
+        XCTAssertTrue(behind.frame.contains(front.frame))
+        let point = card.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: front.frame.minX - card.frame.minX - 5, dy: front.frame.minY + 9 - card.frame.minY))
+        point.tap()
+        XCTAssertTrue(behind.wait(for: \.isSelected, toEqual: true, timeout: 10))
+        let destination = map.buttons["workspace-5"]
+        point.press(forDuration: 0.1, thenDragTo: destination.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+        wait(for: [expectation(for: NSPredicate { _, _ in behind.exists && destination.frame.contains(behind.frame) }, evaluatedWith: nil)], timeout: 10)
+        card.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.1)).press(forDuration: 1.2)
+        let covered = app.buttons["listed-window-0xa2"].waitToExist()
+        covered.tap()
+        XCTAssertTrue(covered.waitForNonExistence(timeout: 5))
+        card.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.1)).press(forDuration: 1.2)
+        XCTAssertTrue(covered.waitToExist().isSelected)
+        app.buttons["listed-window-0xa3"].tap()
+        XCTAssertTrue(covered.waitForNonExistence(timeout: 5))
+
+        // The left window is read first even though it is drawn last.
+        let left = map.buttons["window-0xb2"].waitToExist(), right = map.buttons["window-0xb1"].waitToExist()
+        let ids = map.buttons.allElementsBoundByIndex.map(\.identifier).filter { $0.hasPrefix("window-0xb") }
+        XCTAssertEqual(ids, ["window-0xb2", "window-0xb1"])
+        XCTAssertLessThan(left.frame.minX, right.frame.minX)
+        let overlap = left.frame.intersection(right.frame)
+        XCTAssertFalse(overlap.isEmpty)
+        map.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: overlap.midX - map.frame.minX, dy: overlap.midY - map.frame.minY)).tap()
+        XCTAssertTrue(left.wait(for: \.isSelected, toEqual: true, timeout: 10))
+    }
+
     /// A tap on a tile too small for a finger goes to the workspace, and not to a window beside it. The list has that window.
     /// A large iPad has none that small, and there the tap is for the window.
     @MainActor
-    func testATileTooSmallToTapIsReachedFromTheList() {
-        let app = XCUIApplication.minibook(scenario: "omarchy-crowded", autoConnect: true)
-        app.openWorkspaceMap()
-        app.buttons["map-show-windows"].tapAtRest()
-        app.buttons["Trust"].firstMatch.waitToExist().tap()
-        XCTAssertTrue(app.buttons["Trust"].firstMatch.waitForNonExistence(timeout: 5))
-        app.showWorkspaceMap()
+    func testATileTooSmallToTapIsReachedFromTheList() throws {
+        let app = try showWindowsOnTheMap(scenario: "omarchy-crowded")
         let map = app.workspaceMap, card = map.buttons["workspace-1"].waitToExist()
         map.buttons["workspace-4"].tap()
         XCTAssertTrue(map.buttons["workspace-4"].wait(for: \.isSelected, toEqual: true, timeout: 10))

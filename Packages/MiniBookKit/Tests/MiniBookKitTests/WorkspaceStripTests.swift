@@ -303,7 +303,7 @@ import Testing
 
 @MainActor
 @Suite(.timeLimit(.minutes(10))) struct HyprlandDeskTests {
-    private struct Shell: SSHSessionHandle {
+    struct Shell: SSHSessionHandle {
         var server = Endpoint(host: "omarchy", port: 22)
         var answer: @Sendable (String) async throws -> Data
         func makeTunnel(to peer: Endpoint, hostFromServer: String) -> any TransportProvider { SimulatedTransport(peer: peer, isTunnelled: true) }

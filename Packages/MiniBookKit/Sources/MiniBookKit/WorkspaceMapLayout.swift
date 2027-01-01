@@ -91,7 +91,7 @@ public struct WorkspaceMapLayout: Sendable, Hashable {
     ///   button for the windows put away.
     public init(workspaces: [Int], current: Int?, empty: Set<Int> = [], in size: ViewSize) {
         guard !workspaces.isEmpty, size.width > 0, size.height > 0 else { return }
-        if size.height > Self.highestInADeck, size.height > size.width, let rows = Self.tallRows(of: workspaces, current: current, empty: empty, in: size) {
+        if size.height > Self.highestInADeck, size.height > size.width, let rows = Self.tallRows(of: workspaces, empty: empty, in: size) {
             cards = Self.cards(in: rows, widest: nil, small: empty, of: size)
             return
         }
@@ -129,7 +129,7 @@ public struct WorkspaceMapLayout: Sendable, Hashable {
     /// The workspaces with windows above each other, or from four on two in a row, as large as each other whichever is
     /// current. The empty ones are in low rows between them, or a single one is beside others that would otherwise need a row more.
     /// `nil` where it is too low for that, or there are no windows.
-    private static func tallRows(of workspaces: [Int], current: Int?, empty: Set<Int>, in size: ViewSize) -> [ArraySlice<Int>]? {
+    private static func tallRows(of workspaces: [Int], empty: Set<Int>, in size: ViewSize) -> [ArraySlice<Int>]? {
         let count = workspaces.count { !empty.contains($0) }
         guard count > 0 else { return nil }
         /// How many rows have windows, how many empty cards are in those, and how many rows there are: the fewer the better.
@@ -138,8 +138,8 @@ public struct WorkspaceMapLayout: Sendable, Hashable {
             let small = row.count(where: empty.contains), full = row.count - small
             let room = size.width - spacing * Double(row.count - 1)
             if full == 0 {
-                // The current one may have the button for the windows put away beside its number.
-                return room / Double(small) >= (row.contains { $0 == current } ? numberWidth + awayWidth : emptySide) ? (0, 0, 1) : nil
+                // Any of them can become current and need the button for windows put away.
+                return room / Double(small) >= numberWidth + awayWidth ? (0, 0, 1) : nil
             }
             return full <= most && small <= 1 && (room - emptySide * Double(small)) / Double(full) >= minimumTile.width + 2 * padding ? (1, small, 1) : nil
         }

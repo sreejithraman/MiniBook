@@ -124,11 +124,14 @@ import Testing
         #expect((size.width - 5 * 2) / 6 >= 44)
         let map = WorkspaceMapLayout(workspaces: Array(1...5), current: 1, empty: [4, 5], in: ViewSize(width: size.width, height: cards))
         #expect(map.cards.count == 5)
+        let window = HyprlandState.Window(id: "0xa", label: "Foot", title: "Terminal", place: .init(frame: ViewRect(x: 0, y: 0, width: 1, height: 1)))
         for card in map.cards {
             #expect(card.frame.width >= 44 && card.frame.height >= 44 && card.frame.maxY <= cards + 0.01)
-            let tiles = WorkspaceMapLayout.tiles(for: 1, in: card.frame.size, isCurrent: card.workspace == 1)
-            // The others are empty.
-            #expect(card.workspace > 3 || tiles.frames.allSatisfy { $0.height >= 44 })
+            if card.workspace <= 3 {
+                let tiles = WorkspaceTiles(for: [window], focused: nil, in: card.frame.size)
+                let target = try #require(tiles.tiles.first).target
+                #expect(target.height >= 44 && target.minY >= WorkspaceMapLayout.headerHeight && target.maxY <= card.frame.height)
+            }
         }
     }
 

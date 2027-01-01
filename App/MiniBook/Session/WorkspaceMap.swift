@@ -483,7 +483,7 @@ private struct WorkspaceCard: View {
             // The tile has room for only one of them, and may show no more than the icon.
             .accessibilityLabel(Text(verbatim: window.label))
             .accessibilityValue(tile.tabs > 1 ? Text("\(detail), ^[\(tile.tabs) window](inflect: true) in tabs") : Text(verbatim: detail))
-            .accessibilityHint("Drag to move it to another workspace")
+            .accessibilityHint(tile.canBeTapped ? "Drag to move it to another workspace" : "Use actions to move it to another workspace")
             // No finger has to find it.
             .accessibilityAction { focus(window) }
             .accessibilityAddTraits(isFocused ? .isSelected : [])

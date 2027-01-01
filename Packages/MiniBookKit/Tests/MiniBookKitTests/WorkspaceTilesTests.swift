@@ -4,8 +4,7 @@
 import Foundation
 import RemoteDesktopCore
 import RemoteDesktopInteraction
-import RemoteDesktopSimulated
-import RemoteDesktopTransport
+import Synchronization
 import Testing
 @testable import MiniBookKit
 
@@ -21,9 +20,11 @@ import Testing
     }
 
     private func state(_ clients: [String], monitors: [String] = [monitor], focused: String = "0xa") throws -> HyprlandState {
-        try #require(HyprlandCommand.state(from: Data(
-            #"{"clients":[\#(clients.joined(separator: ","))],"monitors":[\#(monitors.joined(separator: ","))],"window":{"address":"\#(focused)"}}"#.utf8
-        )))
+        try #require(HyprlandCommand.state(from: answer(clients, monitors: monitors, focused: focused)))
+    }
+
+    private func answer(_ clients: [String], monitors: [String] = [monitor], focused: String = "0xa") -> Data {
+        Data(#"{"clients":[\#(clients.joined(separator: ","))],"monitors":[\#(monitors.joined(separator: ","))],"window":{"address":"\#(focused)"}}"#.utf8)
     }
 
     private func tiles(_ state: HyprlandState, workspace: Int = 1, in card: ViewSize? = nil) -> WorkspaceTiles {
@@ -165,18 +166,7 @@ import Testing
 
     // MARK: Without a frame
 
-    private struct Shell: SSHSessionHandle {
-        var server = Endpoint(host: "omarchy", port: 22)
-        var answer: @Sendable (String) async throws -> String
-        func makeTunnel(to peer: Endpoint, hostFromServer: String) -> any TransportProvider { SimulatedTransport(peer: peer, isTunnelled: true) }
-        func makeFileTransfer() -> any FileTransfer { fatalError("not used") }
-        func run(_ command: String) async throws -> Data { Data(try await answer(command).utf8) }
-        func close() async {}
-    }
-
-    private func answer(_ clients: [String], monitors: [String] = [monitor], more: String = "") -> String {
-        #"{"clients":[\#(clients.joined(separator: ","))],"monitors":[\#(monitors.joined(separator: ","))],"window":{"address":"0xa"}\#(more)}"#
-    }
+    private typealias Shell = HyprlandDeskTests.Shell
 
     /// Its tile and the button for the others are apart, and every window is on one of them.
     private func expectAll(_ tiles: WorkspaceTiles, of windows: [HyprlandState.Window], in card: ViewSize, sourceLocation: SourceLocation = #_sourceLocation) {
@@ -292,7 +282,7 @@ import Testing
         #expect(tiles(meanwhile).tiles.map(\.frame) == tiles(first).tiles.prefix(1).map(\.frame))
         expectAll(target, of: meanwhile.windows[workspace] ?? [], in: card)
         opener.finish()
-        for _ in 0..<2000 where desk.state?.windows[workspace]?.contains(where: { $0.id == "0xb" && $0.place != nil }) != true { try await Task.sleep(for: .milliseconds(5)) }
+        try await waitUntil(timeout: .seconds(10)) { desk.state?.windows[workspace]?.contains { $0.id == "0xb" && $0.place != nil } == true }
         let settled = try #require(desk.state)
         #expect(tiles(settled, workspace: workspace).rest.isEmpty)
         #expect(isNear(try share("0xb", tiles(settled, workspace: workspace)), [0, 0, 0.4, 1]))
@@ -435,5 +425,171 @@ import Testing
         #expect(isNear(try share("0xa1", tiles), [0, 0, 0.5, 1]))
         #expect(isNear(try share("0xa3", tiles), [0.5, 0.5, 0.5, 0.5]))
         #expect(state.windows[2]?.allSatisfy { $0.place?.isFloating == true } == true)
+    }
+
+    @Test func aCoveredFloatCannotTakeTheWindowBehindIt() throws {
+        let map = tiles(try state([
+            client("0xa", (10, 36), (1900, 1034)), client("0xb", (600, 400), (120, 120), floating: true),
+            client("0xc", (580, 380), (600, 600), floating: true),
+        ]))
+        #expect(map.window(at: ViewPoint(x: 55, y: 60))?.id == "0xa")
+        #expect(map.tiles.map(\.id) == ["0xa", "0xc"])
+        #expect(map.rest.map(\.id) == ["0xb"])
+    }
+
+    @Test func twoFloatsCanCoverAnotherTogether() throws {
+        let map = tiles(try state([
+            client("0xa", (600, 400), (200, 120), floating: true),
+            client("0xb", (670, 380), (320, 600), floating: true),
+            client("0xc", (380, 380), (390, 600), floating: true),
+        ]))
+        #expect(map.rest.map(\.id) == ["0xa"])
+        #expect(map.tiles.map(\.id) == ["0xc", "0xb"])
+        #expect(map.window(at: ViewPoint(x: 77, y: 80))?.id == "0xc")
+    }
+
+    @Test func aCornerOverlapLeavesRoomToGrowAwayFromItsNeighbour() throws {
+        let map = tiles(try state([client("0xa", (400, 226), (400, 500), floating: true), client("0xb", (700, 626), (120, 120), floating: true)]))
+        let upper = try #require(map.tiles.first { $0.id == "0xb" })
+        #expect(abs(upper.target.width - 44) < 0.0001 && abs(upper.target.height - 44) < 0.0001, "\(upper.target)")
+        #expect(upper.target.minX == upper.frame.minX && upper.target.minY == upper.frame.minY)
+        #expect(map.window(at: upper.frame.center)?.id == "0xb")
+    }
+
+    private let pair = #","grouped":["0xa","0xb"]"#
+
+    @Test func aMissingFrontTabDoesNotRevealTheHiddenTab() throws {
+        let back = client("0xb", (10, 36), (940, 1034), pair + #","hidden":true"#)
+        let lost = try state([client("0xa", nil, nil, pair), back], focused: "0xd")
+        #expect(tiles(lost).tiles.isEmpty)
+        #expect(tiles(lost).rest == lost.windows[1])
+        let restored = tiles(try state([client("0xa", (10, 36), (940, 1034), pair), back], focused: "0xd"))
+        #expect(restored.tiles.map(\.id) == ["0xa"] && restored.tiles.first?.tabs == 2 && restored.rest.isEmpty)
+    }
+
+    @Test(arguments: [false, true]) func theListHasEveryTabWhenTheGroupIsOutOfView(covered: Bool) throws {
+        let at = (covered ? 10 : -960, 36)
+        var clients = ["0xa", "0xb"].map { client($0, at, (940, 1034), pair) }
+        if covered { clients.append(client("0xc", (0, 0), (1920, 1080), #","fullscreen":2"#)) }
+        let state = try state(clients)
+        let map = tiles(state)
+        #expect(map.rest.map(\.id) == state.windows[1]?.filter { $0.id != "0xc" }.map(\.id))
+        #expect(map.more != nil && map.tiles.count == (covered ? 1 : 0))
+    }
+
+    @Test func aPartlyScrolledFullScreenWindowLeavesItsNeighbourInView() throws {
+        let map = tiles(try state([client("0xa", (-288, 0), (1920, 1080), #","fullscreen":2"#), client("0xb", (1642, 36), (940, 1034))]))
+        #expect(map.tiles.map(\.id) == ["0xa", "0xb"] && map.rest.isEmpty)
+        #expect(map.continues == [.left, .right] && map.tiles.first?.cut == [.left])
+    }
+
+    @MainActor @Test(arguments: [true, false]) func consecutiveMovesKeepEveryTabUntilTheReply(missingSibling: Bool) async throws {
+        let before = answer([client("0xa", (10, 36), (940, 1034), pair), client("0xb", (10, 36), missingSibling ? nil : (940, 1034), pair)], focused: "0xb")
+        let after = answer(["0xa", "0xb"].map { client($0, (10, 36), (1900, 1034), workspace: 5, pair) }, focused: "0xa")
+        let (gate, opener) = AsyncStream<Void>.makeStream()
+        defer { opener.finish() }
+        let desk = HyprlandDesk(clock: TurnClock())
+        desk.connect(Shell { command in
+            guard command.contains("dispatch") else { return before }
+            for await _ in gate { break }
+            return after
+        })
+        #expect(await desk.look())
+        for destination in [4, 5] {
+            let shown = try #require(desk.state)
+            desk.move("0xa", to: destination, on: shown)
+            let pending = try #require(desk.state)
+            #expect(pending.focusedWindow == nil)
+            let map = tiles(pending, workspace: destination)
+            #expect(map.tiles.isEmpty && Set(map.rest.map(\.id)) == ["0xa", "0xb"])
+        }
+        opener.finish()
+        try await waitUntil { desk.state?.focusedWindow == "0xa" }
+        let settled = tiles(try #require(desk.state), workspace: 5)
+        #expect(settled.tiles.map(\.id) == ["0xa"] && settled.tiles.first?.tabs == 2)
+    }
+
+    @MainActor @Test func aScriptedMoveSettlesWithBothTabsAndFocusLeftBehind() async throws {
+        var fixture = ScriptedHyprland.Desk()
+        fixture.clients += ["0xa3", "0xa4"].map { .init(address: $0, app: "foot", title: "", workspace: 1, group: "tabs") }
+        fixture.focused = "0xa4"
+        let scripted = ScriptedHyprland(fixture)
+        let desk = HyprlandDesk(clock: TurnClock())
+        desk.connect(Shell { scripted.run($0) })
+        #expect(await desk.look())
+        let first = try #require(desk.state)
+        desk.move("0xa3", to: 5, on: first)
+        #expect(await desk.look())
+        let settled = try #require(desk.state)
+        #expect(settled.focusedWindow == "0xa1" && settled.windows[1]?.map(\.id) == ["0xa1", "0xa2"])
+        #expect(settled.windows[5]?.map(\.id) == ["0xa3", "0xa4"])
+        #expect(tiles(settled, workspace: 5).tiles.map(\.tabs) == [2])
+    }
+
+    @MainActor @Test func theSameDeskFollowsChangesToPlacementAlone() async throws {
+        let desk = HyprlandDesk(clock: TurnClock())
+        let reply = Mutex(Data())
+        desk.connect(Shell { _ in reply.withLock { $0 } })
+        func refresh(_ x: Int?, floating: Bool) async throws -> WorkspaceTiles {
+            let data = answer([client("0xa", x.map { ($0, 36) }, (940, 1034), floating: floating)])
+            reply.withLock { $0 = data }
+            #expect(await desk.look())
+            return tiles(try #require(desk.state))
+        }
+        let initial = try await refresh(10, floating: false), moved = try await refresh(960, floating: false)
+        #expect(initial.tiles.first?.frame != moved.tiles.first?.frame)
+        let floated = try await refresh(960, floating: true)
+        #expect(floated.tiles.first?.isFloating == true && floated.tiles.first?.frame == moved.tiles.first?.frame)
+        let lost = try await refresh(nil, floating: true)
+        #expect(lost.tiles.isEmpty && lost.rest.map(\.id) == ["0xa"])
+        let restored = try await refresh(960, floating: true)
+        #expect(restored == floated)
+    }
+
+    @Test func aTallMapReservesTheAwayButtonBeforeSelectingAnEmptyWorkspace() throws {
+        func map(_ current: Int) -> WorkspaceMapLayout {
+            WorkspaceMapLayout(workspaces: Array(1...5), current: current, empty: [2, 3, 4, 5], in: ViewSize(width: 304, height: 420))
+        }
+        let first = map(1)
+        for current in 2...5 {
+            let next = map(current)
+            #expect(first.cards == next.cards)
+            let card = try #require(next.cards.first { $0.workspace == current })
+            #expect(WorkspaceMapLayout.awayPlace(in: card.frame.size, windows: 0) == .header)
+            #expect(next.dropTarget(at: card.frame.center) == current)
+        }
+    }
+
+    @Test(arguments: [ViewSize(width: 78, height: 90), ViewSize(width: 104, height: 100), ViewSize(width: 130, height: 100),
+                      ViewSize(width: 58, height: 120), ViewSize(width: 58, height: 71)], [false, true])
+    func theNumberLayoutAndAwayButtonLeaveTheWindowReachable(size: ViewSize, away: Bool) throws {
+        let windows = try state([client("0xa", (10, 36), (1900, 1034)), client("0xb", nil, nil)]).windows[1] ?? []
+        let place = away ? WorkspaceMapLayout.awayPlace(in: size, windows: windows.count) : nil
+        let reserved = place == .header ? WorkspaceMapLayout.awayWidth : place == .tightHeader ? size.width : 0
+        let sign = WorkspaceMapLayout.hasRoomForLayout(in: size.width, windows: windows.count, headerReserve: reserved)
+        let number = WorkspaceMapLayout.numberWidth + (sign ? WorkspaceMapLayout.layoutWidth : 0)
+        var card = size
+        if place == .bottom { card.height -= WorkspaceMapLayout.headerHeight }
+        let map = WorkspaceTiles(for: windows, focused: nil, in: card, headerReserve: reserved, numberWidth: number)
+        expectAll(map, of: windows, in: card)
+        let target = try #require(map.tiles.first).target
+        #expect(target.minY >= 30 && target.maxY <= card.height && map.tiles.first?.canBeTapped == true)
+        #expect(map.rest.map(\.id) == ["0xb"])
+        if let more = map.more {
+            #expect(more.minX >= number && more.maxX <= size.width - reserved && more.maxY <= target.minY)
+        } else {
+            #expect(size.width - number - reserved < 28)
+        }
+    }
+
+    @Test func theOnlyListButtonCanUseThePaddingOnANarrowCard() throws {
+        let map = WorkspaceMapLayout(workspaces: Array(1...17), current: 6, empty: Set(1...5), in: ViewSize(width: 294, height: 214))
+        let card = try #require(map.cards.first { $0.workspace == 6 }).frame.size
+        let missing = try state([client("0xa", nil, nil)])
+        let layout = tiles(missing, in: card)
+        expectAll(layout, of: missing.windows[1] ?? [], in: card)
+        #expect(layout.more != nil)
+        let narrower = tiles(missing, in: ViewSize(width: 23, height: 80))
+        #expect(narrower.more == nil && narrower.rest.map(\.id) == ["0xa"])
     }
 }

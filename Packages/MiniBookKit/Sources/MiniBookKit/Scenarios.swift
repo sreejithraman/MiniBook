@@ -117,7 +117,7 @@ public enum ScenarioCatalog {
         "unreachable-tailscale", "hp-unavailable",
         "fallback", "unreliable-network", "fit-to-device", "busy", "tunnel-failed", "local-network-denied", "drop",
         "drop-files", "drop-displays", "slow-files", "reconnect-fails",
-        "remote-closed", "files-send-only", "file-drag", "remote-drag", "omarchy", "omarchy-crowded", "omarchy-hidden", "omarchy-layouts", "omarchy-new", "omarchy-no-ssh", "omarchy-asleep", "omarchy-theme",
+        "remote-closed", "files-send-only", "file-drag", "remote-drag", "omarchy", "omarchy-crowded", "omarchy-hidden", "omarchy-layouts", "omarchy-overlap", "omarchy-new", "omarchy-no-ssh", "omarchy-asleep", "omarchy-theme",
         "omarchy-ten", "omarchy-locked", "showcase", "saved-nearby",
         "mac-apps", "mac-spaces-one", "mac-spaces-eight", "mac-spaces-displays", "mac-spaces-backup", "mac-spaces-off", "mac-accent",
         "locked", "locked-asleep", "locked-apps", "password-field", "password-field-notice", "password-field-only", "password-field-closes", "password-field-drops",
@@ -360,7 +360,7 @@ public enum ScenarioCatalog {
                 scenario.fileDrags?.automaticDrag = (.seconds(1), [movie, "/Users/demo/Documents/Readme.txt"])
             }
             return ScenarioSetup(scenario)
-        case "omarchy", "omarchy-crowded", "omarchy-hidden", "omarchy-layouts", "omarchy-new", "omarchy-no-ssh", "omarchy-asleep", "omarchy-theme", "omarchy-ten", "omarchy-locked":
+        case "omarchy", "omarchy-crowded", "omarchy-hidden", "omarchy-layouts", "omarchy-overlap", "omarchy-new", "omarchy-no-ssh", "omarchy-asleep", "omarchy-theme", "omarchy-ten", "omarchy-locked":
             // A Linux desktop shared by WayShare: workspaces and windows on the laptop deck. "omarchy-new"
             // does not know this device's SSH key yet, and "omarchy-no-ssh" has SSH off until the third try.
             // "omarchy-asleep" is locked: its screen goes black.
@@ -408,6 +408,16 @@ public enum ScenarioCatalog {
                     .init(address: "0xc4", app: "chromium", title: "Weather", workspace: 3),
                     .init(address: "0xf1", app: "org.gnome.Nautilus", title: "Downloads", workspace: 4),
                     .init(address: "0xf2", app: "dev.zed.Zed", title: "Map.swift", workspace: 4, isFullScreen: true),
+                ]
+            }
+            if name == "omarchy-overlap" {
+                desk.focused = "0xa3"
+                desk.clients = [
+                    .init(address: "0xa1", app: "foot", title: "Terminal", workspace: 1),
+                    .init(address: "0xa2", app: "obsidian", title: "Notes", workspace: 1, floatingFrame: (600, 400, 120, 120)),
+                    .init(address: "0xa3", app: "signal", title: "Signal", workspace: 1, floatingFrame: (580, 380, 600, 600)),
+                    .init(address: "0xb1", app: "chromium", title: "Dashboard", workspace: 2, floatingFrame: (740, 300, 1000, 710)),
+                    .init(address: "0xb2", app: "dev.zed.Zed", title: "Deck.swift", workspace: 2, floatingFrame: (130, 110, 1000, 710)),
                 ]
             }
             if name == "omarchy-hidden" {
