@@ -111,7 +111,10 @@ struct PasswordEntryBar: View {
         }
         .padding(.leading, 6)
         .glassEffect(.regular, in: .capsule)
-        .task { isFocused = true }
+        .task {
+            if TouchGate.isKeyboardSlow { try? await Task.sleep(for: .seconds(5)) }
+            isFocused = true
+        }
     }
 
     /// Each edit is judged as the field makes it. Seen once a view update instead, two keys typed

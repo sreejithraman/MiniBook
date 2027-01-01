@@ -33,7 +33,7 @@ final class MoreMenuTests: XCTestCase {
             drag(tile, by: CGFloat(travel))
             settle()
             XCTAssertTrue(app.element("more-panel").exists && !app.buttons["more-back"].exists && !app.element("more-reason").exists, id)
-            XCTAssertTrue(app.sessionTitle.exists && app.remoteDisplay.exists, id)
+            XCTAssertTrue(app.buttons["title-connection"].exists && app.remoteDisplay.exists, id)
         }
         app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
         // A tile can be tapped while the list still counts the finger that dragged it.
@@ -42,6 +42,28 @@ final class MoreMenuTests: XCTestCase {
         drag(tile, by: -30)
         app.moreRow(tile).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         app.buttons["paste-login-password"].waitToExist()
+    }
+
+    /// Small, the toolbar moves up as More opens, and Lock Screen comes where the button was. Where it stays, More does too.
+    @MainActor
+    func testARepeatedTapOnMoreChoosesNothingAndTheRestWorksAtOnce() {
+        let app = XCUIApplication.minibook(autoConnect: true, extra: ["-MiniBookRepeatTapIsSlow", "-toolbar.kept.mac", "more", "-session.controlsCollapsed", "YES"])
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        let more = app.buttons["more-menu"].waitToExist()
+        more.waitForFrame("at rest") { !$0.isEmpty }
+        let first = more.frame
+        more.tap()
+        // The place and not the button, unless that has stayed: beside the camera of an iPhone Duo it does.
+        if more.frame == first {
+            more.tap()
+        } else {
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: first.midX, dy: first.midY)).tap()
+        }
+        XCTAssertTrue(app.buttons["compose-text"].exists && !app.element("more-reason").exists)
+        app.buttons["compose-text"].tap()
+        app.element("text-draft").waitToExist()
+        app.buttons["cancel-text"].tap()
+        app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
     }
 
     @MainActor

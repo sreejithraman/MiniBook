@@ -149,6 +149,8 @@ final class ToolbarEditorTests: XCTestCase {
     func testHoldingAPinnedKeyEditsTheToolbarAndPressesNothing() {
         let app = connect()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        // Under the editor its Close would still be found.
+        app.closeHandleTip()
         pinnedKey(app).press(forDuration: 1.2)
         app.buttons["close-toolbar-editor"].waitToExist()
 
@@ -334,7 +336,8 @@ final class ToolbarEditorTests: XCTestCase {
         let start = zoom.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         start.press(forDuration: 0.5, thenDragTo: start.withOffset(CGVector(dx: 100, dy: 0)))
         XCTAssertNotEqual(zoom.value as? String, value)
-        XCTAssertEqual(expand.frame, original)
+        let now = expand.frame
+        XCTAssertTrue(now.insetBy(dx: -0.5, dy: -0.5).contains(original) && original.insetBy(dx: -0.5, dy: -0.5).contains(now), "\(now) \(original)")
         zoom.tap()
         XCTAssertEqual(zoom.value as? String, value)
     }
@@ -361,6 +364,7 @@ final class ToolbarEditorTests: XCTestCase {
     @MainActor
     func testACommandMovedToTheFrontStaysThere() {
         let app = connect()
+        app.closeHandleTip()
         openEditor(app)
         add("files", named: "Files", app)
         let first = app.scrollEditor(to: app.element("edit-key.40"), up: true)

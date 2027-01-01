@@ -41,7 +41,8 @@ struct SettingsView: View {
                 Section {
                     Picker("Default Input", selection: setting(\.defaultInputPanel)) {
                         ForEach(InputPanel.shown, id: \.self) { panel in
-                            Text(panel.title).tag(panel)
+                            // Which keyboard that is, the keyboard's own button remembers.
+                            Text(panel == .systemKeyboard ? KeyboardChoice.keyboard.title : panel.title).tag(panel)
                         }
                     }
                     .accessibilityIdentifier("default-input-panel")

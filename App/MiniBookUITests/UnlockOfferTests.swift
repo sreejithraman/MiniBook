@@ -203,10 +203,27 @@ final class UnlockOfferTests: XCTestCase {
     @MainActor
     func testTypingOnWithTheOnScreenKeyboardAsTheFieldClosesReachesNothing() {
         let app = XCUIApplication.minibook(scenario: "password-field-closes", autoConnect: true)
-        app.press(.keyboard)
+        app.showInputPanel("System Keyboard")
         XCTAssertTrue(app.keyboards.keys["c"].waitForExistence(timeout: 10))
         typeAsTheFieldCloses(app, saying: "closed. Nothing was typed.", tapKeys(app))
         app.keyboards.keys["b"].firstMatch.waitToExist().tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “b”"), "\(app.remoteDisplay.value ?? "")")
+    }
+
+    /// MiniBook's own keyboard makes way for iOS's, which the password box needs, and comes back.
+    @MainActor
+    func testMiniBooksKeyboardMakesWayForThePasswordFieldAndComesBack() throws {
+        let app = XCUIApplication.minibook(scenario: "password-field-closes", autoConnect: true)
+        let screen = app.windowFrame.size
+        try XCTSkipUnless(min(screen.width, screen.height) >= 600, "needs an iPad or an open iPhone Duo")
+        app.press(.keyboard)
+        let key = app.element("mac-key-b")
+        key.waitToExist()
+        typeAsTheFieldCloses(app, saying: "closed. Nothing was typed.") { letter in
+            XCTAssertFalse(key.exists, "iOS's keyboard is up instead")
+            tapKeys(app)(letter)
+        }
+        key.waitToExist().tap()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “b”"), "\(app.remoteDisplay.value ?? "")")
     }
 

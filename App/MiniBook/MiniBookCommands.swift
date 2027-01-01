@@ -196,7 +196,7 @@ struct MiniBookCommands: Commands {
             Menu(command.title) {
                 let isDocked = session?.uiState.isDeckDocked == true
                 ForEach(session?.deckPages ?? [.keyboard, .trackpad], id: \.self) { page in
-                    Toggle(page.title(isDocked: isDocked),
+                    Toggle(session?.title(of: page) ?? page.title,
                            isOn: Binding(get: { session?.shownPage == page }, set: { if $0 { session?.setDeckPage(page) } }))
                         .keyboardShortcut(inputShortcut(for: page))
                 }
@@ -204,6 +204,11 @@ struct MiniBookCommands: Commands {
                     Divider()
                     Toggle(InputPanel.hidden.title, isOn: Binding(get: { session.map { $0.uiState.inputPanel == .hidden && !$0.controls.isMoreOpen } == true }, set: { if $0 { session?.setInputPanel(.hidden) } }))
                         .keyboardShortcut(inputShortcut(for: nil))
+                }
+                if let session, session.offersKeyboardChoice {
+                    Picker("Keyboard Type", selection: Binding(get: { session.uiState.keyboardChoice }, set: { session.setKeyboardChoice($0) })) {
+                        ForEach(KeyboardChoice.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
                 }
             }
             .disabled(!isEnabled(command))

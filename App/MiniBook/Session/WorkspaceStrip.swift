@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import MiniBookKit
+import RemoteDesktopCore
 import SwiftUI
 
 /// Workspaces and window actions in thumb's reach, above the keys or the trackpad of the laptop
@@ -13,9 +14,11 @@ struct WorkspaceStrip: View {
     var hasKeys = true
     private var settings = LaptopKeyboardSettings()
     @State private var presses = 0
+    @State private var position = ScrollPosition()
     @Namespace private var places
     @Environment(\.sessionAccent) private var accent
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var marksWithoutColor
 
     init(session: SessionModel, hasKeys: Bool = true) {
         self.session = session
@@ -23,19 +26,22 @@ struct WorkspaceStrip: View {
     }
 
     static let height: CGFloat = 44
-    private static let spacing: CGFloat = 4
+    private static let spacing: CGFloat = WorkspaceRowLayout.spacing
     private static let button: CGFloat = 44
-    /// The narrowest the current workspace can be and still show one window beside its number.
-    private static let minimumCurrent: CGFloat = 140
 
     var body: some View {
         let context = session.commandContext
         HStack(spacing: Self.spacing) {
             ForEach(hasKeys ? SessionCommandCatalog.workspaceStripLeading(in: context) : [], id: \.self) { command in
-                Button { act { session.run(command) } } label: {
+                Button {} label: {
                     Text(command.keyCap ?? command.title).font(.system(.footnote, design: .rounded))
                 }
+                .buttonStyle(KeyCapButtonStyle())
                 .frame(width: 50)
+                .modifier(HeldKey(session: session, key: command.key, isEnabled: true) {
+                    // The Mac keyboard has feedback of its own for every key.
+                    if session.onDeckKey == nil, session.mayPress(command) { presses += 1 }
+                } press: { act { session.run(command) } })
                 .accessibilityLabel(command.title)
                 .accessibilityIdentifier(command.stripIdentifier ?? "")
             }
@@ -48,7 +54,7 @@ struct WorkspaceStrip: View {
                 }
             }
         }
-        .buttonStyle(KeyCapButtonStyle())
+        .buttonStyle(TintedButtonStyle())
         .frame(height: Self.height)
         // The row cannot grow with the text.
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
@@ -63,42 +69,47 @@ struct WorkspaceStrip: View {
         GeometryReader { proxy in
             let state = session.desk.state
             let numbers = session.desk.shownWorkspaces
-            let gaps = Self.spacing * CGFloat(numbers.count - 1)
-            let others = Self.button * CGFloat(numbers.count - 1)
-            let current = max(Self.minimumCurrent, proxy.size.width - others - gaps)
-            let even = max(Self.button, (proxy.size.width - gaps) / CGFloat(numbers.count))
-            ScrollViewReader { scroller in
-                ScrollView(.horizontal) {
-                    HStack(spacing: Self.spacing) {
-                        ForEach(numbers, id: \.self) { number in
-                            Group {
-                                if let state, number == state.currentWorkspace {
-                                    CurrentWorkspace(number: number, state: state, width: current) { window in
-                                        act { session.focusWindow(window) }
-                                    }
-                                } else {
-                                    workspace(number, windows: state?.windows[number] ?? [])
-                                        .frame(width: state?.currentWorkspace == nil ? even : Self.button)
+            let current = state?.currentWorkspace.flatMap(numbers.firstIndex)
+            let layout = WorkspaceRowLayout(width: proxy.size.width, count: numbers.count, currentIndex: current,
+                                            windows: current.flatMap { state?.windows[numbers[$0]]?.count } ?? 0)
+            ScrollView(.horizontal) {
+                HStack(spacing: Self.spacing) {
+                    ForEach(numbers, id: \.self) { number in
+                        Group {
+                            if let state, number == state.currentWorkspace {
+                                CurrentWorkspace(number: number, state: state, width: layout.current) { window in
+                                    act { session.focusWindow(window) }
+                                }
+                            } else {
+                                workspace(number, windows: state?.windows[number] ?? []).frame(width: layout.other)
+                            }
+                        }
+                        .matchedGeometryEffect(id: number, in: places)
+                    }
+                }
+                // One tile, which moves to the workspace on screen.
+                .background {
+                    if let current {
+                        RoundedRectangle(cornerRadius: KeyTone.cornerRadius).fill(accent.fill)
+                            .overlay {
+                                if marksWithoutColor {
+                                    RoundedRectangle(cornerRadius: KeyTone.cornerRadius).strokeBorder(.primary, lineWidth: 2)
                                 }
                             }
-                            .matchedGeometryEffect(id: number, in: places)
-                            .id(number)
-                        }
-                    }
-                    // One tile, which moves to the workspace on screen.
-                    .background {
-                        if let number = state?.currentWorkspace, numbers.contains(number) {
-                            RoundedRectangle(cornerRadius: KeyTone.cornerRadius).fill(accent.tile).flatOutline()
-                                .matchedGeometryEffect(id: number, in: places, isSource: false)
-                                .accessibilityHidden(true)
-                        }
+                            .matchedGeometryEffect(id: numbers[current], in: places, isSource: false)
+                            .accessibilityHidden(true)
                     }
                 }
-                .scrollIndicators(.hidden)
-                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-                .onChange(of: state?.currentWorkspace) { _, number in
-                    if let number { scroller.scrollTo(number) }
-                }
+            }
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            .scrollTargetBehavior(RestingPlaces(layout: layout))
+            .clipShape(.rect(cornerRadius: KeyTone.cornerRadius))
+            .scrollPosition($position)
+            // In view from the start, and as the row gets narrower.
+            .onChange(of: layout, initial: true) { _, layout in
+                // From the leading edge, also from right to left.
+                if let offset = layout.offsetOfCurrent { position.scrollTo(x: offset) }
             }
             .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: state?.currentWorkspace)
         }
@@ -113,10 +124,11 @@ struct WorkspaceStrip: View {
                     HStack(spacing: 3) {
                         ForEach(windows.prefix(4)) { _ in Circle().frame(width: 4, height: 4) }
                     }
-                    .foregroundStyle(.secondary)
+                    .opacity(0.75)
                     .padding(.bottom, 5)
                 }
         }
+        .buttonStyle(TintedButtonStyle(hasTile: true))
         .accessibilityLabel("Workspace \(number)")
         .accessibilityValue(session.desk.state == nil ? Text(verbatim: "") : Text("^[\(windows.count) window](inflect: true)"))
         .accessibilityIdentifier("workspace-\(number)")
@@ -159,6 +171,34 @@ struct WorkspaceStrip: View {
     }
 }
 
+private extension SessionCommand {
+    var key: KeyCode? { if case .key(let key) = self { key } else { nil } }
+}
+
+/// Where part of the next workspace shows at each edge with more behind it.
+private struct RestingPlaces: ScrollTargetBehavior {
+    let layout: WorkspaceRowLayout
+
+    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+        if layout.scrolls { target.rect.origin.x = layout.rest(near: target.rect.minX) }
+    }
+}
+
+/// In the theme's colour, so that nothing in the row is taken for a key. `hasTile`: on a faint tile of it.
+private struct TintedButtonStyle: ButtonStyle {
+    var hasTile = false
+    @Environment(\.sessionAccent) private var accent
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .foregroundStyle(accent.mark)
+            .background(accent.solid.opacity(configuration.isPressed ? 0.4 : hasTile ? 0.2 : 0), in: .rect(cornerRadius: KeyTone.cornerRadius))
+            .flatOutline(hasTile)
+            .contentShape(.rect)
+    }
+}
+
 /// The workspace on screen, with a button for each window on it. Those that do not fit are in a
 /// menu at the end; the focused window is always among the buttons.
 private struct CurrentWorkspace: View {
@@ -167,27 +207,26 @@ private struct CurrentWorkspace: View {
     let width: CGFloat
     let focus: (HyprlandState.Window) -> Void
     @Environment(\.sessionAccent) private var accent
-
-    private static let label: CGFloat = 32
-    private static let more: CGFloat = 40
-    private static let minimumWindow: CGFloat = 68
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var marksWithoutColor
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         let windows = state.windows[number] ?? []
         let shown = shown(of: windows)
+        // One name is beside the number in the middle. More share the room.
+        let isSpread = windows.count > 1
+        let hasOnlyMenu = shown.isEmpty && isSpread
         HStack(spacing: 2) {
             Text(verbatim: "\(number)")
                 .font(.system(.callout, design: .rounded).weight(.semibold))
-                .foregroundStyle(accent.glyph)
-                .frame(width: Self.label - 4)
+                .frame(width: isSpread ? WorkspaceRowLayout.label - 4 : nil)
                 .accessibilityLabel("Workspace \(number)")
                 .accessibilityAddTraits(.isSelected)
                 .accessibilityIdentifier("workspace-\(number)")
             if windows.isEmpty {
                 Text("Empty")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 6)
             }
             ForEach(shown) { window in
                 Button { focus(window) } label: {
@@ -196,9 +235,13 @@ private struct CurrentWorkspace: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .padding(.horizontal, 6)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .foregroundStyle(window.id == state.focusedWindow ? accent.glyph : .primary)
-                        .background(window.id == state.focusedWindow ? accent.highlight : .clear, in: .rect(cornerRadius: KeyTone.cornerRadius - 3))
+                        .frame(maxWidth: isSpread ? .infinity : nil, maxHeight: .infinity)
+                        .background(.white.opacity(isSpread && window.id == state.focusedWindow ? 0.35 : 0), in: .rect(cornerRadius: KeyTone.cornerRadius - 3))
+                        .overlay {
+                            if isSpread, marksWithoutColor || contrast == .increased, window.id == state.focusedWindow {
+                                RoundedRectangle(cornerRadius: KeyTone.cornerRadius - 3).strokeBorder(lineWidth: 1.5)
+                            }
+                        }
                         .contentShape(.rect)
                 }
                 .buttonStyle(StripButtonStyle())
@@ -215,27 +258,37 @@ private struct CurrentWorkspace: View {
                         .accessibilityIdentifier("listed-window-\(window.id)")
                     }
                 } label: {
-                    Text(verbatim: "+\(windows.count - shown.count)")
+                    Group {
+                        if hasOnlyMenu {
+                            HStack(spacing: 3) {
+                                Text(verbatim: (windows.first { $0.id == state.focusedWindow } ?? windows[0]).label).lineLimit(1).truncationMode(.tail)
+                                Image(systemName: "chevron.down").imageScale(.small)
+                            }
+                            .padding(.horizontal, 6)
+                        } else {
+                            Text(verbatim: "+\(windows.count - shown.count)")
+                        }
+                    }
                         .font(.footnote.weight(.medium).monospacedDigit())
-                        .frame(width: Self.more)
+                        .frame(maxWidth: hasOnlyMenu ? .infinity : WorkspaceRowLayout.more)
                         .frame(maxHeight: .infinity)
                         .contentShape(.rect)
                 }
-                .tint(.primary)
+                .tint(accent.onFill)
                 .buttonStyle(StripButtonStyle())
                 .accessibilityLabel("All Windows")
                 .accessibilityIdentifier("all-windows")
             }
         }
+        .foregroundStyle(accent.onFill)
         .padding(3)
         .frame(width: width, height: WorkspaceStrip.height)
         .accessibilityElement(children: .contain)
     }
 
     private func shown(of windows: [HyprlandState.Window]) -> [HyprlandState.Window] {
-        let room = width - Self.label - 6
-        if CGFloat(windows.count) * Self.minimumWindow <= room { return windows }
-        let count = max(1, Int((room - Self.more) / Self.minimumWindow))
+        let count = WorkspaceRowLayout.windowButtons(for: windows.count, in: width)
+        guard count > 0, count < windows.count else { return count == 0 ? [] : windows }
         var shown = Array(windows.prefix(count))
         if let focused = windows.first(where: { $0.id == state.focusedWindow }), !shown.contains(focused) {
             shown[count - 1] = focused

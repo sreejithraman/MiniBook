@@ -88,6 +88,7 @@ extension SessionModel {
     public func setInputContext(isBook: Bool, accessories: InputAccessories, isDiscovering: Bool = false, isDocked: Bool = false) {
         let ui = uiState
         guard !computer.observeOnly else { return }
+        defer { setHardwareKeyboard(accessories.contains(.keyboard)) }
         let docked = isDocked || ui.isDeckDocked
         // The laptop pane needs no provisional panel. Keep the settled devices for when it unfolds.
         if docked && isDiscovering { return }
@@ -98,9 +99,12 @@ extension SessionModel {
         guard !docked else { return }
         let context = InputPanelContext(isBook: isBook, accessories: opening)
         guard isFirst || context != ui.panelContext else { return }
-        if ui.panelContext == .standard { ui.standardPanel = ui.panelStore.heldPanel ?? ui.inputPanel }
+        if ui.panelContext == .standard { ui.standardPanel = ui.panelStore.heldPanel ?? chosenPanel }
         ui.panelContext = context
+        // That was about the panel of the context before.
+        ui.isKeyboardPutAway = false
         ui.panelStore.hold(context == .standard ? nil : ui.standardPanel)
         ui.applyPanel { setInputPanel(ui.panelStore.panel(in: context) ?? context.defaultPanel ?? ui.standardPanel) }
+        putKeyboardAwayIfUnasked()
     }
 }

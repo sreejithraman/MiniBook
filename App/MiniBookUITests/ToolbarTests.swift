@@ -464,10 +464,11 @@ final class ToolbarTests: XCTestCase {
 
     @MainActor
     func testTheZoomTipIsBesideTheToolbarAndCloses() {
-        let app = connect(extra: ["-session.controlsEdge", "left"])
+        let app = connect(extra: ["-session.upright.controlsEdge", "left"])
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         let strip = app.element("control-strip"), tip = app.element("TipView")
         strip.waitForFrame("on the left") { $0.height > $0.width }
+        app.closeHandleTip()
         app.element("zoom").waitToExist().tap()
         tip.waitToExist()
         XCTAssertTrue(app.windowFrame.contains(tip.frame), "\(tip.frame) in \(app.windowFrame)")

@@ -765,6 +765,7 @@ import Testing
         defer { sync.finishSend() }
         model.setPasswordEntryPresented(true)
         model.submitPasswordEntry("chosen")
+        try await waitUntil { !model.holdsKeysBack }
         model.pressKey(.returnOrEnter)
         session.simulateNotice(secure ? .remoteSecureInput(false) : .remoteScreenLocked(false))
         try await waitUntil { !model.isRemoteScreenLocked && !model.isRemoteSecureInputActive }
@@ -795,6 +796,30 @@ import Testing
             for await answer in answers { return answer }
             return .failed
         }), { answer.yield($0) })
+    }
+
+    /// A paste goes through at once, and keys pressed behind one keep their turn.
+    @Test func keysBehindAPasteKeepTheirTurn() async throws {
+        let fixture = try fixture(mode: .off), model = try await connected(fixture)
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0], (read, answer) = reading()
+        model.setPasswordEntryPresented(true)
+        model.setPasswordEntryPresented(false)
+        model.paste("pasted", changeCount: nil)
+        #expect(session.receivedInput.last == .text("pasted") && model.holdsKeysBack)
+        try await waitUntil { !model.holdsKeysBack }
+
+        model.paste { read }
+        model.tapModifier(.option)
+        model.pressDeckKey(MacKeyboardLayout.Key(id: "a", key: .a, role: .character, label: "a", accessibilityName: "A"))
+        model.keyUp(.a)
+        model.setPasswordEntryPresented(true)
+        model.setPasswordEntryPresented(false)
+        answer(.text("late", changeCount: nil))
+        try await waitUntil { session.receivedInput.contains(.text("late")) }
+        #expect(model.holdsKeysBack)
+        #expect(session.receivedInput.compactMap(\.key).contains { $0.key == .a && $0.phase == .down && $0.modifiers.hasOption })
+        #expect(!model.hasHeldKeys && model.uiState.modifiers.isEmpty)
     }
 
     /// Pressed twice, it is pasted once, and before what was typed meanwhile. With sharing off it is typed.

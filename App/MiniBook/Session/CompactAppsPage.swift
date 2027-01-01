@@ -90,6 +90,8 @@ struct FullPageButton: View {
     @State private var isOpen = false
     /// Until just after the finger lifts, which the button takes for a tap.
     @State private var isStroking = false
+    /// The finger of a stroke that goes on.
+    @State private var finger: Int?
 
     static let width = CGFloat(DeckLayout.fullPageButton.width)
 
@@ -104,6 +106,7 @@ struct FullPageButton: View {
         }
         .sheet(isPresented: Binding(get: { isOpen && !isInterrupted }, set: { isOpen = $0 })) { FullPage(session: session) }
         .onChange(of: isInterrupted) { _, isInterrupted in if isInterrupted { isOpen = false } }
+        .onDisappear { if let finger { session.deckWentAway(with: [finger]) } }
     }
 
     private var button: some View {
@@ -125,7 +128,9 @@ struct FullPageButton: View {
     private func stroke(_ samples: [TouchSample]) {
         onStroke?(samples)
         isStroking = true
+        finger = samples.last?.id
         guard samples.contains(where: { $0.phase == .ended || $0.phase == .cancelled }) else { return }
+        finger = nil
         Task {
             try? await Task.sleep(for: .milliseconds(60))
             isStroking = false
@@ -193,8 +198,7 @@ struct PadStroke: UIGestureRecognizerRepresentable {
     }
 
     final class Recognizer: UIGestureRecognizer {
-        /// Apart from the capture view's own fingers, which count up from 1.
-        private(set) var finger = 1_000_000
+        private(set) var finger = 0
         var isBesideButton = false
         private(set) var time: TimeInterval = 0
         private(set) var travel = CGSize.zero
@@ -207,7 +211,7 @@ struct PadStroke: UIGestureRecognizerRepresentable {
             for new in touches {
                 guard touch == nil else { ignore(new, for: event); continue }
                 touch = new
-                finger += 1
+                finger = FingerNumber.next()
                 (start, time) = (new.location(in: nil), new.timestamp)
             }
         }

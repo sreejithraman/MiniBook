@@ -93,6 +93,47 @@ final class PasteMenuTests: XCTestCase {
     }
 
     @MainActor
+    func testMiniBooksKeyboardStaysAvailable() throws {
+        let app = connect()
+        let screen = app.windowFrame.size
+        try XCTSkipUnless(min(screen.width, screen.height) >= 600, "needs an iPad or an open iPhone Duo")
+        app.press(.keyboard)
+        let key = app.element("mac-key-b")
+        key.waitToExist()
+        checkKeyStaysAvailable(key, in: app)
+    }
+
+    @MainActor
+    func testTheIOSKeyboardStaysAvailable() {
+        let app = connect()
+        app.showInputPanel("System Keyboard")
+        checkKeyStaysAvailable(app.keyboards.keys["b"].firstMatch.waitToExist(), in: app)
+    }
+
+    @MainActor
+    private func checkKeyStaysAvailable(_ key: XCUIElement, in app: XCUIApplication) {
+        let place = key.frame
+        app.openPaste(.login).tap()
+        let cancel = app.buttons["login-password-cancel"].waitToExist()
+        // Let it arrive.
+        Thread.sleep(forTimeInterval: 1)
+        let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        picture.name = "login-password-question-keyboard"
+        picture.lifetime = .keepAlways
+        add(picture)
+        // Measured from Cancel: XCTest answers an alert by itself before a tap on anything else.
+        cancel.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: place.midX - cancel.frame.minX, dy: place.midY - cancel.frame.minY)).tap()
+        app.expectRemoteDisplay(staysAt: "typed “”, 0 key presses")
+        XCTAssertTrue(cancel.exists)
+        cancel.tapAtRest()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 0.6)
+        key.waitToExist().tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "typed “b”"), "\(app.remoteDisplay.value ?? "")")
+    }
+
+    @MainActor
     func testLoginPasswordIsAskedAboutOnAPlainVNCComputerToo() {
         let app = connect(scenario: "vnc")
         app.openPaste(.login).tap()

@@ -111,6 +111,7 @@ struct Fixture {
     /// Shared with another fixture's sessions, as an app's windows share it.
     var dictationMicrophone = DictationMicrophone()
     var secureInputSettleDelay: Duration = .milliseconds(20)
+    var panelClosingTime: Duration?
 
     init(_ scenarios: [SimulationScenario] = [fastScenario()], claimedModes: [SessionMode]? = nil, savePassword: Bool = true, byHost: [String: SimulationScenario] = [:], holdingAttempt: Int? = nil) throws {
         backend = RecordingBackend(scenarios, claimedModes: claimedModes, byHost: byHost, holdingAttempt: holdingAttempt)
@@ -148,6 +149,7 @@ struct Fixture {
         dependencies.owner = owner
         dependencies.network = network
         dependencies.secureInputSettleDelay = secureInputSettleDelay
+        dependencies.panelClosingTime = panelClosingTime
         dependencies.recentStreams = recentStreams
         dependencies.recentDepartures = recentDepartures
         dependencies.recentSleeps = recentSleeps

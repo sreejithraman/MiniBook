@@ -63,7 +63,8 @@ the library. UI test mode fixes the clock and disables animations, so omit it fo
 `controls`, `standard`, `vnc`, `ssh`, `omarchy` and failure cases.
 [AppEnvironment](../Packages/MiniBookKit/Sources/MiniBookKit/AppEnvironment.swift) parses
 the overrides. `-MiniBookDiagnostics` exposes input and zoom in the remote display's accessibility
-value. UI test mode enables it automatically.
+value. UI test mode enables it automatically. `-MiniBookPanelsCloseLate` keeps a keyboard or trackpad
+that was closed on the screen for 12 seconds. It does nothing without simulated computers.
 
 ## UI tests and screenshots
 

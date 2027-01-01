@@ -1343,6 +1343,12 @@ import Testing
         try await waitUntil { model.macDesk.map != nil }
         let recorded = try #require(RecordedShortcut(.q, modifiers: .rightCommand))
         let pins: [SessionCommand] = [.shortcut(MacShortcut.quit.shortcut), .shortcut(MacShortcut.hide.shortcut), recorded.command]
+        // A Space goes the same way as a shortcut for one.
+        model.setPasswordEntryPresented(true)
+        model.setPasswordEntryPresented(false)
+        model.goToSpace(2)
+        #expect(model.holdsKeysBack && model.macDesk.destination == nil)
+        try await waitUntil { !model.holdsKeysBack }
         isHeldUp.withLock { $0 = true }
         model.goToSpace(2)
         for pin in pins { #expect(model.run(pin) == .disabled) }

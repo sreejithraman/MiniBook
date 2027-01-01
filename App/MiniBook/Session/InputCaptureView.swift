@@ -29,6 +29,8 @@ struct InputCapture: View {
     var deckLayout: DeckLayout?
     /// The deck only: it shows the Mac keyboard or the map of workspaces, not the trackpad alone.
     var deckShowsKeys = false
+    /// The deck only: the panel it belongs to.
+    var deckPanel: DeckSurface?
     /// The deck only: the parts of the view that are trackpad while no finger is down, in the view's
     /// coordinates. Each is an element of its own for VoiceOver and UI tests.
     var trackpadFrames: [CGRect] = []
@@ -53,6 +55,7 @@ private struct InputCaptureHost: UIViewRepresentable {
         view.reportsDiagnostics = capture.reportsDiagnostics
         view.deckLayout = capture.deckLayout
         view.deckShowsKeys = capture.deckShowsKeys
+        view.deckPanel = capture.deckPanel
         view.trackpadFrames = capture.trackpadFrames
         // Read so that this view is refreshed when the status changes; the value itself is computed
         // on demand in the view.
@@ -73,6 +76,9 @@ private struct InputCaptureHost: UIViewRepresentable {
             // For a UI test: iOS's word from before, that there is no keyboard, while the view is slow to follow.
             DispatchQueue.main.async { [weak view] in view?.reportNoKeyboard() }
             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(150), execute: follow)
+        } else if visible, !view.showsSoftwareKeyboard, TouchGate.isKeyboardSlow {
+            let session = capture.session
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { if session.uiState.isKeyboardRequested { follow() } }
         } else {
             DispatchQueue.main.async(execute: follow)
         }
@@ -80,10 +86,24 @@ private struct InputCaptureHost: UIViewRepresentable {
 
     static func dismantleUIView(_ view: InputCaptureView, coordinator: ()) {
         // The deck goes when it is hidden or the device folds, and what was down on it was let go of
-        // when that was decided. Its view goes only after the animation that takes it away: a cancel
-        // here would cut short whatever has been started since, and drop what its keys latched.
-        if view.surface == .stage { view.session?.releaseAllInput() }
+        // when that was decided. Its view goes only after the animation that takes it away: to let go of
+        // everything here would cut short whatever has been started since, and drop what its keys latched.
+        // No more is heard of the fingers still on this view.
+        switch view.surface {
+        case .stage: view.session?.releaseAllInput()
+        case .deck: view.session?.deckWentAway(with: view.touchIDs.values)
+        }
         view.session = nil
+    }
+}
+
+/// Tells fingers apart on whatever view or window they are: two can show the deck for a moment.
+@MainActor enum FingerNumber {
+    private static var last = 0
+
+    static func next() -> Int {
+        last += 1
+        return last
     }
 }
 
@@ -120,6 +140,7 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     private var heldUntil: Date?
     var deckLayout: DeckLayout?
     var deckShowsKeys = false
+    var deckPanel: DeckSurface?
     var trackpadFrames: [CGRect] = [] {
         didSet {
             guard surface == .deck, trackpadFrames != oldValue else { return }
@@ -133,8 +154,7 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     /// New keys, text and pastes must not reach the computer. The key-up of what was down before still does.
     var refusesKeys: Bool { surface == .stage && (session?.controls.hasFocus == true || session?.holdsKeysBack == true || isCovered) }
     private var closedPanelWithEscape = false
-    private var touchIDs: [UITouch: Int] = [:]
-    private var nextTouchID = 0
+    fileprivate var touchIDs: [UITouch: Int] = [:]
     private var wantsKeyboardFocus = false
     fileprivate var showsSoftwareKeyboard = false
     /// Stands in for the keyboard while it should be hidden: the view stays first responder, so a
@@ -236,7 +256,11 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         guard super.point(inside: point, with: event), !isClosingMenu(with: event) else { return false }
-        guard surface == .deck else { return true }
+        guard surface == .deck else {
+            // By the event's own time.
+            return session?.uiState.keyboardCover.refuses(bounds.maxY - point.y, in: ViewSize(width: bounds.width, height: bounds.height),
+                                                          at: event?.timestamp ?? ProcessInfo.processInfo.systemUptime) != true
+        }
         guard let session, let deckLayout else { return false }
         session.setDeckLayout(deckLayout, showsKeys: deckShowsKeys)
         return session.deckTrackpadClaims(ViewPoint(point))
@@ -342,8 +366,7 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
                 if let known = touchIDs[touch] {
                     id = known
                 } else {
-                    nextTouchID += 1
-                    id = nextTouchID
+                    id = FingerNumber.next()
                     touchIDs[touch] = id
                 }
                 samples.append(TouchSample(id: id, phase: phase, location: location, timestamp: touch.timestamp))
@@ -354,7 +377,7 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
         }
         guard !samples.isEmpty else { return }
         if surface == .deck, let deckLayout { session?.setDeckLayout(deckLayout, showsKeys: deckShowsKeys) }
-        session?.pointing { session?.handleTouches(samples.sorted { $0.id < $1.id }, on: surface, hitTested: surface == .deck) }
+        session?.pointing { session?.handleTouches(samples.sorted { $0.id < $1.id }, on: surface, hitTested: surface == .deck, panel: deckPanel) }
     }
 
     private static func buttons(_ mask: UIEvent.ButtonMask) -> PointerButtons {
@@ -572,7 +595,13 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
 
     override func resignFirstResponder() -> Bool {
         let done = super.resignFirstResponder()
-        if done { leaveKeyboard() }
+        if done {
+            leaveKeyboard()
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !isFirstResponder else { return }
+                session?.noteKeyboardLeft(at: ProcessInfo.processInfo.systemUptime)
+            }
+        }
         if done, wantsKeyboardFocus, showsSoftwareKeyboard { keyboardWasTaken() }
         return done
     }
@@ -679,7 +708,10 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     @objc private func keyboardFrameChanged(_ notification: Notification) {
         guard let window, let end = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
         let isHide = notification.name == UIResponder.keyboardWillHideNotification
-        guard let reach = measureKeyboard(end, isHide: isHide), showsSoftwareKeyboard, isFirstResponder else { return }
+        guard let report = measureKeyboard(end, isHide: isHide) else { return }
+        session?.noteKeyboard(report, in: ViewSize(width: bounds.width, height: bounds.height),
+                              isAtRest: notification.name == UIResponder.keyboardDidChangeFrameNotification, at: ProcessInfo.processInfo.systemUptime)
+        guard case .up(let reach) = report, showsSoftwareKeyboard, isFirstResponder else { return }
         takeKeyboardForTest()
         // Not one still turning with the device.
         if notification.name == UIResponder.keyboardDidChangeFrameNotification, abs(end.width - bounds.width) <= 1 {
@@ -687,9 +719,9 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
         }
     }
 
-    /// `end` is on the screen. Says how far up a docked one goes.
+    /// `end` is on the screen.
     @discardableResult
-    private func measureKeyboard(_ end: CGRect, isHide: Bool = false) -> Double? {
+    private func measureKeyboard(_ end: CGRect, isHide: Bool = false) -> KeyboardReport? {
         guard let screen = window?.screen else { return nil }
         let size = ViewSize(width: bounds.width, height: bounds.height), place = convert(bounds, to: screen.coordinateSpace)
         let report = KeyboardReport(
@@ -701,13 +733,12 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
         case .up(let reach):
             absence?.cancel()
             session?.setKeyboardHeight(reach, in: size)
-            return reach
         case .floating: expectAbsence(after: .zero)
         case .gone: expectAbsence(after: .milliseconds(400))
         // Only the guide can tell, once the turn is over.
         case .outdated: expectAbsence(after: .seconds(1))
         }
-        return nil
+        return report
     }
 
     /// How far up a docked keyboard goes by UIKit's own guide, which is right in the end whatever was reported on the way.

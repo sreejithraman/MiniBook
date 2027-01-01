@@ -1,6 +1,7 @@
 // Copyright © 2026 Sree Raman
 // SPDX-License-Identifier: Apache-2.0
 
+public import Foundation
 public import RemoteDesktopInteraction
 
 /// How far up from the bottom of the screen the system keyboard goes, for the last few sizes of the window. The other
@@ -139,13 +140,65 @@ public enum KeyboardReport: Sendable, Equatable {
     }
 }
 
+/// Tracks the system keyboard’s coverage independently of panel layout.
+public struct KeyboardCover: Sendable, Equatable {
+    private enum Phase: Sendable, Equatable { case coming(until: TimeInterval), there, leaving(until: TimeInterval), away(since: TimeInterval) }
+
+    private var phase = Phase.away(since: 0)
+    private var reach = 0.0, window = ViewSize(width: 0, height: 0)
+    /// When iOS said that it had arrived, or floats. `nil` while it is on its way.
+    public private(set) var arrivedAt: TimeInterval?
+
+    /// A field of ours asks for it. It may never come.
+    mutating func ask(for reach: Double, in window: ViewSize, at time: TimeInterval, limit: TimeInterval = 1) {
+        guard phase != .there else { return }
+        (phase, self.reach, self.window, arrivedAt) = (.coming(until: time + limit), reach, window, nil)
+    }
+
+    /// Nothing of ours uses it any more. iOS may never say that it has gone.
+    mutating func release(at time: TimeInterval) {
+        switch phase {
+        case .coming, .there: phase = .leaving(until: time + 1)
+        case .leaving, .away: break
+        }
+    }
+
+    /// - Parameter isUsed: By the panel or the password field. Anything else's is not waited for either.
+    mutating func note(_ report: KeyboardReport, in window: ViewSize, isAtRest: Bool, isUsed: Bool, at time: TimeInterval) {
+        switch (report, phase) {
+        case (.up(let reach), _):
+            (phase, self.reach, self.window) = (isUsed ? .there : .leaving(until: time + 1), reach, window)
+            if isAtRest { arrivedAt = time }
+        case (.floating, _): (phase, arrivedAt) = (.away(since: time), time)
+        // The last one's.
+        case (_, .coming), (_, .away): break
+        default: phase = isAtRest ? .away(since: time) : .leaving(until: time + 1)
+        }
+    }
+
+    /// Whether this height was inside the covered region at `time`.
+    public func refuses(_ height: Double, in window: ViewSize, at time: TimeInterval) -> Bool {
+        let isCovered = switch phase {
+        case .there: true
+        case .coming(let end), .leaving(let end), .away(let end): time < end
+        }
+        return isCovered && height < reach && window.isSame(as: self.window)
+    }
+}
+
+private extension ViewSize {
+    func isSame(as other: ViewSize) -> Bool { abs(width - other.width) < 1 && abs(height - other.height) < 1 }
+}
+
 extension SessionUIState {
     /// `nil` too where the last report is from before the device was turned, opened or shut: that one says nothing here.
     public func keyboardHeight(in window: ViewSize) -> Double? {
         guard let keyboardHeight, keyboardHeight > 0 else { return keyboardHeight }
-        let isSame = abs(window.width - keyboardWindow.width) < 1 && abs(window.height - keyboardWindow.height) < 1
-        return isSame ? keyboardHeight : nil
+        return window.isSame(as: keyboardWindow) ? keyboardHeight : nil
     }
+
+    /// It is asked for by the panel or the password field. With a hardware keyboard there may be none, and iOS does not say.
+    public var usesSystemKeyboard: Bool { (isKeyboardRequested || isPasswordEntryPresented) && !hasHardwareKeyboard }
 }
 
 extension SessionModel {
@@ -156,6 +209,18 @@ extension SessionModel {
         guard uiState.isKeyboardRequested else { return }
         if uiState.panelContext == .standard { uiState.panelStore.hold(.systemKeyboard) }
         uiState.applyPanel { setInputPanel(.hidden) }
+    }
+
+    public func systemKeyboardUseChanged(in window: ViewSize, bottomInset: Double, at time: TimeInterval, limit: TimeInterval = 1) {
+        guard uiState.usesSystemKeyboard else { return uiState.keyboardCover.release(at: time) }
+        uiState.keyboardCover.ask(for: uiState.keyboardReaches.reach(in: window, bottomInset: bottomInset), in: window, at: time, limit: limit)
+    }
+
+    /// iOS types somewhere else now, or nowhere.
+    public func noteKeyboardLeft(at time: TimeInterval) { if !uiState.isPasswordEntryPresented { uiState.keyboardCover.release(at: time) } }
+
+    public func noteKeyboard(_ report: KeyboardReport, in window: ViewSize, isAtRest: Bool, at time: TimeInterval) {
+        uiState.keyboardCover.note(report, in: window, isAtRest: isAtRest, isUsed: uiState.usesSystemKeyboard, at: time)
     }
 
     /// The keyboard has come to rest in a window of this size.

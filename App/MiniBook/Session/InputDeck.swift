@@ -18,8 +18,12 @@ struct InputDeck: View {
     @Environment(\.foldContext) private var fold
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// A repeat tap can land on the newly shown trackpad or reach the desktop as it disappears.
-    @State private var isSettled = true
+    /// The current panel transition.
+    @State private var move: PanelMove?
+    /// Location of the last panel selection, used to recognize repeat taps.
+    @State private var tapped: LastTouch.Landing?
+    @State private var lastTouch = LastTouch()
+    private static let repeatTap: CGFloat = 64
     static let surface = NamedCoordinateSpace.named("deck-surface")
     /// The trackpad's width as a finger began to drag its edge. Gone with the finger, also when the system takes
     /// the drag away.
@@ -41,7 +45,12 @@ struct InputDeck: View {
             let isMore = session.controls.isMoreOpen, isGivingWay = session.uiState.isMoreGivingWay
             let showsMore = isMore || isGivingWay
             let frame = !isDocked && (session.uiState.hasOverlayDeck || showsMore) && !fold.isAwaitingOcclusions ? layout.panel : nil
-            let isBeside = layout.panelWidths != nil || fold.pose == .book
+            // Not by whether it can be dragged: there may be no room for that.
+            let isBeside = layout.isPanelBeside
+            let opensKeyboard = session.uiState.isKeyboardRequested && !session.uiState.hasHardwareKeyboard
+            let shown = Shown(surface: surface, isMore: isMore, keyboard: session.uiState.keyboardChoice,
+                              opensKeyboard: opensKeyboard, frame: surface != nil || isMore ? frame : nil)
+            let isDragged = session.uiState.isSidePanelDragged
             ZStack {
                 if isDocked {
                     VStack(spacing: 0) {
@@ -57,10 +66,12 @@ struct InputDeck: View {
                     .background(Color(uiColor: .secondarySystemBackground))
                 } else if let frame, surface != nil || showsMore {
                     let isFlush = frame.maxY >= screen.height - 1
-                    let margins = isFlush ? ViewInsets(left: safe.left, bottom: max(0, safe.bottom - 14), right: safe.right) : .zero
+                    let margins = isFlush ? SessionLayout.PanelMargins(of: frame, on: arrangement.screen) : .zero
                     ZStack {
                         if let surface {
-                            DeckPanel(session: session, surface: surface, showsRow: session.hasAppRow, isFlush: isFlush, margins: margins)
+                            DeckPanel(session: session, surface: surface, showsRow: isMore ? session.hasAppRow : layout.showsAppRow,
+                                      hasKeyboardsPlace: session.uiState.hasOwnKeyboard && !isBeside, isFlush: isFlush, margins: margins,
+                                      keyboardTrackpad: DeckLayout.trackpad(for: session.uiState.keyboardChoice, in: ViewSize(width: screen.width, height: screen.height)))
                                 .accessibilityHidden(isMore)
                                 .allowsHitTesting(!isMore)
                         }
@@ -72,14 +83,23 @@ struct InputDeck: View {
                                 .transition(.opacity)
                         }
                     }
-                        .allowsHitTesting(isSettled)
                         .modifier(PopoverShield(session: session, isInFront: true))
                         .overlay(alignment: isLeading(frame, in: screen) ? .trailing : .leading) {
                             if let widths = layout.panelWidths { sideHandle(width: frame.width, range: widths, isLeft: frame.midX < screen.width / 2) }
                         }
                         .environment(\.layoutDirection, layoutDirection)
                         .frame(width: frame.width, height: frame.height)
+                        .background {
+                            let origin = proxy.frame(in: .global).origin
+                            ArrivalReader(start: move?.readyAt == nil ? move?.start : nil, target: frame.offsetBy(dx: origin.x - safe.left, dy: origin.y - safe.top)) { start in
+                                if move?.ends(byArrivalOf: start) == true { endMove() }
+                            } onRemoval: {
+                                if move?.endsByRemoval == true { endMove() }
+                            }
+                        }
                         .position(x: frame.midX - safe.left, y: frame.midY - safe.top)
+                        // From below the desktop to beside it is another panel: its keys would be squeezed on the way.
+                        .id(isBeside)
                         .transition(isUnderKeyboard || isGivingWay ? .identity
                             : isBeside ? .opacity.combined(with: .offset(x: frame.midX < screen.width / 2 ? -60 : 60)) : .move(edge: .bottom))
                         .environment(\.layoutDirection, .leftToRight)
@@ -89,11 +109,14 @@ struct InputDeck: View {
             .animation(reduceMotion ? nil : .controls(), value: surface != nil || showsMore)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isMore)
             .allowsHitTesting(isDocked || surface != nil || isMore)
-            .animation(reduceMotion ? nil : .controls(), value: frame)
+            .animation(reduceMotion || isDragged ? nil : .controls(), value: frame)
             .overlay {
-                if !isSettled, let frame {
-                    Color.clear.contentShape(.rect).onTapGesture {}.frame(width: frame.width, height: frame.height)
-                        .position(x: frame.midX - safe.left, y: frame.midY - safe.top)
+                TouchGate(move: move).ignoresSafeArea().accessibilityHidden(true)
+                if let place = tapped?.place {
+                    let origin = proxy.frame(in: .global).origin
+                    Color.clear.contentShape(.rect).onTapGesture {}.frame(width: Self.repeatTap, height: Self.repeatTap)
+                        .position(x: place.x - origin.x, y: place.y - origin.y)
+                        .accessibilityHidden(true)
                         .environment(\.layoutDirection, .leftToRight)
                 }
             }
@@ -103,9 +126,25 @@ struct InputDeck: View {
                     ControlStrip(session: session, arrangement: arrangement).environment(\.hasFlatKeys, false).ignoresSafeArea()
                 }
             }
+            .onChange(of: ScreenArrangement.largeScreen(screen), initial: true) { _, new in session.setLargeScreen(new) }
             .onChange(of: InputContext(isBook: fold.pose == .book, isDocked: isDocked || session.uiState.isDeckDocked,
                                        accessories: accessories.attached, isDiscovering: !accessories.isSettled), initial: true) { _, new in
                 session.setInputContext(isBook: new.isBook, accessories: new.accessories, isDiscovering: new.isDiscovering, isDocked: new.isDocked)
+            }
+            .onChange(of: shown) { old, new in
+                guard !old.isSamePanel(as: new) else { return }
+                // Docked, the switches never move under the finger.
+                tapped = isDocked ? nil : lastTouch.recent
+                move = isDocked || reduceMotion && !new.opensKeyboard ? nil
+                    : PanelMove(from: old.frame, to: new.frame, opensKeyboard: new.opensKeyboard, after: move, at: ProcessInfo.processInfo.systemUptime)
+                if !new.opensKeyboard { session.controls.moreGaveWay() }
+            }
+            .onChange(of: session.uiState.usesSystemKeyboard) {
+                session.systemKeyboardUseChanged(in: ViewSize(width: screen.width, height: screen.height), bottomInset: safe.bottom,
+                                                 at: ProcessInfo.processInfo.systemUptime, limit: TouchGate.isKeyboardSlow ? 15 : 1)
+            }
+            .onChange(of: session.uiState.keyboardCover.arrivedAt) { _, time in
+                if let time, move?.endsByKeyboard == true { endMove(at: time) }
             }
             .onChange(of: session.uiState.isKeyboardRequested, initial: true) { _, new in isUnderKeyboard = new }
             .onChange(of: frame != nil && layout.panelWidths != nil, initial: true) { _, new in session.setSidePanelResizable(new) }
@@ -113,34 +152,37 @@ struct InputDeck: View {
         .environment(\.hasFlatKeys, true)
         // Keep the touch guard where the trackpad was while the keyboard slides in.
         .ignoresSafeArea(.keyboard)
-        .task(id: GivingWay(isMore: session.uiState.isMoreGivingWay, keyboard: session.uiState.keyboardHeight)) {
-            guard session.uiState.isMoreGivingWay else { return }
-            let height = session.uiState.keyboardHeight
-            // As long as the keyboard takes to come up, once it has started.
-            if height != 0 { try? await Task.sleep(for: .milliseconds(height == nil ? 900 : 450)) }
-            if !Task.isCancelled { session.controls.moreGaveWay() }
+        .background { LastTouchReader(touch: lastTouch) }
+        .task(id: move) {
+            guard let move, move.readyAt == nil else { return }
+            try? await Task.sleep(for: TouchGate.isKeyboardSlow ? .seconds(15) : move.limit)
+            if !Task.isCancelled { endMove() }
         }
-        .task(id: Shown(surface: surface, isMore: session.controls.isMoreOpen)) {
-            // Docked, the switches never move under the finger.
-            guard !isDocked, surface != nil || session.controls.isMoreOpen || session.uiState.isKeyboardRequested else {
-                isSettled = true
-                return
-            }
-            isSettled = false
-            try? await Task.sleep(for: .milliseconds(600))
-            if !Task.isCancelled { isSettled = true }
+        .task(id: tapped) {
+            guard tapped != nil else { return }
+            try? await Task.sleep(for: LastTouch.panelOpenerTime)
+            if !Task.isCancelled { tapped = nil }
         }
     }
-}
 
-private struct GivingWay: Equatable {
-    var isMore: Bool
-    var keyboard: Double?
+    /// More was in sight until here, for iOS's keyboard to come up over.
+    private func endMove(at time: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        move?.end(at: time)
+        session.controls.moreGaveWay()
+    }
 }
 
 private struct Shown: Equatable {
     var surface: DeckSurface?
     var isMore: Bool
+    var keyboard: KeyboardChoice
+    var opensKeyboard: Bool
+    var frame: CGRect?
+
+    /// Its place may be another: a side panel's edge is dragged, or the device is turned.
+    func isSamePanel(as other: Shown) -> Bool {
+        (surface, isMore, keyboard, opensKeyboard) == (other.surface, other.isMore, other.keyboard, other.opensKeyboard)
+    }
 }
 
 /// More on the same card as the other panels.
@@ -148,7 +190,7 @@ private struct MoreCard: View {
     let session: SessionModel
     var docked = false
     var isFlush = true
-    var margins = ViewInsets.zero
+    var margins = SessionLayout.PanelMargins.zero
 
     var body: some View {
         MorePanel(session: session).panelCard(docked: docked, isFlush: isFlush, margins: margins)
@@ -157,9 +199,9 @@ private struct MoreCard: View {
 
 private extension View {
     /// The room around a panel's contents and what is behind them. `margins`: what nothing to press may be in.
-    func panelCard(docked: Bool, isFlush: Bool, margins: ViewInsets) -> some View {
-        padding(.leading, 8 + margins.left)
-            .padding(.trailing, 8 + margins.right)
+    func panelCard(docked: Bool, isFlush: Bool, margins: SessionLayout.PanelMargins) -> some View {
+        padding(.leading, 8 + margins.leading)
+            .padding(.trailing, 8 + margins.trailing)
             .padding(.top, 8)
             .padding(.bottom, (docked ? 6 : 8) + margins.bottom)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -191,8 +233,8 @@ private extension InputDeck {
             session.setSidePanelWidth(min(max(width, range.lowerBound), range.upperBound), isFinal: isFinal)
         }
         return Capsule()
-            .fill(.primary.opacity(widthBeforeDrag == nil ? 0.3 : 0.7))
-            .frame(width: 5, height: 44)
+            .fill(.white.opacity(widthBeforeDrag == nil ? 0.75 : 1))
+            .frame(width: 5, height: 48)
             .frame(width: 32, height: 120)
             .contentShape(.rect)
             .gesture(
@@ -208,11 +250,11 @@ private extension InputDeck {
                 if isOver { session.setSidePanelWidth(session.uiState.sidePanelWidth) }
             }
             .simultaneousGesture(TapGesture(count: 2).onEnded { session.setSidePanelWidth(nil) })
-            // Centred on the edge.
-            .offset(x: isLeft ? 16 : -16)
+            // In the gap between the two.
+            .offset(x: isLeft ? 20 : -20)
             .accessibilityElement()
             .accessibilityLabel("Trackpad Width")
-            .accessibilityValue(Text(Double(width) / (range.upperBound + SessionLayout.minimumDesktop), format: .percent.precision(.fractionLength(0))))
+            .accessibilityValue(Text(Double(width) / Double(2 * range.upperBound), format: .percent.precision(.fractionLength(0))))
             .accessibilityAdjustableAction { direction in
                 resize(to: Double(width) + (direction == .increment ? 40 : -40))
             }
@@ -231,10 +273,14 @@ private struct DeckPanel: View {
     var docked = false
     /// The computer's apps or workspaces are at the top.
     var showsRow = false
+    /// It is where MiniBook's own keyboard is as well, and the row on top has the same buttons in both.
+    var hasKeyboardsPlace = false
     /// It goes on to the bottom of the screen, or else it is a card.
     var isFlush = true
     /// What nothing to press may be in.
-    var margins = ViewInsets.zero
+    var margins = SessionLayout.PanelMargins.zero
+    /// With MiniBook's own keyboard on a screen that is not folded.
+    var keyboardTrackpad = DeckLayout.KeyboardTrackpad.none
     @AppStorage(TrackpadHint.usedKey) private var hasUsedTrackpad = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -245,13 +291,14 @@ private struct DeckPanel: View {
             // The map says all that the row does, and has its place.
             let workspacesHeight = wantsMap && !isApps ? WorkspaceMapLayout.workspacesHeight(inDeckOf: area.size.height) : nil
             let showsRow = showsRow && workspacesHeight == nil
-            let height = area.size.height - (showsRow ? AppRow.height : 0)
+            let rowGap = session.showsWorkspaceStrip ? WorkspaceRowLayout.gapBelow : AppRow.height - WorkspaceStrip.height
+            let height = area.size.height - (showsRow ? WorkspaceStrip.height + rowGap : 0)
             let compactApps = !docked && wantsMap && isApps && WorkspaceMapLayout.cardsHeight(inDeckOf: height) == nil
                 ? DeckLayout.compactAppsHeight(inDeckOf: height) : nil
             let cardsHeight = !wantsMap ? nil : !isApps ? workspacesHeight
                 : compactApps ?? spacesHeight(inDeckOf: height) ?? WorkspaceMapLayout.appsHeight(inDeckOf: height)
-            VStack(spacing: AppRow.height - WorkspaceStrip.height) {
-                if showsRow { AppRow(session: session, hasKeys: docked) }
+            VStack(spacing: rowGap) {
+                if showsRow { AppRow(session: session, hasKeys: surface == .keyboard || docked || hasKeyboardsPlace) }
                 touchSurface(cardsHeight: cardsHeight, isCompactApps: compactApps != nil, isShort: wantsMap && cardsHeight == nil && !docked, showsRow: showsRow)
             }
             .animation(reduceMotion ? nil : .controls(), value: workspacesHeight != nil)
@@ -295,13 +342,18 @@ private struct DeckPanel: View {
         return Set(commands)
     }
 
+    private func keysLayout(in size: ViewSize, hasFunctionRow: Bool) -> DeckLayout {
+        docked ? DeckLayout(in: size, docked: true, functionRow: hasFunctionRow, systemKeys: session.systemKeys)
+            : DeckLayout(keysIn: size, trackpad: keyboardTrackpad, functionRow: hasFunctionRow, systemKeys: session.systemKeys)
+    }
+
     private func touchSurface(cardsHeight: Double?, isCompactApps: Bool, isShort: Bool, showsRow: Bool) -> some View {
         GeometryReader { proxy in
             let whole = ViewRect(x: 0, y: 0, width: proxy.size.width, height: proxy.size.height)
             // The strip takes the function row's place. fn and the digits still reach F1 to F12.
             let layout = cardsHeight.map { cards in
                 DeckLayout(in: whole.size, mapHeight: cards + WorkspaceMapLayout.rowSpacing + WorkspaceMapLayout.actionsHeight)
-            } ?? DeckLayout(in: whole.size, docked: docked, functionRow: !(showsRow && session.showsWorkspaceStrip), systemKeys: session.systemKeys)
+            } ?? keysLayout(in: whole.size, hasFunctionRow: !(showsRow && session.showsWorkspaceStrip))
             let growth = session.uiState.deckTrackpadGrowth
             let showsKeys = surface == .keyboard
             let sharesSurface = showsKeys || cardsHeight != nil
@@ -343,12 +395,13 @@ private struct DeckPanel: View {
                     accessibilityHint: String(localized: "Tap to click. Tap with two fingers to right-click. Slide two fingers to scroll."),
                     deckLayout: layout,
                     deckShowsKeys: sharesSurface,
+                    deckPanel: surface,
                     trackpadFrames: trackpad.map(CGRect.init)
                 )
                 if isCompactApps || isShort, let pad = isShort ? whole : layout.trackpadRegions.first {
                     FullPageButton(session: session) { samples in
                         session.setDeckLayout(layout, showsKeys: sharesSurface)
-                        session.pointing { session.handleTouches(samples, on: .deck, hitTested: true) }
+                        session.pointing { session.handleTouches(samples, on: .deck, hitTested: true, panel: surface) }
                     }
                         .placed(at: DeckLayout.fullPageButton(in: pad))
                         .opacity(1 - growth)
