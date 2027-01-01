@@ -536,7 +536,7 @@ private extension CGRect {
             #expect(layout.plan.keys == .absent && layout.plan.panels == .folded, "\(device.name)")
             #expect(keys.maxY + 8 == panel.minY && !keys.intersects(layout.slot), "\(device.name)")
             // As a book, on the desktop's page.
-            if device.name == Device.book.name { #expect(keys.maxX <= 455.5 - 8) } else { #expect(keys.midX == panel.midX, "\(device.name)") }
+            if device.name == Device.book.name { #expect(keys.maxX <= 455.5 - 8) } else if !device.screen.isUpright { #expect(keys.midX == panel.midX, "\(device.name)") }
         }
         #expect(layout(.sidewaysDuo, .keyboard).plan.showsPaste)
         // With room for three keys there is no second row, and never one without a keyboard.
@@ -549,16 +549,225 @@ private extension CGRect {
         }
     }
 
-    /// Only where the desktop keeps its size.
-    @Test func theKeyboardHasTheAppsAboveItOnlyWhereTheyCostNothing() {
-        #expect(layout(.openDuo, .keyboard, apps: true).showsAppRow && layout(.phone, .keyboard, apps: true).showsAppRow)
-        #expect(!layout(.sidewaysDuo, .keyboard, apps: true).showsAppRow && !layout(.shutSideways, .keyboard, apps: true).showsAppRow)
-        for device in Device.all {
-            for panel in [SessionLayout.Panel.page, .trackpad] {
-                #expect(layout(device, panel, apps: true).showsAppRow && !layout(device, panel).showsAppRow)
+    /// Upright the keys have the whole width where the toolbar at a side can end above them, and else all of it up to the toolbar.
+    /// Neither the camera nor the clock is ever below it.
+    @Test(arguments: [false, true], [DisplayEdge.left, .right]) func uprightTheRowOfKeysIsAsWideAsItCanBe(apps: Bool, camera: DisplayEdge) throws {
+        let duo = Device.shutDuo.screen
+        for contents in [ToolbarContents(keyCount: 22), ToolbarContents(keyCount: 22, isTransferring: true), ToolbarContents(keyCount: 3)] {
+            for lower in stride(from: CGFloat(0), through: 230, by: 6) {
+                let safe = ViewInsets(top: 82, left: camera == .left ? 84 : 0, bottom: 34, right: camera == .right ? 84 : 0)
+                let screen = SessionLayout.Screen(size: duo.size, safe: safe, column: .init(edge: camera, width: 84, free: lower..<666, centre: 47.8), keyboard: duo.keyboard,
+                                                  isLeftToRight: camera == .right)
+                let layout = SessionLayout(screen, panel: .keyboard, contents: contents, hasAppRow: apps)
+                guard let keys = layout.keys else { continue }
+                let place: Comment = "\(lower) \(contents.keyCount)", all = CGFloat(contents.keyCount) * ToolbarPlan.button + ToolbarPlan.padding
+                #expect(!keys.insetBy(dx: -7.9, dy: -7.9).intersects(layout.slot) && keys.minY >= lower, place)
+                #expect(layout.slot.minY >= lower + 8, place)
+                let isAbove = layout.slot.maxY + 8 <= keys.minY, room: CGFloat = isAbove ? 466 - 24 : 466 - 84 - 12
+                #expect(abs(keys.width - min(all, room)) < 0.01 && keys.minX >= 12 && keys.maxX <= 454, place)
+                if isAbove, all > room { #expect(keys.minX == 12 && keys.maxX == 454, place) }
+                // It only stands beside them where it has no room above, and never loses a button for them: it has those it has where it rests.
+                let end = (layout.panel?.minY ?? 0) - 8, rest = SessionLayout(screen, panel: nil, contents: contents).slot.minY
+                let start = end - rest >= ToolbarPlan.leastLength(for: contents, withoutKeys: true) ? rest : lower + 8
+                let beside = ToolbarPlan.withoutKeys(end - start, contents: contents)
+                #expect(layout.plan == beside, place)
+                if !isAbove { #expect(keys.minY - 8 - (lower + 8) < beside.length(of: contents), place) }
             }
-            #expect(layout(device, .keyboard, apps: true).desktop.width >= layout(device, .keyboard).desktop.width - 1)
         }
+    }
+
+    /// Another keyboard can be higher than iOS's own. In Full View, with a desktop that is higher than wide, the toolbar keeps Paste.
+    @Test func aHigherKeyboardOnAShutDuoLeavesTheToolbarAsItIs() throws {
+        for height in stride(from: CGFloat(262), through: 320, by: 2) {
+            let layout = SessionLayout(Self.fullView(keyboard: 262, risen: height), panel: .keyboard, contents: ToolbarContents(keyCount: 22), hasAppRow: true)
+            let keys = try #require(layout.keys), place: Comment = "\(height)"
+            #expect(layout.showsAppRow && layout.plan.showsPaste && layout.edge == .right && layout.slot.minY == 91, place)
+            #expect(keys.minX == 12 && keys.width >= 370 && !keys.insetBy(dx: -7.9, dy: -7.9).intersects(layout.slot), place)
+            #expect(layout.panel?.minY == 678 - height - SessionLayout.appRow && layout.desktop.maxY + 8 <= keys.minY && layout.desktop.height >= 240, place)
+        }
+    }
+
+    /// Changing to another keyboard while one is open is one change, whichever was there before and whichever is remembered.
+    @Test(arguments: [false, true]) func anotherKeyboardsHeightChangesTheLayoutOnce(isFullScreen: Bool) {
+        var screens = [Self.fullView(keyboard: 262)]
+        if !isFullScreen { screens = Device.all.map(\.screen).filter(\.isUpright) }
+        for screen in screens {
+            for aspect in [0.68, 1.6] as [CGFloat] {
+                func layout(_ height: CGFloat, remembered: CGFloat, last: SessionLayout?) -> SessionLayout {
+                    var screen = screen
+                    (screen.aspect, screen.risen, screen.keyboard) = (aspect, screen.keyboard + height, screen.keyboard + remembered)
+                    return SessionLayout(screen, panel: .keyboard, contents: ToolbarContents(keyCount: 22), hasAppRow: true, last: last?.topRow,
+                                         lastYielded: last?.yieldsToKeyboard)
+                }
+                let own = layout(0, remembered: 0, last: nil), other = layout(38, remembered: 0, last: own)
+                #expect(own.desktop.height > other.desktop.height && own.desktop.minY == other.desktop.minY)
+                // It has come to rest and is remembered, and then the first one comes back.
+                #expect(layout(38, remembered: 38, last: other) == other)
+                #expect(layout(0, remembered: 38, last: other) == own && layout(0, remembered: 0, last: own) == own)
+            }
+        }
+    }
+
+    /// On a shut Duo with the title bar, a high keyboard with the apps above it leaves no room beside the desktop. The toolbar goes to
+    /// the bottom once as the keyboard opens and back once as it closes, whatever iOS reports meanwhile and however it is remembered.
+    @Test(arguments: [0.68, 1.6], [CGFloat(262), 300]) func theToolbarGivesWayToAHighKeyboardOnce(aspect: CGFloat, remembered: CGFloat) {
+        var last: SessionLayout.Yielded?, edges: [DisplayEdge] = []
+        func show(_ panel: SessionLayout.Panel?, risen: CGFloat?, keyboard: CGFloat) -> SessionLayout {
+            var screen = Self.titled(keyboard: keyboard, risen: risen)
+            screen.aspect = aspect
+            // As the view does it, which lays out again once it has kept what came of it.
+            let first = SessionLayout(screen, panel: panel, contents: ToolbarContents(keyCount: 22), hasAppRow: true, lastYielded: last)
+            last = first.yieldsToKeyboard
+            let layout = SessionLayout(screen, panel: panel, contents: ToolbarContents(keyCount: 22), hasAppRow: true, lastYielded: last)
+            #expect(layout == first)
+            if edges.last != layout.edge { edges.append(layout.edge) }
+            return layout
+        }
+        _ = show(.trackpad, risen: nil, keyboard: remembered)
+        _ = show(.keyboard, risen: nil, keyboard: remembered)
+        let open = show(.keyboard, risen: 300, keyboard: remembered)
+        #expect(open.edge == .bottom && open.showsAppRow && open.plan.showsPaste && open.yieldsToKeyboard?.toolbar == true && open.yieldsToKeyboard?.row == false)
+        #expect(show(.keyboard, risen: 300, keyboard: 300) == open)
+        let closed = show(.trackpad, risen: 0, keyboard: 300)
+        #expect(closed.edge == .right && closed.yieldsToKeyboard == nil && last == nil)
+        _ = show(nil, risen: 0, keyboard: 300)
+        #expect(edges == [.right, .bottom, .right])
+    }
+
+    /// Where the toolbar only just has to give way, a keyboard that grows and shrinks by a little doesn't move it each time.
+    @Test func aToolbarAtTheBorderMovesOnce() throws {
+        func layout(_ height: CGFloat, _ last: SessionLayout.Yielded?) -> SessionLayout {
+            SessionLayout(Self.titled(keyboard: 262, risen: height), panel: .keyboard, contents: ToolbarContents(keyCount: 22), hasAppRow: true, lastYielded: last)
+        }
+        let border = try #require((262..<320).map { CGFloat($0) }.first { layout($0, nil).edge == .bottom })
+        #expect((280...300).contains(border))
+        var last: SessionLayout.Yielded?, edges: [DisplayEdge] = []
+        for height in [-2, 1, -3, 4, -8, 0, -11, 6, -1] as [CGFloat] {
+            let layout = layout(border + height, last)
+            last = layout.yieldsToKeyboard
+            if edges.last != layout.edge { edges.append(layout.edge) }
+        }
+        #expect(edges == [.right, .bottom])
+        // Another keyboard, which is lower by more than that, has the toolbar at its place again.
+        #expect(layout(border - SessionLayout.returnRoom - 2, last).edge == .right)
+        // And what one way of holding it came to says nothing about another.
+        #expect(layout(border - 2, .init(toolbar: true, row: false, pose: .upright)).edge == .right)
+    }
+
+    /// With a hardware keyboard, or iOS's floating, nothing stands below the row and there is none.
+    @Test func withoutAKeyboardAcrossTheScreenThereIsNoRow() {
+        for device in Device.all {
+            var screen = device.screen
+            screen.risen = 0
+            let layout = SessionLayout(screen, panel: .keyboard, contents: mac, hasAppRow: true)
+            #expect(!layout.showsAppRow && layout.panel == nil && layout.desktop == self.layout(device).desktop, "\(device.name)")
+        }
+    }
+
+    /// A window on an iPad can be as low as it is narrow. The desktop keeps a height to work in there, and the row is only above the
+    /// keyboard where it costs nothing.
+    @Test(arguments: [(500, 520), (375, 500), (414, 480), (500, 640), (700, 760)] as [(CGFloat, CGFloat)])
+    func aLowWindowKeepsItsDesktop(width: CGFloat, height: CGFloat) {
+        for keyboard in stride(from: CGFloat(200), through: 320, by: 4) {
+            for aspect in [0.68, 1.6] as [CGFloat] {
+                let screen = SessionLayout.Screen(size: CGSize(width: width, height: height), safe: ViewInsets(top: 76, bottom: 20), isWindowed: true,
+                                                  keyboard: keyboard, aspect: aspect, grip: SessionLayout.grip)
+                let with = SessionLayout(screen, panel: .keyboard, contents: mac, hasAppRow: true), without = SessionLayout(screen, panel: .keyboard, contents: mac)
+                let trackpad = SessionLayout(screen, panel: .trackpad, contents: mac, hasAppRow: true), place: Comment = "\(keyboard) \(aspect)"
+                if with.desktop.height < SessionLayout.leastDesktop { #expect(with.desktop.height == without.desktop.height || !with.showsAppRow, place) }
+                #expect(with.showsAppRow || without.desktop.height - SessionLayout.appRow < SessionLayout.leastDesktop, place)
+                #expect(with.panel?.minY == trackpad.panel?.minY, place)
+            }
+        }
+    }
+
+    /// At the limit the row goes once, and a keyboard that grows and shrinks by a little doesn't bring it back each time.
+    @Test func theRowAtTheLimitOfALowWindowGoesOnce() throws {
+        func layout(_ keyboard: CGFloat, _ last: SessionLayout.Yielded?) -> SessionLayout {
+            let screen = SessionLayout.Screen(size: CGSize(width: 600, height: 640), safe: ViewInsets(top: 76, bottom: 20), isWindowed: true,
+                                              keyboard: keyboard, risen: keyboard, aspect: 0.68, grip: SessionLayout.grip)
+            return SessionLayout(screen, panel: .keyboard, contents: mac, hasAppRow: true, lastYielded: last)
+        }
+        let limit = try #require((200..<400).map { CGFloat($0) }.first { !layout($0, nil).showsAppRow })
+        #expect(layout(limit - 1, nil).desktop.height >= SessionLayout.leastDesktop)
+        var last: SessionLayout.Yielded?, rows: [Bool] = []
+        for height in [-2, 1, -3, 4, -8, 0, -11, 6, -1] as [CGFloat] {
+            let now = layout(limit + height, last)
+            last = now.yieldsToKeyboard
+            #expect(layout(limit + height, last) == now)
+            if rows.last != now.showsAppRow { rows.append(now.showsAppRow) }
+        }
+        #expect(rows == [true, false])
+        #expect(layout(limit - SessionLayout.returnRoom - 2, last).showsAppRow)
+    }
+
+    /// No screen of a phone, a Duo or an iPad is so low, also with a higher keyboard than iOS's.
+    @Test func everyWholeScreenHasTheRowAboveIOSKeyboard() {
+        for device in Device.all where device.screen.isUpright {
+            for more in [0, 38] as [CGFloat] {
+                for position in positions {
+                    var screen = device.screen
+                    screen.keyboard += more
+                    let layout = SessionLayout(screen, panel: .keyboard, position: position, contents: mac, hasAppRow: true)
+                    #expect(layout.showsAppRow && layout.desktop.height >= SessionLayout.leastDesktop, "\(device.name) \(more) \(String(describing: position))")
+                }
+            }
+        }
+        for isFullScreen in [false, true] {
+            for risen in [262, 300] as [CGFloat] {
+                let screen = isFullScreen ? Self.fullView(keyboard: risen) : Self.titled(keyboard: risen)
+                #expect(SessionLayout(screen, panel: .keyboard, contents: ToolbarContents(keyCount: 22), hasAppRow: true).showsAppRow)
+            }
+        }
+    }
+
+    private static func titled(keyboard: CGFloat, risen: CGFloat? = nil) -> SessionLayout.Screen {
+        .init(size: CGSize(width: 466, height: 678), safe: ViewInsets(top: 54, bottom: 34, right: 84),
+              column: .init(edge: .right, width: 84, free: 174..<666, centre: 47.8), keyboard: keyboard, risen: risen)
+    }
+
+    private static func fullView(keyboard: CGFloat, risen: CGFloat? = nil) -> SessionLayout.Screen {
+        .init(size: CGSize(width: 466, height: 678), safe: ViewInsets(bottom: 34, right: 84), isFullScreen: true,
+              column: .init(edge: .right, width: 84, free: 83..<666, centre: 47.8), keyboard: keyboard, risen: risen, aspect: 628.0 / 923)
+    }
+
+    /// At a side of any upright screen, where too few fit beside it.
+    @Test func aToolbarAtASideEndsAboveTheKeysUpright() {
+        for device in Device.all where device.screen.isUpright {
+            for edge in [DisplayEdge.left, .right] {
+                for fraction in [0, 0.5, 1] {
+                    for apps in [false, true] {
+                        let layout = layout(device, .keyboard, at: .init(edge: edge, fraction: fraction), contents: ToolbarContents(keyCount: 22), apps: apps)
+                        guard let keys = layout.keys, device.column == nil else { continue }
+                        #expect(layout.slot.maxY + 8 <= keys.minY && keys.minX == 12 && keys.maxX == device.screen.size.width - 12, "\(device.name) \(edge) \(fraction)")
+                    }
+                }
+            }
+        }
+    }
+
+    /// Upright the iOS keyboard always has the row of apps or workspaces above it, whatever that costs the desktop, and nothing
+    /// moves between it and the trackpad. On its side the row is only there where the desktop keeps its size.
+    @Test func theIOSKeyboardHasTheAppsAboveItUpright() {
+        for device in Device.all {
+            for aspect in [0.6, 1.3, 1.6, 3.5] as [CGFloat] {
+                var device = device
+                device.screen.aspect = aspect
+                for position in positions {
+                    let keyboard = layout(device, .keyboard, at: position, apps: true), trackpad = layout(device, .trackpad, at: position, apps: true)
+                    let place: Comment = "\(device.name) \(aspect) \(String(describing: position))"
+                    #expect(trackpad.showsAppRow && !layout(device, .keyboard, at: position).showsAppRow, place)
+                    guard device.screen.isUpright else {
+                        #expect(keyboard.desktop.width >= layout(device, .keyboard, at: position).desktop.width - 1, place)
+                        continue
+                    }
+                    #expect(keyboard.showsAppRow, place)
+                    #expect(keyboard.panel?.minY == trackpad.panel?.minY && keyboard.panel?.minY == device.screen.size.height - device.screen.keyboard - SessionLayout.appRow, place)
+                    if keyboard.edge == .bottom, trackpad.edge == .bottom { #expect(keyboard.desktop == trackpad.desktop && keyboard.slot == trackpad.slot, place) }
+                }
+            }
+        }
+        #expect(!layout(.sidewaysDuo, .keyboard, apps: true).showsAppRow && !layout(.shutSideways, .keyboard, apps: true).showsAppRow)
     }
 
     // MARK: A camera area that changes

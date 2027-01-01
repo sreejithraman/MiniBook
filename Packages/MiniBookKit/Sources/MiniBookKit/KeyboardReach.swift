@@ -248,4 +248,9 @@ extension SessionModel {
     public func keepTopRow(_ row: SessionLayout.TopRow?) {
         if let row, uiState.topRow != row { uiState.topRow = row }
     }
+
+    /// The toolbar or the row of apps gave way to the keyboard, or came back. Where the person put the toolbar stays as it is.
+    public func keepYielded(_ yielded: SessionLayout.Yielded?) {
+        if uiState.yieldedToKeyboard != yielded { uiState.yieldedToKeyboard = yielded }
+    }
 }

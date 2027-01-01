@@ -39,8 +39,9 @@
   If the connection drops, MiniBook discards the draft so it cannot reach a new session.
 - **Switch apps or workspaces.** The row at the top of the trackpad and the apps page has your Mac's running
   apps, or your Omarchy workspaces, with the current one marked. Tap one to switch. On iPad and an open iPhone Duo it's above
-  MiniBook's keyboard too. Where there's no room for a Mac's function keys as well, it has their place, with Escape at its start. Where there's room it's above the
-  iOS keyboard too. On a Mac, turn on **Show Apps** first.
+  MiniBook's keyboard too. Where there's no room for a Mac's function keys as well, it has their place, with Escape at its start.
+  It's above the iOS keyboard too, when you hold the device upright unless the desktop would become too low, and when you hold it sideways where there's room.
+  On a Mac, turn on **Show Apps** first.
 - **Reach the keys you use most.** Swipe along the toolbar's keys. Control, Option, Shift and Command, or Ctrl, Alt,
   Shift and Super for Omarchy, come first. Tap one and it goes with the next key, tap it twice to keep it on, or hold it while
   you tap other keys. Then come Escape, Tab, your pinned keys, arrows and shortcuts. The last button has F1 to F12,
