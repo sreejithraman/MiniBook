@@ -88,6 +88,35 @@ public struct TailRemoteBackend: RemoteDesktopBackend {
         self.send = send
     }
 
+    /// Physical displays use the same UUID as the Mac’s Space map. The fitted
+    /// display has only a host-local alias, never a physical UUID.
+    package struct MacDisplays: Sendable {
+        package let physical: Set<UUID>
+        package let primary: UUID?
+        package let shown: UUID?
+
+        init?(shown display: TailRemoteHost.Display, available: [TailRemoteHost.Display]) {
+            let panels = available.filter { $0.isVirtual != true }
+            let ids = Set(panels.compactMap { UUID(uuidString: $0.id) })
+            guard ids.count == panels.count, !ids.isEmpty,
+                  !ids.contains(where: { $0.uuidString == "00000000-0000-0000-0000-000000000000" }) else { return nil }
+            if display.isVirtual == true {
+                guard display.id == "virtual" else { return nil }
+                shown = nil
+            } else {
+                guard let id = UUID(uuidString: display.id), ids.contains(id) else { return nil }
+                shown = id
+            }
+            physical = ids
+            let main = panels.filter { $0.primary == true }
+            primary = main.count == 1 ? UUID(uuidString: main[0].id) : nil
+        }
+    }
+
+    package static func macDisplays(of session: any RemoteSession) -> MacDisplays? {
+        (session as? TailRemoteSession)?.macDisplays
+    }
+
     package static func resuming(_ session: any RemoteSession) -> Self? {
         guard let viewer = session as? TailRemoteSession else { return nil }
         return Self(history: viewer.history, send: viewer.host.send)
@@ -150,7 +179,7 @@ public struct TailRemoteBackend: RemoteDesktopBackend {
                     try Task.checkCancellation()
                     viewer = try TailRemoteSession(host: host, platform: selection.platform, audio: options.wantsAudio,
                                                    control: control, hevc: hevc, clipboard: options.wantsClipboard,
-                                                   createdDisplay: selection.createdDisplay, history: history)
+                                                   createdDisplay: selection.createdDisplay, history: history, macDisplays: selection.macDisplays)
                 } catch {
                     if let claim = selection.createdDisplay { await host.removeCreatedDisplay(claim, history: history) }
                     throw error

@@ -118,6 +118,7 @@ public final class SessionModel: Identifiable {
     /// What the computer is, as saved and as the session shows it.
     public private(set) var kind: ComputerKind?
     public private(set) var tailRemoteOffer: String?
+    @ObservationIgnored var tailRemoteDisplays: TailRemoteBackend.MacDisplays?
     @ObservationIgnored private var screenSharingComputer: ComputerConfiguration?
     public private(set) var layout: DesktopLayout = .empty
     public private(set) var features = SessionFeatures()
@@ -1160,6 +1161,7 @@ public final class SessionModel: Identifiable {
     private func attach(_ outcome: ConnectionLadder.Outcome) {
         let session = outcome.session
         self.session = session
+        tailRemoteDisplays = TailRemoteBackend.macDisplays(of: session)
         appliedQuality = quality
         isOnFallbackRung = !outcome.usesOwnProtocol
         tunnel = outcome.ssh
@@ -1445,6 +1447,7 @@ public final class SessionModel: Identifiable {
     }
 
     private func tearDownSession() {
+        tailRemoteDisplays = nil
         if session?.info.mode == .highPerformance {
             dependencies.recentStreams.ended(with: computer.id, at: dependencies.clock.uptime)
         }
@@ -2257,6 +2260,23 @@ public final class SessionModel: Identifiable {
     /// Goes to one of the Mac's Spaces, and brings an app to the front there.
     public func goToSpace(_ space: MacMap.Space.ID, bringing app: MacState.App.ID? = nil) {
         guard acceptsInput else { return }
+        if computer.display == .fitToDevice, let screens = tailRemoteDisplays,
+           let map = macDesk.map, map.showsEverySpace, let target = map.display(of: space),
+           let id = UUID(uuidString: target.id), screens.physical.contains(id), id != screens.shown {
+            let mapped = Set(map.displays.compactMap { UUID(uuidString: $0.id) })
+            if mapped.count == map.displays.count, screens.physical.isSubset(of: mapped),
+               screens.shown != nil || mapped.count == screens.physical.count + 1 {
+                let main = id == screens.primary && target.frame.minX == 0 && target.frame.minY == 0
+                show(SessionBanner(
+                    kind: .information, title: String(localized: "Space on Another Display", bundle: #bundle),
+                    message: main
+                        ? String(localized: "To see the Mac’s main display, disconnect, edit this computer, turn off Fit This Device and reconnect.", bundle: #bundle)
+                        : String(localized: "This Space is on another display, so MiniBook didn’t switch to it.", bundle: #bundle),
+                    needsAttention: true
+                ))
+                return
+            }
+        }
         macDesk.go(to: space, bringing: app)
     }
 

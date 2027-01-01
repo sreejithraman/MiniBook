@@ -71,8 +71,7 @@ final class TailRemoteSession: NSObject, RemoteSession, InputSink, RTCDataChanne
         var layout = DesktopLayout.empty
         var encoder = TailRemoteInput()
         var id: String?
-        var virtualDisplayID: String?
-        var hostFPS = 60
+        var display: TailRemoteHost.Display?
         var viewerFPS = 60
     }
 
@@ -100,11 +99,12 @@ final class TailRemoteSession: NSObject, RemoteSession, InputSink, RTCDataChanne
         #if os(iOS)
         if let output, audioTrack != nil { result.audio = .available(output) }
         #endif
-        if shared.withLock({ $0.virtualDisplayID != nil && !$0.status.isDisconnected }) {
+        if shared.withLock({ $0.display?.isVirtual == true && !$0.status.isDisconnected }) {
             result.displayConfiguration = .available(self)
         }
         return result
     }
+    let macDisplays: TailRemoteBackend.MacDisplays?
     private let factory: RTCPeerConnectionFactory
     #if os(iOS)
     private let output: TailRemoteAudio?
@@ -119,7 +119,8 @@ final class TailRemoteSession: NSObject, RemoteSession, InputSink, RTCDataChanne
 
     init(host: TailRemoteHost, platform: TailRemoteHost.Platform, audio: Bool, control: Bool,
          hevc: Bool = true, clipboard: Bool = false, createdDisplay: MacDisplayOwnership.Claim? = nil,
-         history: TailRemoteHistory = TailRemoteHistory()) throws {
+         history: TailRemoteHistory = TailRemoteHistory(), macDisplays: TailRemoteBackend.MacDisplays? = nil) throws {
+        self.macDisplays = macDisplays
         self.history = history
         self.createdDisplay = createdDisplay
         self.platform = platform
@@ -186,13 +187,7 @@ final class TailRemoteSession: NSObject, RemoteSession, InputSink, RTCDataChanne
         let stream = TailRemoteStream(quality: options.quality, viewerFPS: viewerFPS, hostFPS: hostFPS)
         let answer = try await host.offer(sdp: localOffer(), display: display, audio: audioTrack != nil,
                                           stream: stream, hevc: hevc)
-        history.record(answer.sessionID)
-        shared.withLock {
-            $0.hostFPS = hostFPS
-            $0.viewerFPS = viewerFPS
-            $0.id = answer.sessionID
-            $0.virtualDisplayID = display.isVirtual == true ? display.id : nil
-        }
+        bind(sessionID: answer.sessionID, display: display, viewerFPS: viewerFPS)
         try Task.checkCancellation()
         do {
             try await peer.setRemoteDescription(RTCSessionDescription(type: .answer, sdp: answer.sdp))
@@ -212,21 +207,39 @@ final class TailRemoteSession: NSObject, RemoteSession, InputSink, RTCDataChanne
         }
     }
 
-    fileprivate func publish(_ buffer: CVReadOnlyPixelBuffer, size: PixelSize) {
-        let layout = shared.withLock { state in
-            guard state.status == .connected else { return state.layout }
-            if state.layout.displays.first?.pixelSize != size {
-                let display = RemoteDisplay(
-                    id: DisplayID(1), name: platform == .macos ? "Mac" : "Omarchy",
-                    kind: state.virtualDisplayID != nil ? .virtual : .physical, frameInDesktop: PixelRect(size: size)
-                )
-                state.layout = DesktopLayout(generation: state.layout.generation + 1, displays: [display])
-                changes.send(.layoutChanged(state.layout))
-            }
-            return state.layout
+    func bind(sessionID: String, display: TailRemoteHost.Display, viewerFPS: Int) {
+        history.record(sessionID)
+        shared.withLock {
+            $0.viewerFPS = viewerFPS
+            $0.id = sessionID
+            $0.display = display
         }
+    }
+
+    func publish(_ buffer: CVReadOnlyPixelBuffer, size: PixelSize) {
+        shared.withLock { publish(buffer, size: size, in: &$0) }
+    }
+
+    // A mode reply or suspension can overtake the only picture of a still desktop.
+    private func refreshLayout(_ state: inout State) {
+        if let frame = hub.latestFrame {
+            publish(frame.surface, size: frame.pixelSize, in: &state, refreshing: true)
+        }
+    }
+
+    private func publish(_ buffer: CVReadOnlyPixelBuffer, size: PixelSize, in state: inout State, refreshing: Bool = false) {
+        guard !state.status.isDisconnected else { return }
+        let scale = platform == .macos ? state.display?.scale(of: size) ?? 1 : 1
+        if state.status == .connected, state.layout.displays.first?.pixelSize != size || state.layout.displays.first?.scale != scale {
+            let display = RemoteDisplay(
+                id: DisplayID(1), name: platform == .macos ? "Mac" : "Omarchy",
+                kind: state.display?.isVirtual == true ? .virtual : .physical, frameInDesktop: PixelRect(size: size), scale: scale
+            )
+            state.layout = DesktopLayout(generation: state.layout.generation + 1, displays: [display])
+            changes.send(.layoutChanged(state.layout))
+        } else if refreshing { return }
         hub.publish(DisplayFrame(display: DisplayID(1), surface: buffer, pixelSize: size, damage: .full(size),
-                                 layoutGeneration: layout.generation))
+                                 layoutGeneration: state.layout.generation))
     }
 
     func events() -> AsyncStream<SessionEvent> { changes.subscribe() }
@@ -302,6 +315,7 @@ final class TailRemoteSession: NSObject, RemoteSession, InputSink, RTCDataChanne
             guard $0.status == from else { return }
             $0.status = to
             changes.send(.stateChanged(to))
+            if to == .connected { refreshLayout(&$0) }
         }
     }
 
@@ -366,12 +380,18 @@ extension TailRemoteSession: DisplayConfiguration {
     var limits: DisplayConfigurationLimits { TailRemoteBackend.displayLimits }
 
     func setVirtualDisplays(_ requests: [VirtualDisplayRequest]) async throws {
-        let (status, displayID, sessionID) = shared.withLock { ($0.status, $0.virtualDisplayID, $0.id) }
-        guard status == .connected, let displayID, let sessionID, requests.count == 1 else {
+        let (status, display, sessionID) = shared.withLock { ($0.status, $0.display, $0.id) }
+        guard status == .connected, let display, display.isVirtual == true, let sessionID, requests.count == 1 else {
             throw ConnectionFailure.unsupportedServer(detail: "TailRemote needs one active virtual display.")
         }
         try Task.checkCancellation()
-        try await host.resize(requests[0], displayID: displayID, sessionID: sessionID, refreshRate: shared.withLock { $0.hostFPS }, platform: platform)
+        var resized = try await host.resize(requests[0], displayID: display.id, sessionID: sessionID,
+                                            refreshRate: display.framesPerSecond, platform: platform)
+        resized.refreshRate = display.refreshRate
+        shared.withLock { state in
+            state.display = resized
+            if platform == .macos { refreshLayout(&state) }
+        }
     }
 
     func selectPhysicalDisplays(_ selection: PhysicalDisplaySelection) async throws {
@@ -387,10 +407,18 @@ extension TailRemoteSession: TailRemoteStreamControl {
     }
 
     func setPreset(_ preset: QualityPreset, viewerFPS: Int) async throws {
-        let (status, id, hostFPS) = shared.withLock { ($0.status, $0.id, $0.hostFPS) }
+        let (status, id, hostFPS) = shared.withLock { ($0.status, $0.id, $0.display?.framesPerSecond ?? 60) }
         guard !status.isDisconnected, let id else { throw ConnectionFailure.closed(host: info.remoteName) }
         let stream = TailRemoteStream(quality: preset, viewerFPS: viewerFPS, hostFPS: hostFPS)
         try await host.updateStream(stream, sessionID: id)
         shared.withLock { $0.viewerFPS = viewerFPS }
+    }
+}
+
+extension TailRemoteHost.Display {
+    func scale(of size: PixelSize) -> Double {
+        guard let width, let height, width > 0, height > 0, !size.isEmpty else { return 1 }
+        let scale = Double(size.width) / Double(width)
+        return abs(Double(size.height) - Double(height) * scale) <= max(2, scale) ? scale : 1
     }
 }

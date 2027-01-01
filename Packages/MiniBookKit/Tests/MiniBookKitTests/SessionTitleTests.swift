@@ -101,9 +101,10 @@ import Testing
         #expect(SessionModel.protocolName(of: info) == "Screen Sharing")
         info.backendID = BackendID.tailRemote
         #expect(SessionModel.protocolName(of: info) == "TailRemote")
-        info.backendID = BackendID.appleScreenSharing
         info.desktopEnvironment = .hyprland
         info.isTunnelled = false
+        #expect(SessionModel.protocolName(of: info) == "TailRemote")
+        info.backendID = BackendID.appleScreenSharing
         #expect(SessionModel.protocolName(of: info) == "WayShare")
         info.backendID = BackendID.vnc
         info.isTunnelled = true
