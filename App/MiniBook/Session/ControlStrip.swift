@@ -14,6 +14,8 @@ import MiniBookKit
 struct ControlStrip: View {
     let session: SessionModel
     let arrangement: ScreenArrangement
+    /// The panels' own, which can go over the toolbar's place.
+    let panelMove: PanelMove?
 
     /// The toolbar on its way to another edge.
     private struct Drag: Equatable {
@@ -67,9 +69,10 @@ struct ControlStrip: View {
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(session: SessionModel, arrangement: ScreenArrangement) {
+    init(session: SessionModel, arrangement: ScreenArrangement, panelMove: PanelMove?) {
         self.session = session
         self.arrangement = arrangement
+        self.panelMove = panelMove
     }
 
     nonisolated static var space: NamedCoordinateSpace { .named("toolbar") }
@@ -111,6 +114,13 @@ struct ControlStrip: View {
                     .position(x: keys.midX, y: keys.midY)
                     .accessibilityHidden(true)
             }
+            let isSent = isMoving || isPickedUp || drag != nil || session.uiState.isSidePanelDragged
+            TravelGuard(layout.bar, handle: HandleEnd.length, isLeftToRight: layoutDirection == .leftToRight, isSent: isSent, move: panelMove)
+                .animation(.controls(), value: layout.bar)
+            // Always there, and below the screen without them: a view that fades in takes no touches at first.
+            let keys = layout.isCollapsed ? nil : layout.keys
+            TravelGuard(keys ?? layout.bar.offsetBy(dx: 0, dy: 1000), isSent: isSent || keys == nil, move: panelMove)
+                .animation(.controls(), value: keys)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .modifier(PopoverShield(session: session))
@@ -645,7 +655,13 @@ private struct ToolbarDivider: View {
 }
 
 extension Animation {
-    static let controlsTime = 0.28
+    static let controlsTime: TimeInterval = {
+        #if DEBUG
+        // For UI tests, which can't look at it that fast.
+        if ProcessInfo.processInfo.arguments.contains("-MiniBookToolbarIsSlow") { return 30 }
+        #endif
+        return 0.28
+    }()
     /// The toolbar's, the panels' and the desktop's, which move as one. Not a spring: what is left of an earlier one is added
     /// to it, and both end on time.
     static func controls(for time: TimeInterval = controlsTime) -> Animation { .timingCurve(0.22, 1, 0.36, 1, duration: time) }
