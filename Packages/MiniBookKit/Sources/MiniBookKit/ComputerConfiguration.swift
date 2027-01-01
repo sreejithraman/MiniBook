@@ -74,6 +74,11 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
         return tailRemoteEndpoint?.host
     }
 
+    func redirectsTailRemote(from previous: Self) -> Bool {
+        guard addresses != previous.addresses, let directTailRemoteHost else { return false }
+        return directTailRemoteHost != (previous.directTailRemoteHost ?? previous.tailRemoteAddress)
+    }
+
     /// Project the choice onto the form's addresses without changing it while someone types.
     func at(_ pair: Addresses) -> Self {
         guard pair != addresses else { return self }
@@ -197,7 +202,8 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
         take(\.awayAddress)
         if kind == .omarchy {
             if edited.remoteDesktopRoute != opened.remoteDesktopRoute || edited.awayHost != opened.awayHost {
-                prefersTailRemote = nil
+                prefersTailRemote = opened.backendID == BackendID.tailRemote && edited.backendID == BackendID.appleScreenSharing
+                    ? false : nil
             } else if remoteDesktopRoute == opened.remoteDesktopRoute && awayHost == opened.awayHost {
                 take(\.prefersTailRemote)
             }

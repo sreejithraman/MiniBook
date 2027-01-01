@@ -183,7 +183,8 @@ public final class ComputerEditorModel: Identifiable {
 
     /// The name shown as the placeholder when the Name field is empty.
     public var namePlaceholder: String {
-        if let learnedName, resolved().remoteDesktopRoute == learnedRoute { return learnedName }
+        let form = resolved()
+        if let learnedName, form.remoteDesktopRoute == learnedRoute, !form.redirectsTailRemote(from: original) { return learnedName }
         return tailRemoteHost ?? ParsedAddress(address)?.host.shownAsAddress ?? String(localized: "Optional", bundle: #bundle)
     }
 
@@ -611,7 +612,8 @@ public final class ComputerEditorModel: Identifiable {
         }
         let (before, result) = (changes.before, changes.result)
         let identified = showsConnectionMethod && result.addresses == pair
-        if let automaticKind, isNew || (identified && (kind == nil || result.remoteDesktopRoute != original.remoteDesktopRoute)) {
+        let moved = result.remoteDesktopRoute != original.remoteDesktopRoute || result.redirectsTailRemote(from: before)
+        if let automaticKind, isNew || (identified && (kind == nil || moved)) {
             repository.setKind(automaticKind, id: result.id)
         }
         if isNew, result.remoteDesktopRoute == learnedRoute, let learnedName {
@@ -780,6 +782,14 @@ public final class ComputerEditorModel: Identifiable {
         }
         edit(password, shown: originalPassword, filed: passwordKey) { .remoteDesktopPassword(for: $0) }
         edit(tunnelPassword, shown: originalTunnelPassword, filed: tunnelPasswordKey) { .sshPassword(for: $0, server: $0.tunnelServer) }
+
+        if let host = result.directTailRemoteHost {
+            let server = result.usingTailRemote(on: host).fileAccessTarget.server
+            let key = SecretKey.sshPassword(for: result, server: server)
+            if edited[key] == nil, let former = before.username(for: key), former != result.username(for: key) {
+                edited[key] = ""
+            }
+        }
 
         // New Password Security applies to the others and to the marks as well, also to those of a former
         // address until they are removed, and to those there are at a new one or for a computer deleted meanwhile.

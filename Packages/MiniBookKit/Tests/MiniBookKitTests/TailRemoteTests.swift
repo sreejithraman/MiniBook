@@ -263,6 +263,112 @@ import Testing
         #expect(fixture.computer.name.isEmpty && library.items.first?.name == "office-mac")
     }
 
+    @MainActor @Test(arguments: [false, true])
+    func editingTheMacFilesAccountUsesTheCurrentLogin(moveServer: Bool) async throws {
+        var fixture = try savedMac("studio-mac")
+        let library = macLibrary(fixture)
+        let id = fixture.computer.id
+        let full = Endpoint(host: "studio-mac.tail1234.ts.net", port: 22)
+        let edit = try #require(library.editor(for: id))
+        edit.configuration.username = "desktop"
+        edit.password = "screen"
+        edit.configuration.tunnel.host = full.host
+        edit.configuration.tunnel.username = "alex"
+        edit.tunnelPassword = "files"
+        await edit.lookUpComputer()
+        edit.useDetectedTailRemote = true
+        _ = try #require(await edit.save())
+
+        let settings = try #require(library.editor(for: id))
+        settings.useDetectedTailRemote = false
+        if moveServer { settings.configuration.tunnel.host = "jump.local" }
+        settings.configuration.tunnel.username = "sam"
+        settings.tunnelPassword = "updated"
+        settings.useDetectedTailRemote = true
+        fixture.computer = try #require(await settings.save())
+        let key = SecretKey.sshPassword(for: fixture.computer, server: full)
+        #expect(try fixture.secrets.secret(for: key) == (moveServer ? nil : "updated"))
+
+        var server = ScriptedSSHConnector.Server()
+        server.password = moveServer ? "new" : "updated"
+        let connector = ScriptedSSHConnector(server)
+        let hosts = InMemoryKnownHostsStore()
+        await hosts.remember(server.hostKey, for: full)
+        fixture.ssh = SSHServices(connector: connector, hostKeys: hosts, keys: SSHKeyStore(secrets: fixture.secrets))
+        let session = try await fixture.connectedModel()
+        defer { session.disconnect() }
+        session.files.setBuiltIn(nil)
+        session.files.signIn()
+        try await waitUntil { session.prompts.pending != nil || session.files.isSignedIn }
+        #expect(connector.logins.map(\.username) == [moveServer ? "desktop" : "sam"])
+        if moveServer {
+            guard case .credentials(let request) = session.prompts.pending?.prompt else {
+                Issue.record("Expected a Files login")
+                return
+            }
+            #expect(request.attempt == 1 && request.previousFailure == nil && request.suggestedUsername == "desktop")
+            session.prompts.reply(.credentials(username: "desktop", password: "new"), remember: true)
+            await session.files.waitUntilSettled()
+        }
+        #expect(session.files.isSignedIn)
+        let sharing = try #require(library.editor(for: id))
+        sharing.useDetectedTailRemote = false
+        _ = try #require(await sharing.save())
+        let reopened = try #require(library.editor(for: id))
+        #expect(!reopened.isTailRemote && reopened.configuration.username == "desktop" && reopened.password == "screen")
+        #expect(reopened.configuration.tunnel.username == "sam" && reopened.tunnelPassword == "updated")
+        #expect(try fixture.secrets.secret(for: key) == (moveServer ? "new" : "updated"))
+    }
+
+    @MainActor @Test func aNewAwayDestinationDoesNotUseTheFormerMacName() async throws {
+        var fixture = try savedMac("studio.local", away: "first.tail1234.ts.net")
+        let id = fixture.computer.id
+        fixture.computer.name = ""
+        fixture.repository.save(fixture.computer, now: fixture.clock.now)
+        fixture.repository.recordConnection(id: id, mode: .standard, remoteName: "Studio Mac", at: fixture.clock.now)
+        let library = macLibrary(fixture)
+        _ = try await chooseDirect(library, id)
+        let edit = try #require(library.editor(for: id))
+        #expect(edit.namePlaceholder == "Studio Mac")
+        edit.useDetectedTailRemote = false
+        let second = "second.tail1234.ts.net"
+        edit.awayAddress = second
+        await edit.lookUpComputer()
+        edit.useDetectedTailRemote = true
+        #expect(edit.namePlaceholder == "studio.local")
+        fixture.computer = try #require(await edit.save())
+        #expect(library.items.first?.name == "studio.local")
+        let reopened = try #require(library.editor(for: id))
+        #expect(reopened.namePlaceholder == "studio.local")
+        let session = try await fixture.connectedModel()
+        defer { session.disconnect() }
+        #expect(session.title == "studio.local" && session.asked.name == "studio.local")
+        #expect(session.prompts.computerName == "studio.local")
+        #expect(session.computer.fileAccessTarget.server.host == second)
+        #expect(fixture.vnc?.hosts == [second])
+    }
+
+    @MainActor @Test func turningOffTailRemoteForKnownOmarchyStaysOff() async throws {
+        var fixture = try savedMac("omarchy.tail1234.ts.net")
+        let id = fixture.computer.id
+        fixture.computer = fixture.computer.usingTailRemote(on: fixture.computer.host)
+        fixture.repository.save(fixture.computer, now: fixture.clock.now)
+        fixture.repository.setKind(.omarchy, id: id)
+        let library = macLibrary(fixture)
+        let edit = try #require(library.editor(for: id))
+        edit.useDetectedTailRemote = false
+        fixture.computer = try #require(await edit.save())
+        #expect(fixture.computer.prefersTailRemote == false)
+        fixture.repository.setKind(.omarchy, id: id)
+        let reopened = try #require(library.editor(for: id))
+        #expect(reopened.showsSavedTailRemoteChoice && reopened.configuration.prefersTailRemote == false)
+        fixture.repository.tailRemoteOffers[id] = .init(isMac: false, control: true)
+        let session = fixture.makeModel()
+        session.start()
+        defer { session.disconnect() }
+        #expect(session.tailRemoteOffer == nil)
+    }
+
     @MainActor @Test func filesUseTheSSHAccountAtTheFullMacName() async throws {
         var fixture = try savedMac("studio-mac")
         let library = macLibrary(fixture)

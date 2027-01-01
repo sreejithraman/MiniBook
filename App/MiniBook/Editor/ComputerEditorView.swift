@@ -187,17 +187,16 @@ struct ComputerEditorView: View {
                 }
             }
             if model.showsConnectionMethod {
-                FieldRow("Connection Method") {
-                    Picker("Connection Method", selection: $model.useDetectedTailRemote) {
-                        Text("Screen Sharing").tag(false)
-                        Text(verbatim: "TailRemote").tag(true)
-                            .disabled(!model.isTailRemote && model.screenSharingProblem != nil)
-                    }
-                    .pickerStyle(.menu)
-                    .labelsHidden()
-                    .accessibilityValue(model.isTailRemote ? Text(verbatim: "TailRemote") : Text("Screen Sharing"))
-                    .accessibilityIdentifier("connection-method")
+                Picker("Connection Method", selection: $model.useDetectedTailRemote) {
+                    Text("Screen Sharing").tag(false)
+                    Text(verbatim: "TailRemote").tag(true)
+                        .disabled(!model.isTailRemote && model.screenSharingProblem != nil)
                 }
+                .dynamicTypeSize(...DynamicTypeSize.accessibility3)
+                // The form supplies the title. Omit the picker’s extra label so the button speaks its name once.
+                .accessibilityLabel(Text(verbatim: ""))
+                .accessibilityValue(model.isTailRemote ? Text(verbatim: "TailRemote") : Text("Screen Sharing"))
+                .accessibilityIdentifier("connection-method")
                 if !model.isTailRemote, let problem = model.screenSharingProblem {
                     Text(problem).foregroundStyle(Color.errorText)
                 }
@@ -233,7 +232,11 @@ struct ComputerEditorView: View {
             }
         } footer: {
             if let destination = model.tailRemoteDestination {
-                Text("TailRemote connects to \(destination.shownAsAddress) over Tailscale without your Mac password.")
+                if model.isTailRemote {
+                    Text("TailRemote connects to \(destination.shownAsAddress) over Tailscale without your Mac password.")
+                } else {
+                    Text("With TailRemote, MiniBook connects to \(destination.shownAsAddress) over Tailscale without your Mac password.")
+                }
                 if model.usesScreenSharingFallback {
                     Text("If TailRemote is unavailable, MiniBook uses your saved Screen Sharing settings.")
                 }
