@@ -10,11 +10,12 @@ import Testing
 @Suite struct EditorFormTests {
     private let library: LibraryModel
     private let repository: ComputerRepository
+    private let secrets = InMemorySecretStore()
 
     init() throws {
         repository = ComputerRepository(container: try ComputerRepository.makeContainer(inMemory: true))
         library = LibraryModel(
-            repository: repository, secrets: InMemorySecretStore(), discovery: SimulatedDiscoveryProvider(computers: []), clock: FixedClock()
+            repository: repository, secrets: secrets, discovery: SimulatedDiscoveryProvider(computers: []), clock: FixedClock()
         )
     }
 
@@ -23,6 +24,128 @@ import Testing
         change(&computer)
         repository.save(computer, now: Date(timeIntervalSince1970: 0))
         return try #require(library.editor(for: computer.id))
+    }
+
+    private func addDesktop() async throws -> ComputerConfiguration {
+        let add = library.editorForNewComputer()
+        add.address = "https://desk.example.ts.net:7443"
+        return try #require(await add.save())
+    }
+
+    @Test(arguments: [nil, ComputerKind.mac])
+    func anEditedComputerKeepsItsLoginUntilConfirmed(kind: ComputerKind?) async throws {
+        let original = try await addDesktop()
+        if let kind { repository.setKind(kind, id: original.id) }
+        let edit = try #require(library.editor(for: original.id))
+        edit.useDetectedTailRemote = false
+        edit.tunnelPassword = "entered"
+        edit.useDetectedTailRemote = true
+        #expect(!edit.canSave && edit.addressProblem != nil)
+        #expect(await edit.save() == nil)
+        #expect(edit.tunnelPassword == "entered")
+        #expect(repository.record(id: original.id)?.configuration == original)
+
+        edit.useDetectedTailRemote = false
+        let saved = try #require(await edit.save())
+        #expect(try secrets.secret(for: .sshPassword(for: saved, server: saved.tunnelServer)) == "entered")
+    }
+
+    @Test func anAddressChangeWaitsForEnteredPasswordsToBeCleared() async throws {
+        let saved = try await addDesktop()
+        let form = try #require(library.editor(for: saved.id))
+        form.useDetectedTailRemote = false
+        form.password = "draft"
+        form.address = "https://other.example.ts.net:7443"
+        form.useDetectedTailRemote = true
+        #expect(form.addressProblem == "Before using TailRemote, clear the passwords you entered.")
+        #expect(!form.canSave)
+        #expect(await form.save() == nil)
+        #expect(form.password == "draft")
+        form.clearEnteredPasswords()
+        #expect(form.addressProblem == nil && form.canSave)
+        #expect(await form.save()?.host == "other.example.ts.net")
+    }
+
+    @Test(arguments: [false, true])
+    func clearingAnEntryKeepsTheSavedLogin(replacesSaved: Bool) async throws {
+        let original = try await addDesktop()
+        let key = SecretKey.sshPassword(for: original, server: original.fileAccessTarget.server)
+        try secrets.setSecret("saved", for: key)
+        let edit = try #require(library.editor(for: original.id))
+        #expect(!edit.hasEnteredPasswords)
+        edit.useDetectedTailRemote = false
+        if replacesSaved { edit.tunnelPassword = "draft" } else { edit.password = "draft" }
+        edit.useDetectedTailRemote = true
+        #expect(edit.hasEnteredPasswords && !edit.canSave)
+        edit.clearEnteredPasswords()
+        #expect(!edit.hasEnteredPasswords)
+        #expect(edit.password.isEmpty && edit.tunnelPassword == "saved")
+        #expect(edit.canSave && edit.addressProblem == nil)
+        _ = try #require(await edit.save())
+        #expect(try secrets.secret(for: key) == "saved")
+        let reopened = try #require(library.editor(for: original.id))
+        #expect(reopened.password.isEmpty && reopened.tunnelPassword == "saved")
+    }
+
+    @Test func aSavedLoginIsKeptUntilTheAccountChanges() async throws {
+        let original = ComputerConfiguration(username: "alex").usingTailRemote(on: "desk.example.ts.net")
+        repository.save(original, now: Date(timeIntervalSince1970: 0))
+        let key = SecretKey.sshPassword(for: original, server: original.fileAccessTarget.server)
+        try secrets.setSecret("saved", for: key)
+        let edit = try #require(library.editor(for: original.id))
+        edit.useDetectedTailRemote = false
+        edit.password = "draft"
+        edit.useDetectedTailRemote = true
+        edit.clearEnteredPasswords()
+        edit.useDetectedTailRemote = false
+        let sharing = try #require(await edit.save())
+        #expect(try secrets.secret(for: key) == "saved")
+
+        let reopened = ComputerEditorModel(
+            configuration: sharing, kind: .mac, isNew: false, repository: repository, secrets: secrets,
+            clock: InstantClock(), network: .init(hasTailscaleAddress: { true }, tailRemoteKind: { _, _ in .mac }), onSave: {}
+        )
+        await reopened.lookUpComputer()
+        #expect(reopened.showsConnectionMethod && reopened.tunnelPassword == "saved")
+        reopened.configuration.username = "sam"
+        reopened.useDetectedTailRemote = true
+        let saved = try #require(await reopened.save())
+        #expect(saved.directTailRemoteHost == original.host && saved.username(for: key) == "sam")
+        #expect(!secrets.hasSecret(for: key))
+    }
+
+    @Test func clearingAnEntryKeepsADeletedPasswordEmpty() async throws {
+        let original = try await addDesktop()
+        let key = SecretKey.sshPassword(for: original, server: original.tunnelServer)
+        try secrets.setSecret("saved", for: key)
+        let edit = try #require(library.editor(for: original.id))
+        edit.useDetectedTailRemote = false
+        #expect(edit.tunnelPassword == "saved")
+        edit.tunnelPassword = ""
+        edit.password = "draft"
+        edit.useDetectedTailRemote = true
+        edit.clearEnteredPasswords()
+        #expect(edit.password.isEmpty && edit.tunnelPassword.isEmpty)
+        _ = try #require(await edit.save())
+        #expect(!secrets.hasSecret(for: key))
+    }
+
+    @Test func clearingAnEntryKeepsALockedPassword() async throws {
+        var original = try await addDesktop()
+        original.passwordProtection.requiresUserPresence = true
+        repository.save(original, now: Date(timeIntervalSince1970: 0))
+        let key = SecretKey.sshPassword(for: original, server: original.tunnelServer)
+        try secrets.setSecret("saved", for: key, protection: original.passwordProtection)
+        let edit = try #require(library.editor(for: original.id))
+        #expect(edit.isTunnelPasswordLocked)
+        edit.useDetectedTailRemote = false
+        edit.tunnelPassword = "draft"
+        edit.useDetectedTailRemote = true
+        edit.clearEnteredPasswords()
+        #expect(edit.isTunnelPasswordLocked && edit.tunnelPassword.isEmpty)
+        _ = try #require(await edit.save())
+        let granted = SecretAccess { _ in true }
+        #expect(try await secrets.unlockedSecret(for: key, access: granted, reason: "") == "saved")
     }
 
     @Test func theAwayAddressMovesBelowTheAddressOnlyOnceItIsSettled() throws {
