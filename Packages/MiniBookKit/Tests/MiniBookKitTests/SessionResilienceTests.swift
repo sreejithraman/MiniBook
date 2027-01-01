@@ -467,6 +467,22 @@ import Testing
         model.disconnect()
     }
 
+    @Test func disconnectCancelsTheReconnectHeldForTheReturnToTheApp() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        toBackground(model)
+        await model.backgroundTimeExpired()
+        #expect(model.phase == .reconnecting(attempt: 1))
+        model.disconnect()
+        toForeground(model)
+        #expect(model.phase == .closed && !model.isResuming)
+        #expect(fixture.backend.attempts == 1)
+
+        model.reconnect()
+        try await waitUntil { model.phase == .connected }
+    }
+
     @Test func drawingStopsTheMomentTheAppResignsActive() async throws {
         let fixture = try Fixture()
         let model = try await fixture.connectedModel()

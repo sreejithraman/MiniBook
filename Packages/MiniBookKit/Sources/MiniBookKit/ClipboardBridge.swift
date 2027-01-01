@@ -118,6 +118,8 @@ public final class ClipboardBridge {
     @ObservationIgnored private var isActive = true
     /// Counts connections so that work started for an old one is dropped.
     @ObservationIgnored private var generation = 0
+    /// Counts ended sessions. A capability that changes during one leaves it alone.
+    @ObservationIgnored private var endedSessions = 0
 
     /// Makes what the remote computer delivered ready to write here; nothing if it echoes what is known.
     typealias Conversion = @Sendable (_ items: [ClipboardItem], _ known: [[ClipboardItem]]) async -> [ClipboardItem]
@@ -141,10 +143,10 @@ public final class ClipboardBridge {
         }
     }
 
-    /// A session connected, with clipboard sharing or without. `isEncrypted`: nothing on the way
-    /// can read what is sent (the protocol encrypts, or a tunnel does).
+    /// A session connected, with clipboard sharing or without, or that changed during it.
+    /// `isEncrypted`: nothing on the way can read what is sent (the protocol encrypts, or a tunnel does).
     func connected(_ sync: (any ClipboardSync)?, isEncrypted: Bool) {
-        disconnected()
+        stop()
         guard mode != .off, let sync else { return }
         self.sync = sync
         isAvailable = true
@@ -169,7 +171,13 @@ public final class ClipboardBridge {
         })
     }
 
+    /// The session ended. Nothing read during it is sent over the next one.
     func disconnected() {
+        endedSessions += 1
+        stop()
+    }
+
+    private func stop() {
         generation += 1
         for task in tasks { task.cancel() }
         tasks.removeAll()
@@ -326,11 +334,13 @@ public final class ClipboardBridge {
     /// Sends whatever the local clipboard holds. Reading it this way may make iOS ask first.
     func sendCurrentContents() async {
         guard sync != nil else { return }
+        let session = endedSessions
         let before = await pasteboard.changeCount
         let items = await pasteboard.read()
         guard !items.isEmpty else { return }
         // The count only rises, so the same count on both sides of the read is the copy it read.
         let after = await pasteboard.changeCount
+        guard endedSessions == session else { return }
         try? await sendPasted(items, changeCount: before == after ? before : nil)
     }
 }

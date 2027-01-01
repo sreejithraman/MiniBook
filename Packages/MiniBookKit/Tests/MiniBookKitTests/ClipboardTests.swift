@@ -330,6 +330,53 @@ import Testing
         model.disconnect()
     }
 
+    @Test func aReadTheSessionEndsOnIsNotSentOverTheNext() async throws {
+        var fixture = try fixture(mode: .explicit)
+        let pasteboard = HoldingPasteboard()
+        fixture.localPasteboard = pasteboard
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        await pasteboard.write([ClipboardItem(text: "from the phone")], localOnly: false)
+        await pasteboard.hold(.contents)
+        let send = Task { await model.clipboard.sendCurrentContents() }
+        try await waitUntil { await pasteboard.heldLooks == 1 }
+        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+        try await waitUntil { fixture.backend.sessions.count == 2 && model.phase == .connected }
+        let next = fixture.backend.sessions[1]
+        await pasteboard.release()
+        await send.value
+        #expect(model.clipboard.sendCount == 0 && next.remoteClipboard.isEmpty)
+
+        await model.clipboard.sendCurrentContents()
+        #expect(next.remoteClipboard.first?.text == "from the phone")
+    }
+
+    @Test func aReadOutlastsSharingThatStopsAndStartsDuringTheSession() async throws {
+        var fixture = try fixture(mode: .explicit)
+        let pasteboard = HoldingPasteboard()
+        fixture.localPasteboard = pasteboard
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        let sharing = session.capabilities.clipboard
+        await pasteboard.write([ClipboardItem(text: "first")], localOnly: false)
+        await pasteboard.hold(.contents)
+        let send = Task { await model.clipboard.sendCurrentContents() }
+        try await waitUntil { await pasteboard.heldLooks == 1 }
+        session.simulateCapabilities { $0.clipboard = .unavailable(.notPermitted) }
+        try await waitUntil { !model.clipboard.isAvailable }
+        session.simulateCapabilities { $0.clipboard = sharing }
+        try await waitUntil { model.clipboard.isAvailable }
+        await pasteboard.release()
+        await send.value
+        #expect(session.remoteClipboard.first?.text == "first")
+
+        await pasteboard.write([ClipboardItem(text: "second")], localOnly: false)
+        await model.clipboard.sendCurrentContents()
+        #expect(session.remoteClipboard.first?.text == "second")
+        #expect(fixture.backend.attempts == 1)
+    }
+
     /// An automatic send that fails after a paste sent the same copy, or after the session ended,
     /// raises no dot: the copy has gone, or there is nowhere left to paste it.
     @Test(arguments: [false, true])

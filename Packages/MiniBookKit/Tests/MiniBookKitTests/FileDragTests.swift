@@ -26,6 +26,21 @@ private func centre(_ rect: PixelRect) -> PixelPoint {
     PixelPoint(x: Double(rect.x) + Double(rect.width) / 2, y: Double(rect.y) + Double(rect.height) / 2)
 }
 
+/// A machine that turns a drop down once `answer` ends.
+private struct LateRefusal: FileDragAndDrop, OutgoingFileDrag {
+    let answer: AsyncStream<Void>
+
+    func remoteDrags() -> AsyncStream<RemoteFileDrag?> { AsyncStream { _ in } }
+    func takeRemoteDrag() {}
+    func beginDrag(names: [String], at position: PixelPoint, on display: DisplayID) throws(FileDragError) -> any OutgoingFileDrag { self }
+    func move(to position: PixelPoint, on display: DisplayID) {}
+    func cancel() {}
+    func drop() async throws -> String {
+        for await _ in answer {}
+        throw FileDragError.notAccepted
+    }
+}
+
 @MainActor
 @Suite struct OutgoingFileDragTests {
     /// The connected model is laid out in a 400×300 pt view; its 640×400 display is fitted, which
@@ -160,6 +175,82 @@ private func centre(_ rect: PixelRect) -> PixelPoint {
         try await waitUntil { !exists(copy) }
         #expect(model.transfers.items.isEmpty)
         #expect(model.banner == nil, "the session's end says enough")
+    }
+
+    /// Onto a folder, and with no drags, where the files are for the usual folder.
+    @Test(arguments: [true, false])
+    func aDropStillBeingCopiedIsNotSentOverTheNextSession(hasDrags: Bool) async throws {
+        var scenario = fastScenario()
+        if !hasDrags { scenario.fileDrags = nil }
+        let fixture = try Fixture([scenario])
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        let copy = try staged("a.txt")
+        let (copying, gate) = AsyncStream<Void>.makeStream()
+        defer { gate.finish() }
+        let place = hasDrags ? try folder(in: session, of: model) : ViewPoint(x: 200, y: 150)
+        #expect(model.fileDrags.drop(names: ["a.txt", "b.txt"], at: place) {
+            for await _ in copying {}
+            return [copy]
+        })
+        if hasDrags { try await waitUntil { session.fileDragEvents.last == .dropped(folder: "/Users/demo/Documents") } }
+        session.simulateDisconnect(.connectionLost(detail: ""))
+        try await waitUntil { fixture.backend.sessions.count == 2 && model.phase == .connected }
+        gate.finish()
+        try await waitUntil { !exists(copy) }
+        #expect(model.transfers.items.isEmpty && !model.transfers.hasActivity)
+        #expect(model.banner == nil)
+    }
+
+    @Test func aRefusalThatComesAfterTheSessionIsNotShownOverTheNext() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let copy = try staged("a.txt")
+        let (answer, gate) = AsyncStream<Void>.makeStream()
+        defer { gate.finish() }
+        model.fileDrags.connected(LateRefusal(answer: answer))
+        #expect(model.fileDrags.drop(names: ["a.txt"], at: ViewPoint(x: 60, y: 200)) { [copy] })
+        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+        try await waitUntil { fixture.backend.sessions.count == 2 && model.phase == .connected }
+        gate.finish()
+        try await waitUntil { !exists(copy) }
+        #expect(model.banner == nil && model.transfers.items.isEmpty)
+    }
+
+    @Test func aDropOutlastsDragsThatStopAndStartDuringTheSession() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        let drags = session.capabilities.fileDrag
+        let place = try folder(in: session, of: model)
+        let copies = [try staged("a.txt"), try staged("b.txt")]
+        let (copying, gate) = AsyncStream<Void>.makeStream()
+        defer { gate.finish() }
+        #expect(model.fileDrags.drop(names: ["a.txt"], at: place) {
+            for await _ in copying {}
+            return [copies[0]]
+        })
+        try await waitUntil { session.fileDragEvents.last == .dropped(folder: "/Users/demo/Documents") }
+        session.simulateCapabilities { $0.fileDrag = .unavailable(.notPermitted) }
+        try await waitUntil { !model.fileDrags.isAvailable }
+        session.simulateCapabilities { $0.fileDrag = drags }
+        try await waitUntil { model.fileDrags.isAvailable }
+        gate.finish()
+        try await waitUntil { model.transfers.items.map(\.state) == [.finished] }
+        #expect(model.fileDrags.drop(names: ["b.txt"], at: place) { [copies[1]] })
+        try await waitUntil { model.transfers.items.map(\.state) == [.finished, .finished] }
+        let files = try #require(session.capabilities.fileTransfer.value)
+        #expect(Set(["a.txt", "b.txt"]).isSubset(of: try await files.list(directory: "/Users/demo/Documents").map(\.name)))
+        #expect(!exists(copies[0]) && !exists(copies[1]))
+        #expect(fixture.backend.attempts == 1)
+    }
+
+    private func folder(in session: SimulatedSession, of model: SessionModel) throws -> ViewPoint {
+        let display = try #require(session.layout.displays.first)
+        return model.uiState.viewport.viewPoint(for: centre(try #require(session.desktopFolderFrame(on: display.id))))
     }
 
     @Test func theSessionsOwnPointerWaitsWhileADragHoldsTheRemoteButton() async throws {

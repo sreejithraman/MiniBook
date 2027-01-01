@@ -60,6 +60,8 @@ public final class FileDragModel {
     @ObservationIgnored private var drags: (any FileDragAndDrop)?
     /// The remote machine's drag for a drag from this device that is over the picture now.
     @ObservationIgnored private var outgoing: (any OutgoingFileDrag)?
+    /// Counts ended sessions. Drags that come or go during one leave it alone.
+    @ObservationIgnored private var endedSessions = 0
     @ObservationIgnored private var watcher: Task<Void, Never>?
     /// The buttons the session was last told are down.
     @ObservationIgnored private var sentButtons: PointerButtons = []
@@ -73,9 +75,9 @@ public final class FileDragModel {
     /// Whether the session has drags of files.
     var isAvailable: Bool { drags != nil }
 
-    /// A session connected, with drags of files or without.
+    /// A session connected, with drags of files or without, or that changed during it.
     func connected(_ drags: (any FileDragAndDrop)?) {
-        disconnected()
+        stop()
         guard let drags else { return }
         self.drags = drags
         watcher = Task { [weak self] in
@@ -87,7 +89,13 @@ public final class FileDragModel {
         }
     }
 
+    /// The session ended. A drop still being prepared is not sent over the next one.
     func disconnected() {
+        endedSessions += 1
+        stop()
+    }
+
+    private func stop() {
         watcher?.cancel()
         watcher = nil
         dragExited()
@@ -153,7 +161,7 @@ public final class FileDragModel {
         // Without a place to aim at, the files are for the usual folder there is now. Signing in or out for files
         // can bring another one, of another account, before they are copied and sent.
         let transfer = transfers.transfer
-        Task { [weak self] in
+        Task { [weak self, session = endedSessions] in
             async let copies = files()
             var destination = UploadDestination.usual(shown: nil)
             if let outgoing {
@@ -161,7 +169,7 @@ public final class FileDragModel {
                     destination = .folder(try await outgoing.drop())
                 } catch {
                     // Only a drop the machine turned down is news; a session that ended says so itself.
-                    if error as? FileDragError == .notAccepted { self?.noteRefusal() }
+                    if self?.endedSessions == session, error as? FileDragError == .notAccepted { self?.noteRefusal() }
                     for copy in await copies { copy.discard() }
                     return
                 }
@@ -170,7 +178,7 @@ public final class FileDragModel {
                 destination = .usual(shown: (try? await transfer.usualFolder(shown: nil)) ?? "Downloads")
             }
             let staged = await copies
-            guard let self else {
+            guard let self, self.endedSessions == session else {
                 for copy in staged { copy.discard() }
                 return
             }

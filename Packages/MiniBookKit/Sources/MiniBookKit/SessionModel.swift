@@ -2505,6 +2505,7 @@ public final class SessionModel: Identifiable {
         connectTask?.cancel()
         connectTask = nil
         attempt += 1
+        heldReconnect = nil
         guard let session else {
             close()
             return

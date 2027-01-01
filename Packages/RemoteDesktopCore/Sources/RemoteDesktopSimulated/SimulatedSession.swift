@@ -95,6 +95,12 @@ public final class SimulatedSession: RemoteSession {
         core.events.send(.notice(notice))
     }
 
+    /// Changes what the session offers while it goes on.
+    public func simulateCapabilities(_ change: @Sendable (inout SessionCapabilities) -> Void) {
+        core.shared.withLock { change(&$0.capabilities) }
+        core.events.send(.capabilitiesChanged(capabilities))
+    }
+
     /// Whether the remote machine takes input, as while its displays wake. All of it still counts as received.
     public func simulateTakingInput(_ isTaking: Bool, byChangingControl: Bool = false) {
         let interrupted = core.shared.withLock { shared in
