@@ -8,6 +8,32 @@ final class ComputerEditorTests: XCTestCase {
         continueAfterFailure = false
     }
 
+    @MainActor
+    func testMacConnectionMethodKeepsTypingAndSettings() {
+        let app = XCUIApplication.minibook(scenario: "tailremote-mac")
+        app.buttons["add-computer"].waitToExist().tap()
+        let address = app.textFields["address"].waitToExist()
+        address.tap()
+        address.typeText("studio-mac")
+        let method = app.buttons["connection-method"].waitToExist()
+        XCTAssertEqual(method.label, "Connection Method")
+        XCTAssertEqual(method.value as? String, "Screen Sharing")
+        address.typeText(".tail1234.ts.net")
+        XCTAssertEqual(address.value as? String, "studio-mac.tail1234.ts.net")
+        let username = app.textFields["username"].waitToExist()
+        username.tap()
+        username.typeText("alex")
+        method.waitToExist().tap()
+        app.buttons["TailRemote"].waitToExist().tap()
+        XCTAssertTrue(username.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(method.label, "Connection Method")
+        XCTAssertEqual(method.value as? String, "TailRemote")
+        XCTAssertTrue(app.switches["Data Saver"].firstMatch.waitForExistence(timeout: 5))
+        method.tap()
+        app.buttons["Screen Sharing"].waitToExist().tap()
+        XCTAssertEqual(username.waitToExist().value as? String, "alex")
+    }
+
     /// Cancel with nothing edited closes the editor at once. With an edit it asks, and discarding
     /// leaves the computer as it was; Save changes it.
     @MainActor

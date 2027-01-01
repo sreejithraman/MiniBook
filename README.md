@@ -121,6 +121,11 @@ saved a computer, look in **More**.
 - **Omarchy** — Share your Hyprland desktop with [WayShare](https://github.com/wesleygrimes/wayshare).
 
 In MiniBook, choose a computer under **Nearby** or tap **+** to enter its name or IP address.
+Macs use Screen Sharing by default. If MiniBook finds TailRemote, choose **TailRemote** under
+**Connection Method** when adding or editing the Mac. TailRemote connects over Tailscale
+without your Mac password. You can also add a computer by pasting the full HTTPS address
+ending in `.ts.net:7443` from TailRemote.
+
 For the window map, open **Apps → Show Apps** on a Mac or **Workspaces → Show Windows**
 on Omarchy, then sign in over SSH.
 

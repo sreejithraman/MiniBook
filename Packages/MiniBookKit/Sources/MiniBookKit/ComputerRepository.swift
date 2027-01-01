@@ -172,7 +172,8 @@ public final class ComputerRepository {
     }
 
     private static func isMoved(_ computer: SavedComputer, by configuration: ComputerConfiguration) -> Bool {
-        computer.configuration?.remoteDesktopRoute != configuration.remoteDesktopRoute
+        guard let previous = computer.configuration else { return true }
+        return previous.remoteDesktopRoute != configuration.remoteDesktopRoute || configuration.redirectsTailRemote(from: previous)
     }
 
     private func set(_ configuration: ComputerConfiguration, in existing: SavedComputer?, now: Date) -> SavedComputer {

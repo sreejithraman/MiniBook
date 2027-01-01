@@ -118,7 +118,7 @@ public final class SessionModel: Identifiable {
     /// What the computer is, as saved and as the session shows it.
     public private(set) var kind: ComputerKind?
     public private(set) var tailRemoteOffer: String?
-    @ObservationIgnored private var screenSharingRoute: String?
+    @ObservationIgnored private var screenSharingComputer: ComputerConfiguration?
     public private(set) var layout: DesktopLayout = .empty
     public private(set) var features = SessionFeatures()
     public private(set) var banner: SessionBanner?
@@ -542,15 +542,21 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored var onClose: ((SessionModel) -> Void)?
 
     /// `kind` is what the computer was seen to be, for one that is not saved. The demo is a Mac.
-    public init(computer: ComputerConfiguration, kind: ComputerKind? = nil, advertisedName: String? = nil, dependencies: Dependencies) {
+    public init(computer saved: ComputerConfiguration, kind: ComputerKind? = nil, advertisedName: String? = nil, dependencies: Dependencies) {
         id = UUID()
-        self.computer = computer
         self.dependencies = dependencies
         self.advertisedName = advertisedName
-        let learned = dependencies.repository?.learnedName(of: computer) ?? advertisedName
-        title = dependencies.repository?.shownName(of: computer, learned: learned) ?? computer.name(learned: learned)
+        let learned = dependencies.repository?.learnedName(of: saved) ?? advertisedName
+        let name = dependencies.repository?.shownName(of: saved, learned: learned) ?? saved.name(learned: learned)
+        title = name
         ownName = learned
-        isNameGiven = dependencies.repository?.isNameGiven(by: computer) ?? false
+        isNameGiven = dependencies.repository?.isNameGiven(by: saved) ?? false
+        var computer = saved.connection
+        if computer.backendID != saved.backendID {
+            screenSharingComputer = saved
+            computer.name = name
+        }
+        self.computer = computer
         self.kind = dependencies.repository?.record(id: computer.id)?.kind ?? kind ?? (computer.isDemo ? .mac : nil)
         audio = dependencies.makeAudioPlayer()
         switch computer.quality {
@@ -575,7 +581,8 @@ public final class SessionModel: Identifiable {
         padGestures.forwardsGestures = true
         deckTrackpad = TrackpadInterpreter(configuration: padGestures, zoomAnchor: .pointer)
         pointerInterpreter = PointerInterpreter(configuration: gestures)
-        prompts = PromptBroker(computer: computer, secrets: dependencies.secrets, access: dependencies.owner.makeAccess())
+        prompts = PromptBroker(computer: saved, secrets: dependencies.secrets, access: dependencies.owner.makeAccess())
+        prompts.computer = computer
         ownerCheck = dependencies.owner.availableCheck
         clipboard = ClipboardBridge(
             mode: preferences.clipboardMode,
@@ -690,6 +697,7 @@ public final class SessionModel: Identifiable {
     /// What questions about its passwords and keys call it, next to the computers saved now: another one may have
     /// started or stopped using the name since ``title`` was set.
     public var asked: AskedComputer {
+        let computer = screenSharingComputer ?? self.computer
         // An empty name is none. Without one the repository would look for a newer name than the title's.
         let shown = dependencies.repository?.shownName(of: computer, learned: ownName ?? "") ?? computer.name(learned: ownName)
         return computer.asked(as: shown, isNameGiven: isNameGiven)
@@ -823,8 +831,8 @@ public final class SessionModel: Identifiable {
         guard connectTask == nil, session == nil, tailRemoteOffer == nil else { return }
         owesConnectionFeedback = true
         let network = dependencies.network
-        guard let kind, let candidate = computer.tailRemoteCandidate,
-              let saved = savedComputer, saved.tailRemoteCandidate == candidate,
+        guard let kind, let candidate = computer.tailRemoteCandidate(for: kind),
+              let saved = savedComputer, saved.addresses == computer.addresses, saved.tailRemoteCandidate(for: kind) == candidate,
               saved.prefersTailRemote != false, network.hasTailscaleAddress() else {
             return beginConnecting(reconnectAttempt: nil)
         }
@@ -841,7 +849,7 @@ public final class SessionModel: Identifiable {
                 guard let result = await network.checkTailRemote(candidate, control: control),
                       result.kind?.isMac == kind.isMac, let repository,
                       let current = repository.record(id: id)?.configuration,
-                      current.tailRemoteCandidate == candidate, current.prefersTailRemote == nil,
+                      current.addresses == saved.addresses, current.tailRemoteCandidate == candidate, current.prefersTailRemote == nil,
                       current.observeOnly == !control else { return }
                 repository.tailRemoteOffers[id] = .init(isMac: kind.isMac, control: control)
             }
@@ -852,7 +860,7 @@ public final class SessionModel: Identifiable {
             guard let self, !Task.isCancelled else { return }
             connectTask = nil
             guard let result, result.kind?.isMac == kind.isMac, let current = savedComputer,
-                  current.tailRemoteCandidate == candidate, current.prefersTailRemote != false else {
+                  current.addresses == saved.addresses, current.tailRemoteCandidate(for: kind) == candidate, current.prefersTailRemote != false else {
                 return beginConnecting(reconnectAttempt: nil)
             }
             if current.prefersTailRemote == true {
@@ -866,7 +874,7 @@ public final class SessionModel: Identifiable {
     public func chooseTailRemote(_ useTailRemote: Bool) {
         guard tailRemoteOffer != nil else { return }
         tailRemoteOffer = nil
-        guard var saved = savedComputer, saved.tailRemoteCandidate == computer.tailRemoteCandidate else {
+        guard var saved = savedComputer, saved.addresses == computer.addresses, saved.tailRemoteCandidate == computer.tailRemoteCandidate, saved.prefersTailRemote == nil else {
             return disconnect()
         }
         dependencies.repository?.tailRemoteOffers[saved.id] = nil
@@ -877,9 +885,10 @@ public final class SessionModel: Identifiable {
     }
 
     private func connectWithTailRemote(on host: String) {
-        screenSharingRoute = computer.remoteDesktopRoute
+        screenSharingComputer = computer
         computer = computer.usingTailRemote(on: host)
-        if quality == .full { quality = .adaptive }
+        computer.name = title
+        quality = computer.quality == .dataSaver ? .dataSaver : .adaptive
         prompts.computer = computer
         beginConnecting(reconnectAttempt: nil)
     }
@@ -1190,7 +1199,7 @@ public final class SessionModel: Identifiable {
             hasConnected = true
             heldMarks.formUnion(marks)
         }
-        if let screenSharingRoute, dependencies.repository?.record(id: computer.id)?.configuration.remoteDesktopRoute == screenSharingRoute {
+        if let screenSharingComputer, dependencies.repository?.record(id: computer.id)?.configuration.remoteDesktopRoute == screenSharingComputer.remoteDesktopRoute {
             dependencies.repository?.recordConnection(id: computer.id, mode: session.info.mode, at: dependencies.clock.now)
         } else if let saved = savedComputer {
             dependencies.repository?.recordConnection(

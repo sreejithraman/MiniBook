@@ -52,6 +52,7 @@ import Testing
         #expect(steps.contains("https://") && steps.contains(".ts.net:7443"))
         #expect(!steps.contains("wayshare setup"))
         let mac = topic.steps(on: .mac, usingTailRemote: true).joined()
+        #expect(mac.contains("Connection Method") && mac.contains("Screen Sharing") && !mac.contains("Use TailRemote"))
         #expect(mac.contains("TailRemote Display") && mac.contains("display remove"))
         #expect(mac.contains("Accessibility") && mac.contains("Screen Recording") && !mac.contains("systemctl"))
         let login = HelpTopic.enableRemoteLogin

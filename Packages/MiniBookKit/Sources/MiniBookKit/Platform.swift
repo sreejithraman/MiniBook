@@ -188,7 +188,10 @@ extension ComputerConfiguration {
     /// The SSH logins this computer's SSH passwords are for: the tunnel's, and the computer's own
     /// for file access (the same server when the tunnel ends at the computer).
     var sshTargets: [SSHTarget] {
-        [tunnelTarget, fileAccessTarget] + (awayHost.isEmpty ? [] : [fileAccessTarget(at: awayHost)])
+        var targets = [tunnelTarget, fileAccessTarget]
+        if !awayHost.isEmpty { targets.append(fileAccessTarget(at: awayHost)) }
+        if let directTailRemoteHost { targets.append(usingTailRemote(on: directTailRemoteHost).fileAccessTarget) }
+        return targets
     }
 
     /// The computer's own SSH server at `host`, its saved address or the away one. Each has its

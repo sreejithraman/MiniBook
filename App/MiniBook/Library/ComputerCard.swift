@@ -21,7 +21,7 @@ struct ComputerCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Thumbnail(data: item.record.thumbnail, kind: item.record.shownKind, tint: tint, isTunnelled: configuration.tunnel.isEnabled)
+            Thumbnail(data: item.record.thumbnail, kind: item.record.shownKind, tint: tint, isTunnelled: configuration.connection.tunnel.isEnabled)
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 .overlay(alignment: .topTrailing) { badge }
                 .matchedTransitionSource(id: item.id, in: previews) { $0.clipShape(.rect(cornerRadius: Thumbnail.cornerRadius)) }
@@ -103,7 +103,8 @@ struct ComputerCard: View {
             formatter.unitsStyle = .full
             return String(localized: "Connected \(formatter.localizedString(for: date, relativeTo: now))")
         }
-        return item.name == configuration.host.shownAsAddress ? String(localized: "Never connected") : configuration.host.shownAsAddress
+        let address = configuration.connection.host.shownAsAddress
+        return item.name == address ? String(localized: "Never connected") : address
     }
 }
 

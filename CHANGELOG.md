@@ -30,10 +30,10 @@ made from the section for its version, so write entries as plain text for tester
   Face ID for that computer's passwords. To try it: with Show Apps on, lock your Mac with Control-Command-Q, then tap
   Unlock.
 - In Computers, choose Set Up a Mac or Set Up Omarchy and tap TailRemote for setup instructions.
-  MiniBook checks for TailRemote when you add a computer by its Tailscale name or IP address.
-  Turn off Use TailRemote to use Apple Screen Sharing or WayShare. For saved computers, MiniBook checks
-  while connecting and can ask once on the next opening. Change your choice in Edit Computer.
-  You can also paste the full HTTPS address ending in .ts.net:7443 from TailRemote.
+  New Macs use Screen Sharing by default. When MiniBook finds TailRemote, choose it under
+  Connection Method in Add or Edit Computer to connect over Tailscale without your Mac password.
+  Switch back to Screen Sharing to use your saved settings. On Omarchy, turn off Use TailRemote
+  to use WayShare. You can also add a computer by pasting the full HTTPS address ending in .ts.net:7443.
 - Turn on Play Sound to hear the desktop and use Mute Sound
   during the session. Turn on Fit This Device to request a virtual display.
   If TailRemote can’t provide one, MiniBook opens the primary display and shows a brief notice.

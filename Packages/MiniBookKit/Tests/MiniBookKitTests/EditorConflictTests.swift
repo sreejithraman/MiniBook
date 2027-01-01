@@ -289,6 +289,33 @@ import Testing
         #expect(try rig.secrets.secret(for: .sshPassword(for: saved, server: saved.tunnelServer)) == "second")
     }
 
+    @Test(arguments: [true, false])
+    func twoEditorsKeepTheMacMethodAndEachOthersDisplaySettings(fitFirst: Bool) async throws {
+        let rig = try Rig {
+            $0.host = "studio-mac.example.ts.net"
+            $0.prefersTailRemote = false
+            $0.display = .fitToDevice
+        }
+        rig.repository.setKind(.mac, id: rig.computer.id)
+        func open() async -> ComputerEditorModel {
+            let editor = ComputerEditorModel(configuration: rig.computer, kind: .mac, isNew: false,
+                repository: rig.repository, secrets: rig.secrets, clock: InstantClock(),
+                network: .init(hasTailscaleAddress: { true }, tailRemoteKind: { _, _ in .mac }), onSave: {})
+            await editor.lookUpComputer()
+            return editor
+        }
+        let first = await open()
+        let second = await open()
+        first.useDetectedTailRemote = true
+        first.fitsTailRemoteDisplay = false
+        second.useDetectedTailRemote = true
+        second.usesDataSaver = true
+        for editor in fitFirst ? [first, second] : [second, first] { _ = try #require(await editor.save()) }
+        let edit = try #require(rig.library.editor(for: rig.computer.id))
+        #expect(edit.isTailRemote && !edit.fitsTailRemoteDisplay && edit.usesDataSaver)
+        #expect(rig.saved?.directTailRemoteHost == rig.computer.host)
+    }
+
     /// Every setting is either taken from the form or left as saved, and none is forgotten.
     @Test func everySettingIsMergedByItself() throws {
         let edits: [(inout ComputerConfiguration) -> Void] = [
@@ -297,6 +324,7 @@ import Testing
             { $0.clipboardEnabled = false }, { $0.observeOnly = true }, { $0.prefersRetina = false }, { $0.hasSecondaryDisplay = true },
             { $0.passwordProtection.requiresUserPresence = true }, { $0.passwordProtection.includedInBackups = false }, { $0.awayHost = "away.local" }, { $0.removeWakeAddress() }, { $0.chosenKind = .iMac }, { $0.chosenColor = .pink },
             { $0.tunnel.isEnabled = true }, { $0.tunnel.host = "edited" }, { $0.tunnel.port = 2222 }, { $0.tunnel.username = "edited" },
+            { $0.tailRemoteEndpoint = .init(addresses: $0.addresses, host: "desk.example.ts.net") }, { $0.tailRemoteFitsDisplay = true }, { $0.tailRemoteDataSaver = true },
             { $0.tunnel.keyName = "Edited" }, { $0.wasOfferedOwnerCheck = true }, { $0.prefersTailRemote = true },
         ]
         let opened = ComputerConfiguration(name: "Studio", host: "studio-mac.local")
@@ -327,12 +355,13 @@ import Testing
             if (edited.tunnel.host, edited.tunnel.port) != (opened.tunnel.host, opened.tunnel.port) {
                 (expected.tunnel.host, expected.tunnel.port) = (opened.tunnel.host, opened.tunnel.port)
             }
-            // A new route forgets the choice. An editor for the old route cannot undo the new route's choice.
-            if edited.host != opened.host || edited.port != opened.port || edited.awayHost != opened.awayHost
-                || edited.tunnel.isEnabled != opened.tunnel.isEnabled {
-                expected.prefersTailRemote = nil
-            } else if edited.prefersTailRemote != opened.prefersTailRemote {
+            if edited.prefersTailRemote != opened.prefersTailRemote || edited.tailRemoteEndpoint != opened.tailRemoteEndpoint {
                 expected.prefersTailRemote = all.prefersTailRemote
+                expected.tailRemoteEndpoint = all.tailRemoteEndpoint
+            }
+            if edited.addresses != opened.addresses || edited.port != opened.port {
+                expected.prefersTailRemote = nil
+                expected.tailRemoteEndpoint = nil
             }
             #expect(saved == expected, "only edit \(index) is undone")
         }

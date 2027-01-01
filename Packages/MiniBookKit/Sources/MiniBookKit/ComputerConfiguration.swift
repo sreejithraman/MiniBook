@@ -54,6 +54,42 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
     public var backendID: String
     /// For a saved Screen Sharing or WayShare computer, nil until the user has chosen between it and TailRemote.
     public var prefersTailRemote: Bool?
+    struct Addresses: Sendable, Hashable, Codable {
+        let host, away: String
+    }
+    var addresses: Addresses { Addresses(host: host, away: awayHost) }
+
+    struct TailRemoteEndpoint: Sendable, Hashable, Codable {
+        let addresses: Addresses
+        let host: String
+    }
+    var tailRemoteEndpoint: TailRemoteEndpoint?
+    private var choice: (Bool?, TailRemoteEndpoint?) {
+        get { (prefersTailRemote, tailRemoteEndpoint) }
+        set { (prefersTailRemote, tailRemoteEndpoint) = newValue }
+    }
+
+    var directTailRemoteHost: String? {
+        guard backendID == BackendID.appleScreenSharing, tailRemoteEndpoint?.addresses == addresses else { return nil }
+        return tailRemoteEndpoint?.host
+    }
+
+    func redirectsTailRemote(from previous: Self) -> Bool {
+        guard addresses != previous.addresses, let directTailRemoteHost else { return false }
+        return directTailRemoteHost != (previous.directTailRemoteHost ?? previous.tailRemoteAddress)
+    }
+
+    /// Project the choice onto the form's addresses without changing it while someone types.
+    func at(_ pair: Addresses) -> Self {
+        guard pair != addresses else { return self }
+        var copy = self
+        (copy.host, copy.awayHost) = (pair.host, pair.away)
+        copy.choice = (nil, nil)
+        return copy
+    }
+
+    var tailRemoteFitsDisplay: Bool?
+    var tailRemoteDataSaver: Bool?
     public var username: String
     public var mode: Mode
     public var quality: Quality
@@ -138,10 +174,11 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
     /// and its port are one setting: from two forms they would make an address nobody entered. Settings
     /// are compared as they are stored, so that a hardware address removed, or one this version
     /// can't read, is told from none.
-    mutating func takeChanges(from opened: ComputerConfiguration, to edited: ComputerConfiguration) {
+    mutating func takeChanges(from opened: ComputerConfiguration, to edited: ComputerConfiguration, kind: ComputerKind? = nil) {
         func take<Value: Equatable>(_ setting: WritableKeyPath<ComputerConfiguration, Value>) {
             if edited[keyPath: setting] != opened[keyPath: setting] { self[keyPath: setting] = edited[keyPath: setting] }
         }
+        let latest = self
         take(\.name)
         if (edited.host, edited.port) != (opened.host, opened.port) { (host, port) = (edited.host, edited.port) }
         take(\.backendID)
@@ -163,12 +200,22 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
         take(\.passwordProtection.requiresUserPresence)
         take(\.passwordProtection.includedInBackups)
         take(\.awayAddress)
-        if edited.remoteDesktopRoute != opened.remoteDesktopRoute || edited.awayHost != opened.awayHost {
-            prefersTailRemote = opened.backendID == BackendID.tailRemote && edited.backendID == BackendID.appleScreenSharing
-                ? false : nil
-        } else if remoteDesktopRoute == opened.remoteDesktopRoute, awayHost == opened.awayHost {
-            take(\.prefersTailRemote)
+        if kind == .omarchy {
+            if edited.remoteDesktopRoute != opened.remoteDesktopRoute || edited.awayHost != opened.awayHost {
+                prefersTailRemote = opened.backendID == BackendID.tailRemote && edited.backendID == BackendID.appleScreenSharing
+                    ? false : nil
+            } else if remoteDesktopRoute == opened.remoteDesktopRoute && awayHost == opened.awayHost {
+                take(\.prefersTailRemote)
+            }
+        } else {
+            let saved = latest.at(addresses)
+            // Leaving the default selected answers only a question that's still open.
+            let defaultOnly = opened.at(addresses).prefersTailRemote == nil && edited.prefersTailRemote == false && edited.tailRemoteEndpoint == nil
+            let accept = defaultOnly ? saved.prefersTailRemote == nil : edited.choice != opened.choice
+            choice = addresses == edited.addresses && accept ? edited.choice : saved.choice
         }
+        take(\.tailRemoteFitsDisplay)
+        take(\.tailRemoteDataSaver)
         take(\.wakeOnLAN)
         take(\.icon)
         take(\.color)
@@ -238,9 +285,25 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
     /// Last found to be a VNC server that is not a Mac: Screen Sharing's modes mean nothing to it.
     public var isKnownVNCServer: Bool { backendID == BackendID.vnc }
 
-    var tailRemoteCandidate: String? {
-        guard backendID == BackendID.appleScreenSharing, !isDemo, !tunnel.isEnabled,
-              port == nil || port == 5900 else { return nil }
+    /// Settings for opening the desktop. A saved preference with fallback still needs
+    /// the availability check in SessionModel before it can use TailRemote.
+    public var connection: Self {
+        guard prefersTailRemote == true, let directTailRemoteHost else { return self }
+        var result = usingTailRemote(on: directTailRemoteHost)
+        result.name = displayName
+        result.wakeAddress = nil
+        return result
+    }
+
+    var tailRemoteCandidate: String? { tailRemoteCandidate(for: nil) }
+
+    func tailRemoteCandidate(for kind: ComputerKind?) -> String? {
+        guard backendID == BackendID.appleScreenSharing, !isDemo, tailRemoteEndpoint == nil,
+              (kind?.isMac == true && prefersTailRemote == true) || (!tunnel.isEnabled && (port == nil || port == 5900)) else { return nil }
+        return tailRemoteAddress
+    }
+
+    var tailRemoteAddress: String? {
         if TailscaleAddress.matches(host) { return host }
         if TailscaleAddress.matches(awayHost) { return awayHost }
         return NetworkSurroundings.canCheckTailRemote(host) ? host : nil
@@ -253,8 +316,8 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
         result.host = name
         result.port = 7443
         if !allowsFittedDisplay { result.display = .remoteDisplays }
-        if !allowsAudio { result.audioEnabled = false }
-        if tunnelServerIsComputer {
+        if !allowsAudio && directTailRemoteHost == nil { result.audioEnabled = false }
+        if tunnelServerIsComputer || result.tunnelServerIsComputer {
             result.tunnel.host = ""
             result.tunnel.isEnabled = false
         } else {
@@ -264,6 +327,8 @@ public struct ComputerConfiguration: Sendable, Hashable, Codable, Identifiable {
         result.mode = .automatic
         result.hasSecondaryDisplay = false
         if result.quality == .full { result.quality = .adaptive }
+        if let tailRemoteFitsDisplay { result.display = tailRemoteFitsDisplay ? .fitToDevice : .remoteDisplays }
+        if let tailRemoteDataSaver { result.quality = tailRemoteDataSaver ? .dataSaver : .adaptive }
         return result
     }
 
