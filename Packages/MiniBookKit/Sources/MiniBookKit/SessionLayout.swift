@@ -560,15 +560,54 @@ public struct ToolbarDrag: Sendable, Hashable {
     public init(at point: CGPoint) { start = point }
 
     public mutating func follow(_ point: CGPoint) { travel = CGSize(width: point.x - start.x, height: point.y - start.y) }
+}
 
-    /// What there is to see of a toolbar whose frame is changing from a row to a column or back. It is as thick as ever, and
-    /// goes in to the handle's end and out again.
-    public static func capsule(in frame: CGRect, isLeftToRight: Bool = true) -> CGRect {
-        let thickness = SessionLayout.thickness, extra = min(frame.width, frame.height) - thickness
-        guard extra > 0 else { return frame }
-        let length = max(frame.width, frame.height) - extra
-        let (width, height) = frame.width > frame.height ? (length, thickness) : (thickness, length)
-        return CGRect(x: isLeftToRight ? frame.maxX - width : frame.minX, y: frame.maxY - height, width: width, height: height)
+/// What there is to see of the toolbar at one moment: one shape that goes out from the handle. Becoming smaller, turning and
+/// moving to another edge are all changes of it, and the handle is never anywhere else.
+public struct ToolbarShape: Sendable, Hashable {
+    /// The handle, along the toolbar.
+    public static let handleLength = ToolbarPlan.handle + ToolbarPlan.padding / 2
+
+    /// The middle of the handle.
+    public var handle: CGPoint
+    /// Of all of it, before a turn.
+    public var length: CGFloat
+    /// From 0, along the screen, to 90, upright.
+    public var angle: CGFloat
+    public let isLeftToRight: Bool
+
+    public init(handle: CGPoint, length: CGFloat, isUpright: Bool, isLeftToRight: Bool = true) {
+        (self.handle, self.length, angle, self.isLeftToRight) = (handle, length, isUpright ? 90 : 0, isLeftToRight)
+    }
+
+    /// At rest. A row has its handle at the trailing end and a column at the lower one.
+    public init(of frame: CGRect, isLeftToRight: Bool = true) {
+        let isUpright = frame.height > frame.width, half = Self.handleLength / 2
+        let handle = isUpright ? CGPoint(x: frame.midX, y: frame.maxY - half) : CGPoint(x: isLeftToRight ? frame.maxX - half : frame.minX + half, y: frame.midY)
+        self.init(handle: handle, length: max(frame.width, frame.height), isUpright: isUpright, isLeftToRight: isLeftToRight)
+    }
+
+    /// A long one goes in to the handle while it turns, and out again, instead of sweeping across the screen.
+    public func shownLength(shortest: CGFloat) -> CGFloat {
+        let short = min(length, shortest)
+        return short + (length - short) * abs(cos(2 * angle * .pi / 180))
+    }
+
+    /// As it is laid out, along or upright. Turned about the handle by ``turn(from:)`` it is what there is to see.
+    public func frame(isUpright: Bool, length: CGFloat) -> CGRect {
+        let thickness = SessionLayout.thickness, half = Self.handleLength / 2
+        if isUpright { return CGRect(x: handle.x - thickness / 2, y: handle.y + half - length, width: thickness, height: length) }
+        return CGRect(x: isLeftToRight ? handle.x + half - length : handle.x - half, y: handle.y - thickness / 2, width: length, height: thickness)
+    }
+
+    /// Clockwise, in degrees. From right to left a row goes out to the other side, and stands up the other way round.
+    public func turn(from isUpright: Bool) -> CGFloat { (angle - (isUpright ? 90 : 0)) * (isLeftToRight ? 1 : -1) }
+
+    /// The place of the handle, in which ``ToolbarShift`` has the say.
+    public var handleFrame: CGRect {
+        let part = angle / 90, more = (SessionLayout.thickness - Self.handleLength) * part
+        let (width, height) = (Self.handleLength + more, SessionLayout.thickness - more)
+        return CGRect(x: handle.x - width / 2, y: handle.y - height / 2, width: width, height: height)
     }
 }
 

@@ -1143,24 +1143,52 @@ private extension CGRect {
         #expect(drag.start == CGPoint(x: 600, y: 900) && drag.travel == CGSize(width: -590, height: -500) && drag.point == CGPoint(x: 10, y: 400))
     }
 
-    /// Half way from a row to a column it was a blob as wide as it was high.
-    @Test func itIsNeverThickerThanAToolbar() {
-        let row = CGRect(x: 12, y: 60, width: 645, height: SessionLayout.thickness), column = CGRect(x: 605, y: 90, width: SessionLayout.thickness, height: 760)
-        #expect(ToolbarDrag.capsule(in: row) == row && ToolbarDrag.capsule(in: column) == column)
-        // From right to left a row has its handle at the other end.
-        let half = CGRect(x: 308, y: 75, width: 348, height: 406)
-        #expect(ToolbarDrag.capsule(in: half).maxX == half.maxX && ToolbarDrag.capsule(in: half, isLeftToRight: false).minX == half.minX)
-        var last = row
-        for step in 0...100 {
-            let part = CGFloat(step) / 100
-            func mix(_ from: CGFloat, _ to: CGFloat) -> CGFloat { from + (to - from) * part }
-            let shown = ToolbarDrag.capsule(in: CGRect(x: mix(row.minX, column.minX), y: mix(row.minY, column.minY), width: mix(row.width, column.width), height: mix(row.height, column.height)))
-            #expect(abs(min(shown.width, shown.height) - SessionLayout.thickness) < 0.01)
-            // The handle's end goes from one place to the other without a jump.
-            #expect(abs(shown.maxX - last.maxX) < 12 && abs(shown.maxY - last.maxY) < 12)
-            #expect(abs(shown.width - last.width) < 20 && abs(shown.height - last.height) < 20)
-            last = shown
+    private static let row = CGRect(x: 12, y: 60, width: 645, height: SessionLayout.thickness)
+    private static let column = CGRect(x: 605, y: 90, width: SessionLayout.thickness, height: 760)
+
+    /// A corner of the toolbar as it is laid out, turned to where it is seen.
+    private func turned(_ point: CGPoint, with shape: ToolbarShape, isUpright: Bool) -> CGPoint {
+        let angle = shape.turn(from: isUpright) * .pi / 180, (x, y) = (point.x - shape.handle.x, point.y - shape.handle.y)
+        return CGPoint(x: shape.handle.x + x * cos(angle) - y * sin(angle), y: shape.handle.y + x * sin(angle) + y * cos(angle))
+    }
+
+    @Test(arguments: [true, false]) func atRestTheShapeIsTheToolbar(_ isLeftToRight: Bool) {
+        for frame in [Self.row, Self.column] {
+            let shape = ToolbarShape(of: frame, isLeftToRight: isLeftToRight), isUpright = frame == Self.column
+            #expect(shape.frame(isUpright: isUpright, length: shape.shownLength(shortest: 98)) == frame && shape.turn(from: isUpright) == 0)
+            let end = shape.handleFrame
+            #expect(isUpright ? end == CGRect(x: 605, y: 850 - ToolbarShape.handleLength, width: 52, height: ToolbarShape.handleLength)
+                : end == CGRect(x: isLeftToRight ? 657 - ToolbarShape.handleLength : 12, y: 60, width: ToolbarShape.handleLength, height: 52))
         }
+    }
+
+    /// Laid out one way or the other, it is seen in the same place at every angle, so nothing jumps as a turn begins or is turned back.
+    @Test(arguments: [true, false]) func itTurnsAboutTheHandle(_ isLeftToRight: Bool) {
+        var shape = ToolbarShape(handle: CGPoint(x: 200, y: 300), length: 98, isUpright: false, isLeftToRight: isLeftToRight), last: CGPoint?
+        for angle in stride(from: CGFloat(0), through: 90, by: 3) {
+            shape.angle = angle
+            let flat = shape.frame(isUpright: false, length: 98), upright = shape.frame(isUpright: true, length: 98)
+            let far = turned(CGPoint(x: isLeftToRight ? flat.minX : flat.maxX, y: flat.midY), with: shape, isUpright: false)
+            let same = turned(CGPoint(x: upright.midX, y: upright.minY), with: shape, isUpright: true)
+            #expect(hypot(far.x - same.x, far.y - same.y) < 0.01)
+            #expect(shape.shownLength(shortest: 98) == 98 && shape.handleFrame.contains(shape.handle))
+            // Up and over, never through the finger and down.
+            #expect(far.y <= 300.01 && (isLeftToRight ? far.x <= 200.01 : far.x >= 199.99))
+            if let last { #expect(hypot(far.x - last.x, far.y - last.y) < 5) }
+            last = far
+        }
+    }
+
+    @Test func aLongToolbarGoesInToTheHandleWhileItTurns() {
+        var shape = ToolbarShape(of: Self.column), last: CGFloat = 760
+        for angle in stride(from: CGFloat(90), through: 45, by: -3) {
+            shape.angle = angle
+            #expect(shape.shownLength(shortest: 98) <= last)
+            last = shape.shownLength(shortest: 98)
+        }
+        #expect(abs(last - 98) < 0.01)
+        shape.angle = 0
+        #expect(shape.shownLength(shortest: 98) == 760)
     }
 
     /// The button that opened the keyboard is still under the finger.

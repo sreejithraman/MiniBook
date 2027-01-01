@@ -24,6 +24,8 @@ struct ControlStrip: View {
         var landing: SessionLayout.Landing?
         /// With the toolbar where it would go.
         var layout: SessionLayout
+        /// It lies as it would where it was last near, and turns only as it comes near another place.
+        var isUpright: Bool
         /// When it became a pill.
         let began: TimeInterval
     }
@@ -35,11 +37,12 @@ struct ControlStrip: View {
     }
 
     /// One set of buttons. A row, a column and a pill are not the same buttons, so none makes its own way from one to another.
+    /// A pill that turns stays the same one.
     private struct Face: Equatable, Identifiable {
         var isPill: Bool
         var vertical: Bool
         var plan: ToolbarPlan
-        var id: Int { (isPill ? 1 : 0) + (vertical ? 2 : 0) }
+        var id: Int { isPill ? 1 : vertical ? 2 : 0 }
     }
 
     @State private var drag: Drag?
@@ -123,7 +126,7 @@ struct ControlStrip: View {
                     .accessibilityHidden(true)
             }
             let isSent = isMoving || isPickedUp || drag != nil || session.uiState.isSidePanelDragged
-            TravelGuard(layout.bar, handle: HandleEnd.length, isLeftToRight: layoutDirection == .leftToRight, isSent: isSent, move: panelMove)
+            TravelGuard(layout.bar, shape: ToolbarShape(of: layout.bar, isLeftToRight: layoutDirection == .leftToRight), isSent: isSent, move: panelMove)
                 .animation(.controls(), value: layout.bar)
             // Always there, and below the screen without them: a view that fades in takes no touches at first.
             let keys = layout.isCollapsed ? nil : layout.keys
@@ -178,41 +181,50 @@ struct ControlStrip: View {
     // MARK: The bar
 
     private var bar: some View {
-        let layout = drag?.layout ?? self.layout
-        let held = drag?.toolbar
-        let face = face(of: drag), vertical = face.vertical
-        let frame = held.map { CGRect(x: $0.start.x - arrangement.contents.pillLength / 2, y: $0.start.y - SessionLayout.thickness / 2,
-                                      width: arrangement.contents.pillLength, height: SessionLayout.thickness) } ?? layout.bar
-        return Moving(frame: frame, travel: held?.travel ?? .zero, isLeftToRight: layoutDirection == .leftToRight) { bar($0, layout: layout, face: face, vertical: vertical) }
+        let layout = drag?.layout ?? self.layout, isLeftToRight = layoutDirection == .leftToRight, face = face(of: drag)
+        let shape = drag.map { ToolbarShape(handle: $0.toolbar.start, length: arrangement.contents.pillLength, isUpright: $0.isUpright, isLeftToRight: isLeftToRight) }
+            ?? ToolbarShape(of: layout.bar, isLeftToRight: isLeftToRight)
+        return Moving(shape: shape, travel: drag?.toolbar.travel ?? .zero) { shape in
+            // By itself: once the toolbar is with the finger, its place changes without an animation, and that would end the turn.
+            Turning(shape: shape) { bar($0, layout: layout, face: face) }.animation(motion, value: face.vertical)
+        }
     }
 
-    /// `frame` is where it is at this moment, for everything in it alike.
-    private func bar(_ frame: CGRect, layout: SessionLayout, face: Face, vertical: Bool) -> some View {
-        ZStack(alignment: vertical ? .bottom : .trailing) {
+    /// `shape` is what it is at this moment, for everything in it alike.
+    private func bar(_ shape: ToolbarShape, layout: SessionLayout, face: Face) -> some View {
+        let vertical = face.vertical, length = shape.shownLength(shortest: arrangement.contents.pillLength)
+        let frame = shape.frame(isUpright: vertical, length: length), turn = shape.turn(from: vertical)
+        let pivot = UnitPoint(x: (shape.handle.x - frame.minX) / frame.width, y: (shape.handle.y - frame.minY) / frame.height)
+        // What is inside has the reading direction, and from right to left a rotation goes the other way there.
+        let upright = shape.isLeftToRight ? -turn : turn
+        return ZStack(alignment: vertical ? .bottom : .trailing) {
             ZStack {
                 ForEach(formerFaces.filter { $0.id != face.id } + [face]) { item in
-                    let isShown = item.id == face.id, end: Alignment = item.vertical ? .bottom : .trailing
-                    Group { if item.isPill { pill(vertical: item.vertical) } else { sections(item.plan, vertical: item.vertical) } }
-                        // However long it is, it is laid out from the end that has the handle.
-                        .frame(width: SessionLayout.thickness, height: SessionLayout.thickness, alignment: end)
-                        .frame(width: frame.width, height: frame.height, alignment: end)
-                        // The old ones are gone before the new ones are there. Only the fade has this time: where they are is the bar's.
-                        .animation(isShown ? .easeIn(duration: 0.16).delay(0.08) : .easeOut(duration: 0.1)) { $0.opacity(isShown ? 1 : 0) }
-                        .allowsHitTesting(isShown)
-                        // `false` would show VoiceOver what is hidden inside, such as the handle’s mark.
-                        .accessibilityHidden(true, isEnabled: !isShown)
-                        .transition(.asymmetric(insertion: .opacity.animation(.easeIn(duration: 0.16).delay(0.08)), removal: .identity))
+                    let isShown = item.id == face.id
+                    Group {
+                        if item.isPill {
+                            pill(vertical: vertical, upright: upright).frame(width: frame.width, height: frame.height)
+                        } else {
+                            buttons(of: item, in: frame, of: shape, length: length, vertical: vertical, isShown: isShown)
+                        }
+                    }
+                    // One is there before the other is gone. Only the fade has this time: where they are is the bar's.
+                    .animation(Self.fade(of: item, isShown: isShown)) { $0.opacity(isShown ? 1 : 0) }
+                    .allowsHitTesting(isShown)
+                    // `false` would show VoiceOver what is hidden inside, such as the handle’s mark.
+                    .accessibilityHidden(true, isEnabled: !isShown)
+                    .transition(.asymmetric(insertion: .opacity.animation(Self.fade(of: item, isShown: true)), removal: .identity))
                 }
             }
             .frame(width: frame.width, height: frame.height)
             .background(alignment: vertical ? .bottom : .trailing) { HandleEnd(vertical: vertical, isHeld: isPickedUp) }
             .clipShape(.capsule)
-            ZStack { handle(vertical: vertical) }
+            ZStack { handle(vertical: vertical, upright: upright) }
                 // By itself in the toolbar's, its element would become the toolbar's and stay as large as that.
                 .accessibilityElement(children: .contain)
         }
         .frame(width: frame.width, height: frame.height)
-        .toolbarGlass()
+        .toolbarGlass(isTurning: drag != nil || turn != 0)
         .pasteButton(of: session, isShown: !isMoving)
         .keyboardButton(of: session, isShown: !isMoving && !face.isPill && face.plan.panels == .shown, choose: choose)
         .overlay {
@@ -229,17 +241,48 @@ struct ControlStrip: View {
         .accessibilityIdentifier("control-strip")
         // With Reduce Motion the outline alone says that the finger has it.
         .overlay { Capsule().strokeBorder(.white, lineWidth: 1.5).allowsHitTesting(false).animation(.easeOut(duration: 0.15)) { $0.opacity(isPickedUp ? 0.9 : 0) } }
-        .animation(.easeOut(duration: 0.15)) { $0.scaleEffect(isPickedUp && !reduceMotion ? 1.04 : 1) }
+        .animation(.easeOut(duration: 0.15)) { $0.scaleEffect(drag != nil && !reduceMotion ? 1.04 : 1, anchor: pivot) }
         .sensoryFeedback(.impact(weight: .medium), trigger: isPickedUp) { _, isPickedUp in settings.haptics && isPickedUp }
         .sensoryFeedback(.selection, trigger: drag.map { $0.landing?.edge }) { old, new in settings.haptics && old != nil && new?.flatMap(\.self) != nil }
         .sensoryFeedback(.impact(weight: .light), trigger: landings) { _, _ in settings.haptics }
         .sensoryFeedback(.impact(weight: .light), trigger: collapses) { _, _ in settings.haptics }
+        .rotationEffect(.degrees(turn), anchor: pivot)
         .position(x: frame.midX, y: frame.midY)
+        // Laid out the other way and turned back by as much, it looks the same. Only the turn is to be seen.
+        .transaction(value: vertical) { $0.animation = nil }
+    }
+
+    /// All the buttons of a row or a column. They stay where they are beside the handle, and the far end passes over them.
+    private func buttons(of item: Face, in frame: CGRect, of shape: ToolbarShape, length: CGFloat, vertical: Bool, isShown: Bool) -> some View {
+        let own = shape.frame(isUpright: item.vertical, length: length), end: Alignment = item.vertical ? .bottom : .trailing
+        let pivot = UnitPoint(x: (shape.isLeftToRight ? shape.handle.x - own.minX : own.maxX - shape.handle.x) / own.width,
+                              y: (shape.handle.y - own.minY) / own.height)
+        let angle: CGFloat = item.vertical == vertical ? 0 : vertical ? 90 : -90
+        // What stays beside the handle has the far end while the others go.
+        let kept = !isShown && arrangement.contents.keptButton != .nothing ? ToolbarPlan.button + ToolbarPlan.padding / 2 : 0
+        return sections(item.plan, vertical: item.vertical)
+            // However long it is, it is laid out from the end that has the handle.
+            .frame(width: SessionLayout.thickness, height: SessionLayout.thickness, alignment: end)
+            .frame(width: own.width, height: own.height, alignment: end)
+            .mask(alignment: end) {
+                Rectangle().frame(width: max(0, own.width - (item.vertical ? 0 : kept)), height: max(0, own.height - (item.vertical ? kept : 0)))
+                    // At once, or a key would show through the button that comes in over it.
+                    .transaction { $0.animation = nil }
+            }
+            .rotationEffect(.degrees(angle), anchor: pivot)
+            // All of these count in the reading direction.
+            .position(x: shape.isLeftToRight ? own.midX - frame.minX : frame.maxX - own.midX, y: own.midY - frame.minY)
+    }
+
+    private static func fade(of face: Face, isShown: Bool) -> Animation? {
+        // The far end has its button at once, and keeps it until the others are back.
+        if face.isPill { return isShown ? nil : .easeIn(duration: 0.14).delay(0.1) }
+        return .easeOut(duration: 0.18)
     }
 
     private func face(of drag: Drag?) -> Face {
         guard let drag else { return Face(isPill: layout.isCollapsed, vertical: layout.edge.isVertical, plan: layout.plan) }
-        return Face(isPill: true, vertical: false, plan: drag.layout.plan)
+        return Face(isPill: true, vertical: drag.isUpright, plan: drag.layout.plan)
     }
 
     /// Before the toolbar takes another shape. The paste button is over it and could not fade with it.
@@ -273,14 +316,15 @@ struct ControlStrip: View {
         }
     }
 
-    private func pill(vertical: Bool) -> some View {
+    /// What is kept is at the far end and rides in with it. It stays upright as the toolbar turns.
+    private func pill(vertical: Bool, upright: CGFloat) -> some View {
         ToolbarStack(vertical: vertical) {
-            keptControl(vertical: vertical)
-            if arrangement.contents.isTransferring { StripTransferIndicator(session: session) }
+            keptControl(vertical: vertical).rotationEffect(.degrees(upright))
+            Spacer(minLength: 0)
+            if arrangement.contents.isTransferring { StripTransferIndicator(session: session).rotationEffect(.degrees(upright)) }
             handlePlace(vertical: vertical)
         }
         .padding(vertical ? .vertical : .horizontal, ToolbarPlan.padding / 2)
-        .fixedSize()
     }
 
     // MARK: Handle
@@ -291,9 +335,10 @@ struct ControlStrip: View {
     }
 
     /// One view, whatever the toolbar becomes under the finger. ``HandleEnd`` is behind it.
-    private func handle(vertical: Bool) -> some View {
+    private func handle(vertical: Bool, upright: CGFloat) -> some View {
         let isCollapsed = layout.isCollapsed
         return HandleMark(vertical: vertical, isHeld: isPickedUp)
+            .rotationEffect(.degrees(upright))
             .frame(width: vertical ? SessionLayout.thickness : HandleEnd.length, height: vertical ? HandleEnd.length : SessionLayout.thickness)
             .contentShape(.rect)
             .pressAndSlide(PressAndSlide(space: Self.stage, opensOnSlide: false, hidesLargeContent: true, isPressed: $isHandlePressed, onChange: handle))
@@ -369,7 +414,8 @@ struct ControlStrip: View {
         // one before, which may have begun a few frames late.
         let left = began + Animation.controlsTime - now
         withAnimation(left > -0.05 ? motion(for: max(left, 0.03)) : nil) {
-            drag = Drag(toolbar: toolbar, landing: landing, layout: landing?.position.map(arrangement.layout) ?? layout, began: began)
+            drag = Drag(toolbar: toolbar, landing: landing, layout: landing?.position.map(arrangement.layout) ?? layout,
+                        isUpright: landing?.edge.isVertical ?? drag?.isUpright ?? layout.edge.isVertical, began: began)
         }
     }
 
@@ -689,27 +735,43 @@ extension Animation {
     static func controls(for time: TimeInterval = controlsTime) -> Animation { .timingCurve(0.22, 1, 0.36, 1, duration: time) }
 }
 
-/// Passes a frame on as it is at each moment of its way. Views that only know where it ends would each find their own way
+/// Passes the shape on as it is at each moment of its way. Views that only know where it ends would each find their own way
 /// there, and lose it with every move of a finger.
 private struct Moving<Content: View>: View, Animatable {
-    var frame: CGRect
+    var shape: ToolbarShape
     /// How far the finger has taken it. An `offset` has a clock of its own, and after a late frame the toolbar would be off
     /// the screen until both are there.
     var travel: CGSize
-    let isLeftToRight: Bool
-    @ViewBuilder var content: (CGRect) -> Content
+    @ViewBuilder var content: (ToolbarShape) -> Content
 
-    nonisolated var animatableData: AnimatablePair<CGRect.AnimatableData, CGSize.AnimatableData> {
-        get { AnimatablePair(frame.animatableData, travel.animatableData) }
+    nonisolated var animatableData: AnimatablePair<CGPoint.AnimatableData, AnimatablePair<CGFloat, CGSize.AnimatableData>> {
+        get { AnimatablePair(shape.handle.animatableData, AnimatablePair(shape.length, travel.animatableData)) }
         set {
-            frame.animatableData = newValue.first
-            travel.animatableData = newValue.second
+            shape.handle.animatableData = newValue.first
+            shape.length = newValue.second.first
+            travel.animatableData = newValue.second.second
         }
     }
 
     var body: some View {
-        content(ToolbarDrag.capsule(in: frame, isLeftToRight: isLeftToRight).offsetBy(dx: travel.width, dy: travel.height))
+        var shape = shape
+        shape.handle.x += travel.width
+        shape.handle.y += travel.height
+        return content(shape)
     }
+}
+
+/// The same for the angle alone.
+private struct Turning<Content: View>: View, Animatable {
+    var shape: ToolbarShape
+    @ViewBuilder var content: (ToolbarShape) -> Content
+
+    nonisolated var animatableData: CGFloat {
+        get { shape.angle }
+        set { shape.angle = newValue }
+    }
+
+    var body: some View { content(shape) }
 }
 
 /// Six dots to take the toolbar by. Held, the ways it can go.
@@ -743,7 +805,7 @@ struct HandleMark: View {
 
 /// The end of the toolbar that is the handle's stands out from the rest.
 struct HandleEnd: View {
-    static let length = ToolbarPlan.handle + ToolbarPlan.padding / 2
+    static let length = ToolbarShape.handleLength
     let vertical: Bool
     var isHeld = false
     @Environment(\.colorSchemeContrast) private var contrast
@@ -1062,7 +1124,8 @@ struct ToolbarFill: View {
 }
 
 extension View {
-    func toolbarGlass() -> some View { modifier(ToolbarGlass()) }
+    /// `isTurning`: the system draws glass that is turned as a disc many times its size. It is a plain material for as long.
+    func toolbarGlass(isTurning: Bool = false) -> some View { modifier(ToolbarGlass(isTurning: isTurning)) }
 
     /// Preserve the hit area of controls that move the strip when tapped.
     func controlStripTarget() -> some View {
@@ -1081,6 +1144,7 @@ private struct ControlStripTarget: ViewModifier {
 
 /// The system's own glass, or an opaque surface for those who asked for less transparency.
 private struct ToolbarGlass: ViewModifier {
+    let isTurning: Bool
     @Environment(\.accessibilityReduceTransparency) private var isOpaque
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -1091,8 +1155,14 @@ private struct ToolbarGlass: ViewModifier {
             if isOpaque {
                 Capsule().fill(Color(white: 0.13))
             } else {
-                // Just enough of it for white symbols over a white window.
-                Color.clear.glassEffect(.regular.tint(.black.opacity(contrast == .increased ? 0.45 : 0.12)), in: .capsule)
+                if !isTurning {
+                    // Just enough of it for white symbols over a white window.
+                    Color.clear.glassEffect(.regular.tint(.black.opacity(contrast == .increased ? 0.45 : 0.12)), in: .capsule)
+                        .transition(.identity)
+                }
+                // Over the glass until that is there.
+                Capsule().fill(.regularMaterial)
+                    .animation(isTurning ? .easeOut(duration: 0.1) : .easeIn(duration: 0.15).delay(0.1)) { $0.opacity(isTurning ? 1 : 0) }
             }
         }
         .overlay {

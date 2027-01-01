@@ -115,15 +115,6 @@ import Testing
         travel.note(high, to: high, isSent: false, at: 10.3)
         #expect(!travel.refuses(key, at: 10.3))
     }
-
-    @Test func theHandlesPlaceJumpsWithReduceMotion() {
-        let onTheWay = low.offsetBy(dx: 0, dy: -100)
-        #expect(ToolbarTravel.handle(46, at: onTheWay, to: high, jumps: false) == CGRect(x: 340, y: 696, width: 46, height: 52))
-        #expect(ToolbarTravel.handle(46, at: onTheWay, to: high, jumps: true) == CGRect(x: 340, y: 513, width: 46, height: 52))
-        #expect(ToolbarTravel.handle(46, at: high, to: high, jumps: false, isLeftToRight: false).minX == 16)
-        #expect(ToolbarTravel.handle(46, at: side, to: side, jumps: false) == CGRect(x: 392, y: 238, width: 52, height: 46))
-        #expect(ToolbarTravel.handle(0, at: low, to: high, jumps: true).isNull)
-    }
 }
 
 private extension CGRect { var centre: CGPoint { CGPoint(x: midX, y: midY) } }

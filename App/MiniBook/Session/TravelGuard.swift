@@ -11,26 +11,30 @@ struct TravelGuard: View, Animatable {
     /// Where that part of the toolbar is at this moment.
     private var place: CGRect
     private let target: CGRect
-    /// The length of the handle, which has a rule of its own.
-    private let handle: CGFloat
-    private let isLeftToRight: Bool
+    /// The toolbar itself at this moment. Its handle has a rule of its own. `nil` for the keys' own row, which has none.
+    private var shape: ToolbarShape?
+    private let targetShape: ToolbarShape?
     private let isSent: Bool
     /// The panels' own, which can go over the toolbar's place.
     private let move: PanelMove?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(_ target: CGRect, handle: CGFloat = 0, isLeftToRight: Bool = true, isSent: Bool, move: PanelMove?) {
-        (place, self.target, self.handle, self.isLeftToRight, self.isSent, self.move) = (target, target, handle, isLeftToRight, isSent, move)
+    init(_ target: CGRect, shape: ToolbarShape? = nil, isSent: Bool, move: PanelMove?) {
+        (place, self.target, self.shape, targetShape, self.isSent, self.move) = (target, target, shape, shape, isSent, move)
     }
 
-    nonisolated var animatableData: CGRect.AnimatableData {
-        get { place.animatableData }
-        set { place.animatableData = newValue }
+    nonisolated var animatableData: AnimatablePair<CGRect.AnimatableData, AnimatablePair<CGPoint.AnimatableData, CGFloat>> {
+        get { AnimatablePair(place.animatableData, AnimatablePair(shape?.handle.animatableData ?? .zero, shape?.angle ?? 0)) }
+        set {
+            place.animatableData = newValue.first
+            shape?.handle.animatableData = newValue.second.first
+            shape?.angle = newValue.second.second
+        }
     }
 
     var body: some View {
-        let gap = ToolbarTravel.handle(handle, at: place, to: target, jumps: reduceMotion, isLeftToRight: isLeftToRight)
-        Gate(place: place, target: target, handle: gap, isSent: isSent, move: move)
+        // With Reduce Motion the toolbar is at its target at once.
+        Gate(place: place, target: target, handle: (reduceMotion ? targetShape : shape)?.handleFrame ?? .null, isSent: isSent, move: move)
             .accessibilityHidden(true)
     }
 

@@ -42,15 +42,6 @@ public struct ToolbarTravel: Sendable, Equatable {
         if start != nil, arrival == nil, Self.isSame(place, target) { arrival = time }
     }
 
-    /// The handle's place, in which ``ToolbarShift`` has the say.
-    /// - Parameter jumps: With Reduce Motion the toolbar is at its target at once.
-    public static func handle(_ length: CGFloat, at place: CGRect, to target: CGRect, jumps: Bool, isLeftToRight: Bool = true) -> CGRect {
-        guard length > 0 else { return .null }
-        let shown = ToolbarDrag.capsule(in: jumps ? target : place, isLeftToRight: isLeftToRight)
-        let end: CGRectEdge = shown.height > shown.width ? .maxYEdge : isLeftToRight ? .maxXEdge : .minXEdge
-        return shown.divided(atDistance: length, from: end).slice
-    }
-
     public var isUnseen: Bool { start != nil && sight == nil }
     public mutating func isDrawn(at time: TimeInterval) { if isUnseen { sight = time } }
 
