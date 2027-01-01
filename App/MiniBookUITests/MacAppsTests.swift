@@ -71,6 +71,9 @@ final class MacAppsTests: XCTestCase {
         }
         ask()
         XCTAssertEqual(question.label, "Quit Safari?")
+        let actions = [quit, app.buttons["mac-apps-spotlight"], app.buttons["mac-apps-missionControl"]]
+        for button in actions { XCTAssertFalse(button.exists, "\(button)") }
+        XCTAssertTrue(question.exists && cancel.exists && app.buttons["quit-confirm"].exists)
         XCTAssertEqual(["deck-trackpad", "space-1", "remote-picture"].map { app.element($0).frame }, others)
         XCTAssertTrue(cancel.frame.insetBy(dx: -1, dy: -1).contains(place), "\(cancel.frame) is not over \(place)")
         XCTAssertGreaterThanOrEqual(min(app.buttons["quit-confirm"].frame.width, cancel.frame.width), 43.9)
@@ -79,6 +82,9 @@ final class MacAppsTests: XCTestCase {
         add(shot)
         cancel.tap()
         XCTAssertTrue(question.waitForNonExistence(timeout: 3))
+        for button in actions {
+            XCTAssertTrue(button.wait(for: \.isHittable, toEqual: true, timeout: 3) && button.isEnabled, "\(button)")
+        }
         // The second of two quick taps is for Cancel, or for nothing while that is on its way.
         quit.doubleTap()
         XCTAssertTrue(safari.stays { safari.exists })

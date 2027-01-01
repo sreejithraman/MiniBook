@@ -247,18 +247,19 @@ struct MacAppsPage: View {
     private var actions: some View {
         let question = session.quitQuestion
         let timed = question?.timed(voiceOver: isVoiceOverOn, switchControl: isSwitchControlOn)
-        // Beside the picture there is only room for the icons. A name on only some of the keys looks broken.
-        return ViewThatFits(in: .horizontal) {
-            actions(named: true)
-            actions(named: false)
-        }
-        .allowsHitTesting(question == nil)
-        .accessibilityHidden(question != nil)
-        .overlay {
+        return ZStack {
             if let question {
                 ask(question)
                     .onDisappear { session.cancelQuit(question) }
                     .transition(reduceMotion ? .opacity : .move(edge: .trailing))
+                    .zIndex(1)
+            } else {
+                // Beside the picture there is only room for the icons. A name on only some of the keys looks broken.
+                ViewThatFits(in: .horizontal) {
+                    actions(named: true)
+                    actions(named: false)
+                }
+                .transition(.opacity)
             }
         }
         .buttonStyle(KeyCapButtonStyle())
@@ -328,6 +329,8 @@ struct MacAppsPage: View {
     private func action(_ shortcut: MacShortcut, isNamed: Bool) -> some View {
         let (title, icon) = face(of: shortcut)
         return Button {
+            // A touch may have started before the question replaced the keys.
+            guard session.quitQuestion == nil else { return }
             act {
                 guard shortcut == .quit else { return session.perform(shortcut) }
                 session.askToQuit()
