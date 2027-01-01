@@ -60,10 +60,9 @@ struct ComputerEditorView: View {
                 basics
                 if model.isTailRemote {
                     Section {
-                        if !model.showsConnectionMethod && (!model.password.isEmpty || !model.tunnelPassword.isEmpty) {
+                        if !model.showsConnectionMethod && model.hasEnteredPasswords {
                             Button("Clear Entered Passwords") {
-                                model.password = ""
-                                model.tunnelPassword = ""
+                                model.clearEnteredPasswords()
                             }
                         }
                         Toggle("Fit This Device", isOn: $model.fitsTailRemoteDisplay)

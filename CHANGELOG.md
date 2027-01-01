@@ -6,6 +6,7 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.3.0
 
+- In Edit Computer, Clear Entered Passwords now keeps the passwords already saved for that computer.
 - A computer saved without a name now shows its own name in Computers once MiniBook knows it, in place of its address.
   A Mac or an Omarchy desktop with WayShare gives it when you connect, and one on your network can give it before that.
   When you add a computer from Nearby, Name now starts empty too, so the list follows if that computer is renamed.

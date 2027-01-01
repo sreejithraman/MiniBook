@@ -326,8 +326,12 @@ public final class ComputerEditorModel: Identifiable {
 
     public var isWakeAddressValid: Bool { wakeAddressProblem == nil }
 
+    private var hasEnteredPassword: Bool { !password.isEmpty && !password.isSamePassword(as: originalPassword) }
+    private var hasEnteredTunnelPassword: Bool { !tunnelPassword.isEmpty && !tunnelPassword.isSamePassword(as: originalTunnelPassword) }
+    public var hasEnteredPasswords: Bool { hasEnteredPassword || hasEnteredTunnelPassword }
+
     public var canSave: Bool {
-        if isTailRemote && !showsConnectionMethod { return isAddressValid && (!isNew || (password.isEmpty && tunnelPassword.isEmpty)) && !isSaving }
+        if isTailRemote && !showsConnectionMethod { return isAddressValid && !hasEnteredPasswords && !isSaving }
         return isAddressValid && isAwayAddressValid && isPortValid && isTunnelPortValid && isWakeAddressValid && !isSaving
     }
 
@@ -361,8 +365,8 @@ public final class ComputerEditorModel: Identifiable {
 
     /// Shown under the address field once something invalid has been typed.
     public var addressProblem: String? {
-        if isNew && isTailRemote && !showsConnectionMethod && (!password.isEmpty || !tunnelPassword.isEmpty) {
-            return String(localized: "Clear the passwords before adding a TailRemote host.", bundle: #bundle)
+        if isTailRemote && !showsConnectionMethod && hasEnteredPasswords {
+            return String(localized: "Before using TailRemote, clear the passwords you entered.", bundle: #bundle)
         }
         if !isNew, !editingTailRemote, TailRemoteBackend.host(from: address) != nil, kind?.isMac == true {
             return String(localized: "Enter the Mac’s Tailscale name, then choose TailRemote under Connection Method.", bundle: #bundle)
@@ -440,6 +444,11 @@ public final class ComputerEditorModel: Identifiable {
     }
 
     // MARK: Intents
+
+    public func clearEnteredPasswords() {
+        if hasEnteredPassword { password = originalPassword }
+        if hasEnteredTunnelPassword { tunnelPassword = originalTunnelPassword }
+    }
 
     /// Asks the device owner once, then shows the saved passwords in their fields. Returns whether
     /// they are unlocked; if the owner declines, the fields stay empty and the passwords saved.
