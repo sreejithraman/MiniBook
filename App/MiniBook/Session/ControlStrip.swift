@@ -197,23 +197,28 @@ struct ControlStrip: View {
         let pivot = UnitPoint(x: (shape.handle.x - frame.minX) / frame.width, y: (shape.handle.y - frame.minY) / frame.height)
         // What is inside has the reading direction, and from right to left a rotation goes the other way there.
         let upright = shape.isLeftToRight ? -turn : turn
+        // On the way out of the pill, use the bar's actual length. A separate fade can start after the bar has landed.
+        let growing = !face.isPill && formerFaces.contains(where: \.isPill)
+        let full = max(layout.bar.width, layout.bar.height)
+        let keepEnd = growing && length < full - 0.5
+        let reveal = keepEnd ? min(1, max(0, (length - arrangement.contents.pillLength) / ToolbarPlan.button)) : 1
         return ZStack(alignment: vertical ? .bottom : .trailing) {
             ZStack {
                 ForEach(formerFaces.filter { $0.id != face.id } + [face]) { item in
                     let isShown = item.id == face.id
+                    let opacity = growing ? (isShown ? reveal : item.isPill && keepEnd ? 1 : 0) : (isShown ? 1 : 0)
                     Group {
                         if item.isPill {
                             pill(vertical: vertical, upright: upright).frame(width: frame.width, height: frame.height)
                         } else {
-                            buttons(of: item, in: frame, of: shape, length: length, vertical: vertical, isShown: isShown)
+                            buttons(of: item, in: frame, of: shape, length: length, vertical: vertical, reserveEnd: !isShown || keepEnd)
                         }
                     }
-                    // One is there before the other is gone. Only the fade has this time: where they are is the bar's.
-                    .animation(Self.fade(of: item, isShown: isShown)) { $0.opacity(isShown ? 1 : 0) }
+                    .animation(growing || item.isPill ? nil : .easeOut(duration: 0.18)) { $0.opacity(opacity) }
                     .allowsHitTesting(isShown)
                     // `false` would show VoiceOver what is hidden inside, such as the handle’s mark.
                     .accessibilityHidden(true, isEnabled: !isShown)
-                    .transition(.asymmetric(insertion: .opacity.animation(Self.fade(of: item, isShown: true)), removal: .identity))
+                    .transition(growing || item.isPill ? .identity : .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.18)), removal: .identity))
                 }
             }
             .frame(width: frame.width, height: frame.height)
@@ -253,13 +258,13 @@ struct ControlStrip: View {
     }
 
     /// All the buttons of a row or a column. They stay where they are beside the handle, and the far end passes over them.
-    private func buttons(of item: Face, in frame: CGRect, of shape: ToolbarShape, length: CGFloat, vertical: Bool, isShown: Bool) -> some View {
+    private func buttons(of item: Face, in frame: CGRect, of shape: ToolbarShape, length: CGFloat, vertical: Bool, reserveEnd: Bool) -> some View {
         let own = shape.frame(isUpright: item.vertical, length: length), end: Alignment = item.vertical ? .bottom : .trailing
         let pivot = UnitPoint(x: (shape.isLeftToRight ? shape.handle.x - own.minX : own.maxX - shape.handle.x) / own.width,
                               y: (shape.handle.y - own.minY) / own.height)
         let angle: CGFloat = item.vertical == vertical ? 0 : vertical ? 90 : -90
         // What stays beside the handle has the far end while the others go.
-        let kept = !isShown && arrangement.contents.keptButton != .nothing ? ToolbarPlan.button + ToolbarPlan.padding / 2 : 0
+        let kept = reserveEnd && arrangement.contents.keptButton != .nothing ? ToolbarPlan.button + ToolbarPlan.padding / 2 : 0
         return sections(item.plan, vertical: item.vertical)
             // However long it is, it is laid out from the end that has the handle.
             .frame(width: SessionLayout.thickness, height: SessionLayout.thickness, alignment: end)
@@ -272,12 +277,6 @@ struct ControlStrip: View {
             .rotationEffect(.degrees(angle), anchor: pivot)
             // All of these count in the reading direction.
             .position(x: shape.isLeftToRight ? own.midX - frame.minX : frame.maxX - own.midX, y: own.midY - frame.minY)
-    }
-
-    private static func fade(of face: Face, isShown: Bool) -> Animation? {
-        // The far end has its button at once, and keeps it until the others are back.
-        if face.isPill { return isShown ? nil : .easeIn(duration: 0.14).delay(0.1) }
-        return .easeOut(duration: 0.18)
     }
 
     private func face(of drag: Drag?) -> Face {
