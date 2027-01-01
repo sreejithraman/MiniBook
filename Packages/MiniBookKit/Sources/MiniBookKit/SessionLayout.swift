@@ -608,6 +608,9 @@ public struct ToolbarShape: Sendable, Hashable {
     /// Clockwise, in degrees. From right to left a row goes out to the other side, and stands up the other way round.
     public func turn(from isUpright: Bool) -> CGFloat { (angle - (isUpright ? 90 : 0)) * (isLeftToRight ? 1 : -1) }
 
+    /// Inside the bar, SwiftUI mirrors rotations in right-to-left layouts.
+    public func buttonTurn(from isUpright: Bool) -> CGFloat { (isUpright ? 90 : 0) - angle }
+
     /// At rest, for the tip and for ``ToolbarShift``.
     public var handleFrame: CGRect { frame(isUpright: angle == 90, length: Self.handleLength) }
 

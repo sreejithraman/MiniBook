@@ -51,6 +51,13 @@ public struct ToolbarTravel: Sendable, Equatable {
 
     private func isMoving(at time: TimeInterval) -> Bool { start.map { time < min(max(arrival ?? .infinity, sight ?? .infinity), $0 + limit) } ?? false }
 
+    /// Both the bar and the separate keys can pass over the actual handle. Only new touches ask.
+    public func intercepts(_ point: CGPoint, at time: TimeInterval, handle: ToolbarShape?, pickedUp: Bool = false, panelRefuses: Bool = false) -> Bool {
+        if pickedUp, target?.contains(point) == true { return true }
+        if handle?.containsHandle(point) == true { return false }
+        return panelRefuses || refuses(point, at: time)
+    }
+
     /// Whether the point was part of the move at `time`.
     public func refuses(_ point: CGPoint, at time: TimeInterval) -> Bool {
         guard let start, let place else { return false }

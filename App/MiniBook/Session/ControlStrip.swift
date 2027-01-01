@@ -44,6 +44,9 @@ struct ControlStrip: View {
     @State private var formerFaces: [Face] = []
     /// The handle has been held for long enough, and the toolbar goes where the finger goes.
     @State private var isPickedUp = false
+    #if DEBUG
+    @State private var lostLeftOutline = false
+    #endif
     @State private var isHandlePressed = false
     /// Where the finger came down on the handle.
     @State private var grabbed = CGPoint.zero
@@ -121,12 +124,13 @@ struct ControlStrip: View {
                     .accessibilityHidden(true)
             }
             let isSent = isMoving || isPickedUp || drag != nil || session.uiState.isSidePanelDragged
-            TravelGuard(layout.bar, shape: restingShape, isSent: isSent, move: panelMove)
+            TravelGuard(layout.bar, shape: restingShape, pickedUp: isPickedUp, isSent: isSent, move: panelMove)
                 .animation(.controls(), value: layout.bar)
             // Always there, and below the screen without them: a view that fades in takes no touches at first.
             let keys = layout.isCollapsed ? nil : layout.keys
-            TravelGuard(keys ?? layout.bar.offsetBy(dx: 0, dy: 1000), isSent: isSent || keys == nil, move: panelMove)
+            TravelGuard(keys ?? layout.bar.offsetBy(dx: 0, dy: 1000), shape: restingShape, pickedUp: isPickedUp, isSent: isSent || keys == nil, move: panelMove)
                 .animation(.controls(), value: keys)
+                .animation(.controls(), value: layout.bar)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .modifier(PopoverShield(session: session))
@@ -144,13 +148,20 @@ struct ControlStrip: View {
             if !Task.isCancelled { self.previousTarget = nil }
         }
         .coordinateSpace(Self.stage)
+        #if DEBUG
+        .onChange(of: drag?.landing?.edge) { old, new in
+            // XCTest cannot query the outline while it holds the handle. Only count a change during that hold.
+            guard isPickedUp, drag != nil, UserDefaults.standard.string(forKey: "MiniBookOpensDuringDrag") == "keyboard" else { return }
+            lostLeftOutline = old == .left && new == nil && session.uiState.isKeyboardRequested
+        }
+        #endif
         // The position and drag use physical screen edges. The buttons keep the reading order.
         .environment(\.layoutDirection, .leftToRight)
         .environment(\.colorScheme, .dark)
         .leadsToMore(session, plan: layout.isCollapsed ? .collapsed : layout.plan)
         // Switching panels can move a side slot without changing the layout at the current edge.
         .onChange(of: arrangement) { old, new in
-            guard old.screen.size == new.screen.size else { return putBack() }
+            guard old.screen.size == new.screen.size else { return cancelDrag() }
             guard isPickedUp, let point = drag?.toolbar.point else { return }
             follow(point, travel: CGSize(width: point.x - grabbed.x, height: point.y - grabbed.y))
         }
@@ -190,8 +201,7 @@ struct ControlStrip: View {
         let vertical = face.vertical, length = shape.shownLength(shortest: arrangement.contents.pillLength)
         let frame = shape.frame(isUpright: vertical, length: length), turn = shape.turn(from: vertical)
         let pivot = UnitPoint(x: (shape.handle.x - frame.minX) / frame.width, y: (shape.handle.y - frame.minY) / frame.height)
-        // What is inside has the reading direction, and from right to left a rotation goes the other way there.
-        let upright = shape.isLeftToRight ? -turn : turn
+        let upright = shape.buttonTurn(from: vertical)
         // On the way out of the pill, use the bar's actual length. A separate fade can start after the bar has landed.
         let growing = !face.isPill && formerFaces.contains(where: \.isPill)
         let full = layout.edge.isVertical ? layout.bar.height : layout.bar.width
@@ -210,7 +220,7 @@ struct ControlStrip: View {
                         }
                     }
                     .animation(growing || item.isPill ? nil : .easeOut(duration: 0.18)) { $0.opacity(opacity) }
-                    .allowsHitTesting(isShown)
+                    .allowsHitTesting(isShown && !isPickedUp)
                     // `false` would show VoiceOver what is hidden inside, such as the handle’s mark.
                     .accessibilityHidden(true, isEnabled: !isShown)
                     .transition(growing || item.isPill ? .identity : .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.18)), removal: .identity))
@@ -224,7 +234,7 @@ struct ControlStrip: View {
                 .accessibilityElement(children: .contain)
         }
         .frame(width: frame.width, height: frame.height)
-        .toolbarGlass(isTurning: drag != nil || turn != 0)
+        .toolbarGlass(isTurning: isMoving || turn != 0)
         .pasteButton(of: session, isShown: !isMoving)
         .keyboardButton(of: session, isShown: !isMoving && !face.isPill && face.plan.panels == .shown, choose: choose)
         .overlay {
@@ -239,6 +249,12 @@ struct ControlStrip: View {
         .environment(\.layoutDirection, layoutDirection)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("control-strip")
+        // Keep the original grip. A new finger on the carried controls must not reach a button or the desktop.
+        .overlay {
+            if isPickedUp {
+                Color.clear.contentShape(.rect).onTapGesture {}.accessibilityHidden(true).transition(.identity)
+            }
+        }
         // With Reduce Motion the outline alone says that the finger has it.
         .overlay { Capsule().strokeBorder(.white, lineWidth: 1.5).allowsHitTesting(false).animation(.easeOut(duration: 0.15)) { $0.opacity(isPickedUp ? 0.9 : 0) } }
         .animation(.easeOut(duration: 0.15)) { $0.scaleEffect(drag != nil && !reduceMotion ? 1.04 : 1, anchor: pivot) }
@@ -261,6 +277,7 @@ struct ControlStrip: View {
         let visible = arrangement.contents.revealedButtons(length: length, beneathPill: beneathPill)
         let span = visible.upperBound - visible.lowerBound
         return sections(item.plan, vertical: item.vertical)
+            .environment(\.toolbarButtonTurn, shape.buttonTurn(from: item.vertical))
             // However long it is, it is laid out from the end that has the handle.
             .frame(width: SessionLayout.thickness, height: SessionLayout.thickness, alignment: end)
             .frame(width: own.width, height: own.height, alignment: end)
@@ -342,7 +359,7 @@ struct ControlStrip: View {
             .accessibilityElement()
             .accessibilityAddTraits(.isButton)
             .accessibilityLabel("Toolbar")
-            .accessibilityValue(isCollapsed ? Text("Small") : Text(verbatim: ""))
+            .accessibilityValue(handleValue(isCollapsed: isCollapsed))
             .accessibilityHint(isCollapsed ? "Shows all its buttons. Touch and hold to move it." : "Makes it smaller. Touch and hold to move it.")
             .accessibilityAction { collapse() }
             .accessibilityActions {
@@ -351,6 +368,13 @@ struct ControlStrip: View {
                 }
             }
             .accessibilityIdentifier(isCollapsed ? "expand-controls" : "collapse-controls")
+    }
+
+    private func handleValue(isCollapsed: Bool) -> Text {
+        #if DEBUG
+        if lostLeftOutline { return Text(verbatim: "Left outline cleared during hold") }
+        #endif
+        return isCollapsed ? Text("Small") : Text(verbatim: "")
     }
 
     private func collapse() {
@@ -369,6 +393,9 @@ struct ControlStrip: View {
             // The second of two quick taps can land before the toolbar has moved, and would undo the first.
             if previousTarget == nil || previousTarget?.page != nil { collapse() }
         case .opened:
+            #if DEBUG
+            lostLeftOutline = false
+            #endif
             grabbed = point
             HandleTip().invalidate(reason: .actionPerformed)
             isPickedUp = true
@@ -383,8 +410,15 @@ struct ControlStrip: View {
             isPickedUp = false
             landings += 1
             move(to: place)
-        case .cancelled: putBack()
+        case .cancelled: cancelDrag()
         }
+    }
+
+    private func cancelDrag() {
+        #if DEBUG
+        lostLeftOutline = false
+        #endif
+        putBack()
     }
 
     /// Without a move.
@@ -1115,12 +1149,18 @@ extension View {
     }
 }
 
+private extension EnvironmentValues {
+    @Entry var toolbarButtonTurn: CGFloat = 0
+}
+
 private struct ControlStripTarget: ViewModifier {
     @Environment(\.toolbarKey) private var key
+    @Environment(\.toolbarButtonTurn) private var turn
 
     func body(content: Content) -> some View {
         let size = key?.target ?? CGSize(width: ToolbarPlan.button, height: ToolbarPlan.button)
-        content.frame(width: size.width, height: size.height).contentShape(.rect)
+        content.rotationEffect(.degrees(turn))
+            .frame(width: size.width, height: size.height).contentShape(.rect)
     }
 }
 
@@ -1144,7 +1184,7 @@ private struct ToolbarGlass: ViewModifier {
                 }
                 // Over the glass until that is there.
                 Capsule().fill(.regularMaterial)
-                    .animation(isTurning ? .easeOut(duration: 0.1) : .easeIn(duration: 0.15).delay(0.1)) { $0.opacity(isTurning ? 1 : 0) }
+                    .animation(isTurning ? nil : .easeIn(duration: 0.15).delay(0.1)) { $0.opacity(isTurning ? 1 : 0) }
             }
         }
         .overlay {

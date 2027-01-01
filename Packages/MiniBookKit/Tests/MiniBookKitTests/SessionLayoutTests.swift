@@ -1259,6 +1259,34 @@ private extension CGRect {
         }
     }
 
+    @Test(arguments: [true, false]) func theButtonsStayUprightAsTheToolbarTurnsBack(_ isLeftToRight: Bool) {
+        var shape = ToolbarShape(of: Self.row, edge: .bottom, isLeftToRight: isLeftToRight)
+        for angle in [CGFloat(90), 60, 30, 45, 15, 0] {
+            shape.angle = angle
+            for vertical in [true, false] {
+                let turn = shape.turn(from: vertical)
+                let glyph = shape.buttonTurn(from: vertical)
+                #expect(turn + (isLeftToRight ? glyph : -glyph) == 0)
+            }
+        }
+    }
+
+    @Test func theKeyboardRemovesTheLeftOutlineWithoutChoosingTheBottom() throws {
+        let device = Device("iPhone on its side with title", 874, 402, safe: ViewInsets(top: 78, left: 62, bottom: 20, right: 62), keyboard: 180)
+        let origin = ControlStripPosition(edge: .top)
+        let closed = layout(device, at: origin), open = layout(device, .keyboard, at: origin)
+        let point = CGPoint(x: closed.bar.minX + 22, y: device.screen.size.height - 104)
+        let travel = CGSize(width: point.x - closed.bar.maxX + 23, height: point.y - closed.bar.midY)
+        #expect(layout(device, at: .init(edge: .bottom)).slot.minY - point.y > SessionLayout.lead)
+        #expect(point.y - layout(device, .keyboard, at: .init(edge: .bottom)).slot.maxY > SessionLayout.nearness)
+        let left = try #require(closed.landing(at: point, travel: travel, lit: .top) { layout(device, at: $0) })
+        #expect(left.edge == .left && left.layout.slot.contains(point))
+        let cleared = open.landing(at: point, travel: travel, lit: left.edge) { layout(device, .keyboard, at: $0) }
+        #expect(cleared == nil)
+        let restored = closed.landing(at: point, travel: travel, lit: cleared?.edge) { layout(device, at: $0) }
+        #expect(restored?.position == left.position)
+    }
+
     @Test func aLongToolbarGoesInToTheHandleWhileItTurns() {
         var shape = ToolbarShape(of: Self.column, edge: .right), last: CGFloat = 760
         for angle in stride(from: CGFloat(90), through: 45, by: -3) {

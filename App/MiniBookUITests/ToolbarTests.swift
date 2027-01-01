@@ -545,14 +545,21 @@ final class ToolbarTests: XCTestCase {
         let strip = app.element("control-strip"), display = app.remoteDisplay.frame
         try XCTSkipUnless(app.windowFrame.width > app.windowFrame.height && app.windowFrame.height < 420, "needs an iPhone on its side")
         holdToolbar(at: CGVector(dx: app.windowFrame.midX, dy: 30), in: app)
+        let keyboard = app.keyboards.firstMatch.waitToExist()
+        let keyboardTop = keyboard.frame.minY
         app.press(.keyboard)
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         settle()
         XCTAssertGreaterThan(strip.frame.width, strip.frame.height)
         let top = strip.frame
         XCTAssertLessThan(top.midY, display.midY)
-        holdToolbar(at: CGVector(dx: display.minX + 30, dy: display.midY), in: app)
+        // Inside the left slot, below even the bottom destination once the keyboard comes up.
+        let point = CGVector(dx: top.minX + 22, dy: display.maxY - 104)
+        XCTAssertGreaterThan(point.dy - top.maxY, 76)
+        XCTAssertGreaterThan(point.dy - (keyboardTop - 8), 76)
+        holdToolbar(at: point, in: app)
         XCTAssertTrue(app.keyboards.firstMatch.exists)
+        XCTAssertTrue(app.buttons["collapse-controls"].waitForValue(containing: "Left outline cleared during hold"))
         app.press(.keyboard)
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         settle()

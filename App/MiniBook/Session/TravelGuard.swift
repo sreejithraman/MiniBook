@@ -11,42 +11,46 @@ struct TravelGuard: View, Animatable {
     /// Where that part of the toolbar is at this moment.
     private var place: CGRect
     private let target: CGRect
-    /// The toolbar itself at this moment. Its handle has a rule of its own. `nil` for the keys' own row, which has none.
-    private var shape: ToolbarShape?
-    private let targetShape: ToolbarShape?
+    /// The same toolbar handle for both guards. The keys have no handle of their own.
+    private var shape: ToolbarShape
+    private let targetShape: ToolbarShape
+    private let pickedUp: Bool
     private let isSent: Bool
     /// The panels' own, which can go over the toolbar's place.
     private let move: PanelMove?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(_ target: CGRect, shape: ToolbarShape? = nil, isSent: Bool, move: PanelMove?) {
+    init(_ target: CGRect, shape: ToolbarShape, pickedUp: Bool, isSent: Bool, move: PanelMove?) {
+        self.pickedUp = pickedUp
         (place, self.target, self.shape, targetShape, self.isSent, self.move) = (target, target, shape, shape, isSent, move)
     }
 
     nonisolated var animatableData: AnimatablePair<CGRect.AnimatableData, AnimatablePair<CGPoint.AnimatableData, CGFloat>> {
-        get { AnimatablePair(place.animatableData, AnimatablePair(shape?.handle.animatableData ?? .zero, shape?.angle ?? 0)) }
+        get { AnimatablePair(place.animatableData, AnimatablePair(shape.handle.animatableData, shape.angle)) }
         set {
             place.animatableData = newValue.first
-            shape?.handle.animatableData = newValue.second.first
-            shape?.angle = newValue.second.second
+            shape.handle.animatableData = newValue.second.first
+            shape.angle = newValue.second.second
         }
     }
 
     var body: some View {
         Gate(place: place, target: target, handle: ToolbarShape.visibleHandle(moving: shape, target: targetShape, reduceMotion: reduceMotion),
-             isSent: isSent, move: move)
+             pickedUp: pickedUp, isSent: isSent, move: move)
             .accessibilityHidden(true)
     }
 
     private struct Gate: UIViewRepresentable {
         let place: CGRect, target: CGRect
         let handle: ToolbarShape?
+        let pickedUp: Bool
         let isSent: Bool
         let move: PanelMove?
 
         func makeUIView(context: Context) -> GateView { GateView() }
         func updateUIView(_ view: GateView, context: Context) {
             (view.place, view.handle, view.move) = (place, handle, move)
+            view.pickedUp = pickedUp
             view.note(place, to: target, isSent: isSent)
         }
         static func dismantleUIView(_ view: GateView, coordinator: ()) { view.stop() }
@@ -56,6 +60,7 @@ struct TravelGuard: View, Animatable {
         var travel = ToolbarTravel(limit: Animation.controlsTime + 1.7)
         var place = CGRect.zero
         var handle: ToolbarShape?
+        var pickedUp = false
         var move: PanelMove?
         private var link: CADisplayLink?
         private var frames = 0
@@ -85,9 +90,9 @@ struct TravelGuard: View, Animatable {
 
         override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
             // Not the pointer as it passes, nor what accessibility asks.
-            guard let event, event.type == .touches, handle?.containsHandle(point) != true else { return nil }
+            guard let event, event.type == .touches else { return nil }
             let isEarly = place.contains(point) && move?.refuses(point, at: event.timestamp) == true
-            return isEarly || travel.refuses(point, at: event.timestamp) ? self : nil
+            return travel.intercepts(point, at: event.timestamp, handle: handle, pickedUp: pickedUp, panelRefuses: isEarly) ? self : nil
         }
     }
 }
