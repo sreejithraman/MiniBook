@@ -321,7 +321,8 @@ final class LargeScreenKeyboardTests: XCTestCase {
         picture.waitForFrame("panned past the pointer") { pointerY + $0.minY - zoomed.minY > keyboardTop }
         let panned = picture.frame
         XCTAssertLessThan(app.element("control-strip").frame.midX, desktop.frame.midX)
-        app.moveToolbar(to: .right)
+        // Well above the bottom's place, which is just over the keyboard.
+        app.moveToolbar(to: .right, height: 0.35)
         let moved = picture.frameAtRest()
         XCTAssertEqual(moved.minY, panned.minY, accuracy: 1)
         XCTAssertEqual(moved.height, panned.height, accuracy: 1)

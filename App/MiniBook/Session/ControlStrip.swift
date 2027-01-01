@@ -28,6 +28,12 @@ struct ControlStrip: View {
         let began: TimeInterval
     }
 
+    /// All that the landing places depend on.
+    private struct Surroundings: Equatable {
+        let screen: SessionLayout.Screen
+        let layout: SessionLayout
+    }
+
     /// One set of buttons. A row, a column and a pill are not the same buttons, so none makes its own way from one to another.
     private struct Face: Equatable, Identifiable {
         var isPill: Bool
@@ -145,6 +151,11 @@ struct ControlStrip: View {
         .environment(\.colorScheme, .dark)
         .leadsToMore(session, plan: layout.isCollapsed ? .collapsed : layout.plan)
         .onChange(of: arrangement.screen.size) { putBack() }
+        // A panel or a keyboard that opens moves the landing places, and can take one away, under a finger that is still.
+        .onChange(of: Surroundings(screen: arrangement.screen, layout: layout)) { old, new in
+            guard old.screen.size == new.screen.size, isPickedUp, let point = drag?.toolbar.point else { return }
+            follow(point, travel: CGSize(width: point.x - grabbed.x, height: point.y - grabbed.y))
+        }
         .onChange(of: Place(screen: arrangement.screen.size, bar: layout.bar, handle: handleFrame)) { old, new in
             // Not where the person put it, nor as the screen or the panel beside it takes another size.
             guard session.uiState.usesSystemKeyboard, old.screen == new.screen, !isMoving, drag == nil, !session.uiState.isSidePanelDragged
@@ -346,6 +357,9 @@ struct ControlStrip: View {
         if drag == nil {
             session.cancelToolbarKeys()
             leaveFace()
+            #if DEBUG
+            openForTest()
+            #endif
         }
         let now = ProcessInfo.processInfo.systemUptime, began = drag?.began ?? now
         let landing = layout.landing(at: point, travel: travel, lit: drag.map { $0.landing?.edge } ?? layout.edge, arrange: arrangement.layout)
@@ -358,6 +372,17 @@ struct ControlStrip: View {
             drag = Drag(toolbar: toolbar, landing: landing, layout: landing?.position.map(arrangement.layout) ?? layout, began: began)
         }
     }
+
+    #if DEBUG
+    /// XCTest can't do anything else while it holds a finger down.
+    private func openForTest() {
+        guard let page = UserDefaults.standard.string(forKey: "MiniBookOpensDuringDrag") else { return }
+        Task {
+            try? await Task.sleep(for: .seconds(4))
+            session.setDeckPage(page == "keyboard" ? .keyboard : .trackpad)
+        }
+    }
+    #endif
 
     private func settle(_ changes: () -> Void) {
         settles += 1

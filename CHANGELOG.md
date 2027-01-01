@@ -95,7 +95,7 @@ made from the section for its version, so write entries as plain text for tester
 - Paste's choices and the extra keys open over the desktop, and the iOS keyboard stays up.
 - The handle at the end of the toolbar shrinks it to a small pill when you tap it, and brings it back when you tap it again.
   It's the lighter end with six dots. Hold it until the dots become arrows, then drag to move the toolbar. Near
-  each edge of the screen an outline shows where it will land. To try it: hold the handle, then drag to each edge of
+  each place it can go, an outline shows where it will land. To try it: hold the handle, then drag to each edge of
   the screen.
 - iPad and an open iPhone Duo now have MiniBook's own keyboard, with your computer's keys. The keyboard and trackpad
   each have a button that's always there, one tap apart. Upright, the toolbar, the desktop and the row of workspaces

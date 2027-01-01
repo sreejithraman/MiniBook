@@ -167,8 +167,6 @@ public struct SessionLayout: Sendable, Hashable {
     public let yieldsToKeyboard: Yielded?
     /// What is left for the desktop.
     public let desktop: CGRect
-    /// What the toolbar can be dragged over.
-    public let bounds: CGRect
     /// How wide the panel beside the desktop can be dragged. `nil` for one that is below it, or half of a book, or where there
     /// is only room for the least.
     public let panelWidths: ClosedRange<CGFloat>?
@@ -322,7 +320,6 @@ public struct SessionLayout: Sendable, Hashable {
                 picture.left = covered
             }
         }
-        bounds = CGRect(x: 0, y: max(free.top, Self.gap), width: width, height: max(Self.thickness, bottom - max(free.top, Self.gap)))
         if isAcross {
             free.bottom = bottom
             picture.bottom = min(picture.bottom, bottom)
@@ -557,6 +554,8 @@ public struct ToolbarDrag: Sendable, Hashable {
     /// Where the finger was as the toolbar became a pill, and how far it has gone since.
     public let start: CGPoint
     public private(set) var travel = CGSize.zero
+    /// Where the finger is, also while it is still.
+    public var point: CGPoint { CGPoint(x: start.x + travel.width, y: start.y + travel.height) }
 
     public init(at point: CGPoint) { start = point }
 

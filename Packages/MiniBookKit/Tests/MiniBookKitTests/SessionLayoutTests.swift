@@ -1049,6 +1049,63 @@ private extension CGRect {
         }
     }
 
+    /// In the corners, where two places are close together or on top of each other.
+    @Test(arguments: draggedOn)
+    fileprivate func betweenCloseLandingPlacesItIsTheNearestOrTheLitOne(_ device: Device) {
+        let order = [DisplayEdge.bottom, .right, .left, .top]
+        var checked = 0
+        for panel in panels {
+            for (position, collapsed) in Self.draggedFrom {
+                let drag = drag(device, panel, at: position, collapsed: collapsed)
+                for edge in order {
+                    let slot = drag.arrange(.init(edge: edge)).slot
+                    for (x, y) in [(0, 0), (1, 0), (0, 1), (1, 1), (0.08, 0.5), (0.92, 0.5), (0.5, 0.04), (0.5, 0.96)] as [(CGFloat, CGFloat)] {
+                        let point = CGPoint(x: slot.minX + slot.width * x, y: slot.minY + slot.height * y), travel = drag.travel(to: point), places = drag.places(with: point)
+                        guard hypot(travel.width, travel.height) >= SessionLayout.leastTravel, places.count(where: { $0.value.distance < 76 }) > 1 else { continue }
+                        checked += 1
+                        let place: Comment = "\(String(describing: panel)) \(String(describing: position)) \(edge) \(point)"
+                        let least = places.values.map(\.distance).min() ?? 0, nearest = order.first { places[$0]?.distance == least }
+                        #expect(drag.from.landing(at: point, travel: travel, lit: nil, arrange: drag.arrange)?.edge == nearest, place)
+                        for (lit, near) in places {
+                            let landing = drag.from.landing(at: point, travel: travel, lit: lit, arrange: drag.arrange)
+                            if near.distance - 20 < least { #expect(landing?.edge == lit, place) }
+                            if near.distance - 20 > least { #expect(landing?.edge == nearest, place) }
+                        }
+                    }
+                }
+            }
+        }
+        #expect(checked > 100)
+    }
+
+    /// Beside the trackpad of a shut Duo, where no other landing place is near.
+    @Test func anOutlineLightsWithin76PointsAndStaysUntil96() {
+        let drag = drag(.shutDuo, .trackpad, at: .init(edge: .top)), slot = layout(.shutDuo, .trackpad, at: .init(edge: .right)).slot
+        func lights(at distance: CGFloat, lit: DisplayEdge?) -> DisplayEdge? {
+            let point = CGPoint(x: slot.minX - distance, y: 560)
+            #expect(drag.places(with: point).allSatisfy { $0.key == .right || $0.value.distance > 130 })
+            return drag.from.landing(at: point, travel: drag.travel(to: point), lit: lit, arrange: drag.arrange)?.edge
+        }
+        #expect(lights(at: 75.9, lit: nil) == .right && lights(at: 76.1, lit: nil) == nil)
+        #expect(lights(at: 95.9, lit: .right) == .right && lights(at: 96.1, lit: .right) == nil)
+    }
+
+    /// The finger is still while the trackpad or a keyboard opens: the same point, asked again.
+    @Test func aPanelThatOpensTakesThePlaceFromUnderTheFinger() throws {
+        let closed = layout(.phone, at: .init(edge: .top)), open = layout(.phone, .trackpad, at: .init(edge: .top)), slot = layout(.phone, at: .init(edge: .bottom)).slot
+        let point = CGPoint(x: slot.midX, y: slot.midY), travel = CGSize(width: 0, height: 600)
+        #expect(closed.landing(at: point, travel: travel, lit: nil) { layout(.phone, at: $0) }?.edge == .bottom)
+        #expect(open.landing(at: point, travel: travel, lit: .bottom) { layout(.phone, .trackpad, at: $0) } == nil)
+        // There is no room beside a keyboard that is high enough.
+        func duo(_ panel: SessionLayout.Panel?, _ position: ControlStripPosition, height: CGFloat) -> SessionLayout {
+            SessionLayout(Self.titled(keyboard: height, risen: height), panel: panel, position: position, contents: mac)
+        }
+        let height = try #require((250..<450).map { CGFloat($0) }.first { duo(.keyboard, .init(edge: .right), height: $0).edge == .bottom })
+        let side = duo(nil, .init(edge: .right), height: height).slot, beside = CGPoint(x: side.midX, y: side.midY)
+        #expect(duo(nil, .init(edge: .top), height: height).landing(at: beside, travel: travel, lit: nil) { duo(nil, $0, height: height) }?.edge == .right)
+        #expect(duo(.keyboard, .init(edge: .top), height: height).landing(at: beside, travel: travel, lit: .right) { duo(.keyboard, $0, height: height) }?.edge != .right)
+    }
+
     /// The bottom one is in the middle of the screen then, and a side is nearer than the bottom of the screen.
     @Test(arguments: [nil, ControlStripPosition(edge: .left), .init(edge: .top)])
     func aboveAnOpenTrackpadItIsTheBottom(_ position: ControlStripPosition?) {
@@ -1083,7 +1140,7 @@ private extension CGRect {
         drag.follow(CGPoint(x: 590, y: 890))
         #expect(drag.start == CGPoint(x: 600, y: 900) && drag.travel == CGSize(width: -10, height: -10))
         drag.follow(CGPoint(x: 10, y: 400))
-        #expect(drag.start == CGPoint(x: 600, y: 900) && drag.travel == CGSize(width: -590, height: -500))
+        #expect(drag.start == CGPoint(x: 600, y: 900) && drag.travel == CGSize(width: -590, height: -500) && drag.point == CGPoint(x: 10, y: 400))
     }
 
     /// Half way from a row to a column it was a blob as wide as it was high.

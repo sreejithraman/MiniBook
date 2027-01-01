@@ -518,6 +518,58 @@ final class ToolbarTests: XCTestCase {
         app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
     }
 
+    /// The finger is still, on the bottom outline, as the trackpad comes up under it.
+    @MainActor
+    func testAPanelThatOpensDuringADragTakesTheLandingPlaceAway() throws {
+        let app = connect(extra: ["-MiniBookOpensDuringDrag", "trackpad"])
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        let strip = app.element("control-strip"), display = app.remoteDisplay.frame
+        try XCTSkipUnless(display.height > display.width, "needs the trackpad below the desktop")
+        app.moveToolbar(to: .top)
+        // The trackpad has opened by now, in the first drag.
+        app.element("deck-trackpad").waitToExist()
+        app.press(.trackpad)
+        XCTAssertTrue(app.element("deck-trackpad").waitForNonExistence(timeout: 5))
+        settle()
+        let place = strip.frame
+        holdToolbar(at: CGVector(dx: display.midX, dy: display.maxY - 30), in: app)
+        XCTAssertTrue(app.element("deck-trackpad").exists)
+        strip.waitForFrame("back at the top") { $0.width > $0.height && abs($0.midY - place.midY) < 30 }
+        app.press(.trackpad)
+        settle()
+        XCTAssertEqual(strip.frame, place)
+    }
+
+    /// Nor is a side kept for later that iOS's keyboard leaves no room for.
+    @MainActor
+    func testAKeyboardThatOpensDuringADragLeavesNoSideBehind() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = connect(extra: ["-MiniBookOpensDuringDrag", "keyboard", "-session.keyboard.pad", "system", "-session.keyboard.duo", "system"])
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        let strip = app.element("control-strip"), display = app.remoteDisplay.frame
+        try XCTSkipUnless(app.windowFrame.width > app.windowFrame.height && app.windowFrame.height < 420, "needs an iPhone on its side")
+        holdToolbar(at: CGVector(dx: app.windowFrame.midX, dy: 30), in: app)
+        app.press(.keyboard)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        settle()
+        XCTAssertGreaterThan(strip.frame.width, strip.frame.height)
+        holdToolbar(at: CGVector(dx: display.minX + 30, dy: display.midY), in: app)
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        app.press(.keyboard)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        settle()
+        XCTAssertGreaterThan(strip.frame.width, strip.frame.height, "\(strip.frame)")
+    }
+
+    /// Until what opens during the drag is there.
+    @MainActor
+    private func holdToolbar(at point: CGVector, in app: XCUIApplication) {
+        app.buttons["collapse-controls"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: XCUIApplication.toolbarHold, thenDragTo: app.coordinate(withNormalizedOffset: .zero).withOffset(point),
+                   withVelocity: .default, thenHoldForDuration: 7)
+    }
+
     /// A control that moves the toolbar takes the next touch where it was, for 400 milliseconds.
     private func settle() { Thread.sleep(forTimeInterval: 0.8) }
 
