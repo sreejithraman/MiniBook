@@ -112,7 +112,7 @@ final class CompactPagesTests: XCTestCase {
         let size = app.windowFrame.size
         try XCTSkipUnless(size.width < 492 && size.height > 800, "only on an iPhone held upright")
         app.terminate()
-        app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true, extra: .keyboardReach(230, in: size, bottom: 34))
+        app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true, extra: .keyboardReach(160, in: size, bottom: 34))
         app.buttons["more-menu"].waitToExist(30).waitForFrame("at rest") { !$0.isEmpty }
         app.press(.desktop)
         let button = app.buttons["full-page"].waitToExist()

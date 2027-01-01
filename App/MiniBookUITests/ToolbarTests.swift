@@ -154,7 +154,7 @@ final class ToolbarTests: XCTestCase {
         try XCTSkipUnless(size.width < 492 && size.height > 800, "only on an iPhone held upright")
         app.terminate()
         // Only the workspaces have a Full View, in a panel too low for them.
-        app = XCUIApplication.minibook(scenario: "omarchy", nudgesToolbar: true, extra: ["-toolbar.nudges", "0"] + .keyboardReach(230, in: size, bottom: 34))
+        app = XCUIApplication.minibook(scenario: "omarchy", nudgesToolbar: true, extra: ["-toolbar.nudges", "0"] + .keyboardReach(160, in: size, bottom: 34))
         let computer = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'computer-'")).firstMatch, keys = app.element("toolbar-key-strip"), panels = app.buttons["panels"]
         let full = app.buttons["full-page"], done = app.buttons["full-page-done"]
         func place(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate { app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y)) }

@@ -57,7 +57,7 @@ final class MacAppsTests: XCTestCase {
     /// In the row itself, for the app in front. Cancel is where the finger was.
     @MainActor
     func testQuitAsksFirst() {
-        let app = XCUIApplication.minibook(scenario: "mac-apps", autoConnect: true)
+        let app = XCUIApplication.minibook(scenario: "mac-apps", autoConnect: true, extra: ["-MiniBookQuestionStays"])
         app.press(.desktop)
         app.buttons["apps-show"].tapAtRest()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
@@ -82,9 +82,6 @@ final class MacAppsTests: XCTestCase {
         // The second of two quick taps is on Cancel.
         quit.doubleTap()
         XCTAssertTrue(question.waitForNonExistence(timeout: 3) && safari.exists)
-        // By itself after a while.
-        ask()
-        XCTAssertTrue(question.waitForNonExistence(timeout: 9))
         // Another app in front is another question.
         ask()
         mail.tap()
@@ -101,6 +98,18 @@ final class MacAppsTests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.5)
         app.buttons["quit-confirm"].tap()
         XCTAssertTrue(mail.waitForNonExistence(timeout: 10) && safari.exists)
+        app.expectRemoteDisplay(staysAt: "0 key presses")
+    }
+
+    @MainActor
+    func testTheQuitQuestionGoesByItself() {
+        let app = XCUIApplication.minibook(scenario: "mac-apps", autoConnect: true)
+        app.press(.desktop)
+        let quit = app.buttons["mac-apps-quit"].waitToExist(), question = app.staticTexts["quit-question"]
+        quit.tapAtRest()
+        question.waitToExist()
+        XCTAssertTrue(question.waitForNonExistence(timeout: 9))
+        XCTAssertTrue(quit.wait(for: \.isHittable, toEqual: true, timeout: 3))
         app.expectRemoteDisplay(staysAt: "0 key presses")
     }
 

@@ -29,6 +29,14 @@ struct MacAppsPage: View {
     fileprivate enum Focus { case quit, question }
 
     private static let spacing = CGFloat(WorkspaceMapLayout.rowSpacing)
+    /// Without an answer the question goes.
+    private static let questionTime: Duration = {
+        #if DEBUG
+        // For UI tests, which can take longer to read it.
+        if ProcessInfo.processInfo.arguments.contains("-MiniBookQuestionStays") { return .seconds(600) }
+        #endif
+        return .seconds(5)
+    }()
 
     init(session: SessionModel, cardsHeight: CGFloat) {
         self.session = session
@@ -260,7 +268,7 @@ struct MacAppsPage: View {
         .animation(reduceMotion ? .easeOut(duration: 0.18) : .snappy(duration: 0.26), value: question)
         .task(id: question) {
             guard question != nil, !isVoiceOverOn, !isSwitchControlOn else { return }
-            try? await Task.sleep(for: .seconds(5))
+            try? await Task.sleep(for: Self.questionTime)
             if !Task.isCancelled { session.cancelQuit() }
         }
         .onChange(of: question) { old, new in
