@@ -71,6 +71,8 @@
   to the panel you had open. The computer's name is at its top and opens the connection's details, with Disconnect beside it.
   Below are Zoom, Full Screen, Mute and the rest. Swipe up for more. What is already on the
   toolbar or at the top isn't repeated there. A dimmed button says why when you tap it.
+- **Function keys.** Tap or hold **fn** on MiniBook's keyboard, and its keys show what they send: F1 to F12 on the
+  number row, and home, end, page up and page down on the arrows.
 - **Fold like a laptop.** Type on the Mac keyboard and use the trackpad below the space bar.
   The toolbar is at the top of the lower half. Its first buttons switch between the keys, a larger trackpad and your apps. **More** has the lower
   half too, with Disconnect at its top. In **Settings → Mac Keyboard**, choose

@@ -185,9 +185,12 @@ import Testing
         let (model, layout, _) = try await macKeyboard()
         defer { model.disconnect() }
         let doNotDisturb = try #require(layout.keyboard.key(withID: "f6"))
-        #expect(model.deckAccessibilityName(for: doNotDisturb) == "Do Not Disturb")
+        let plain = try #require(layout.keyboard.key(withID: "f7"))
+        #expect(model.deckAccessibilityName(for: doNotDisturb) == "Do Not Disturb" && !model.isInFunctionLayer(doNotDisturb))
         model.tapModifier(.function)
         #expect(model.deckAccessibilityName(for: doNotDisturb) == "F6")
+        // It looks changed, and one that sends the same as ever does not.
+        #expect(model.isInFunctionLayer(doNotDisturb) && !model.isInFunctionLayer(plain))
         model.tapModifier(.function)
         #expect(model.uiState.modifiers.activeModifiers.contains(.function), "locked")
         #expect(model.deckAccessibilityName(for: doNotDisturb) == "F6")

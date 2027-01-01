@@ -92,6 +92,9 @@ made from the section for its version, so write entries as plain text for tester
   brightness, Dictation and Do Not Disturb keys are now also in Shortcuts, the last button of the toolbar's
   keys, under F1–F12, and in More → All Shortcuts. To try it: turn on Show Apps, open the keyboard, then turn
   the device.
+- While fn is on, the keys of MiniBook's keyboard now show what they'll send: F1 to F12 on the number row, home, end,
+  pg up and pg dn on the arrows, forward delete and enter. They light up like fn itself and go back when fn goes off.
+  Omarchy and a Duo folded like a laptop have this too. To try it: open MiniBook's keyboard, tap fn, then tap 1 for F1.
 - The first time you open the keyboard on iPad or an open iPhone Duo, a small switch beside the toolbar lets you choose
   MiniBook's keyboard or iOS's. Tap Done to put it away. You can change your choice later by holding the keyboard button.
 - With the trackpad beside the desktop, drag its edge to give it from just enough for its buttons up to half of the room.

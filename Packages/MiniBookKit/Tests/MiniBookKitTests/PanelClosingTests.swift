@@ -133,6 +133,19 @@ import Testing
         #expect(model.uiState.deckPressedKeys.isEmpty)
     }
 
+    /// The keys say what they send with fn only as long as it is held.
+    @Test func theFunctionLabelsGoWithTheViewFnIsHeldOn() async throws {
+        let (model, layout, _) = try await keyboard()
+        defer { model.disconnect() }
+        #expect(!model.showsFunctionLayer)
+        touch(model, .began, try key("function", in: layout), at: 1)
+        #expect(model.showsFunctionLayer)
+        model.deckWentAway(with: [1])
+        #expect(!model.showsFunctionLayer)
+        try await wait()
+        #expect(!model.showsFunctionLayer)
+    }
+
     /// What was let go of as the keyboard closed is not let go of again.
     @Test func aKeyGoesUpOnce() async throws {
         let (model, layout, session) = try await keyboard()

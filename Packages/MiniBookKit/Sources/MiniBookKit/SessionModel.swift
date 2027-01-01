@@ -4787,8 +4787,25 @@ public final class SessionModel: Identifiable {
         if notifyingRemote { send(shortcut.keyUp + shortcut.modifiersUp) }
     }
 
-    /// Match the modifiers used for an on-screen key event, including hardware Shift and Caps Lock.
+    /// The key that `key` sends in place of itself while fn is on.
+    private func functionLayerKey(for key: MacKeyboardLayout.Key) -> KeyCode? {
+        showsFunctionLayer ? KeyTranslator.functionLayerKey(for: key.key) : nil
+    }
+
+    /// The keys show what they send with fn. Also while a finger on fn may still be a tap: a key tapped under it goes with fn, and
+    /// after a tap fn is on.
+    public var showsFunctionLayer: Bool {
+        isFunctionOn || uiState.deckPressedKeys.contains("function") || isToolbarKeyPressed(.function)
+    }
+
+    /// fn is on and turns the key into another, which its legend and name then are.
+    public func isInFunctionLayer(_ key: MacKeyboardLayout.Key) -> Bool {
+        if case .system = key.role { showsFunctionLayer } else { functionLayerKey(for: key) != nil }
+    }
+
+    /// Match the modifiers used for an on-screen key event, including fn and hardware Shift and Caps Lock.
     public func deckLegend(for key: MacKeyboardLayout.Key) -> String {
+        if let sent = functionLayerKey(for: key) { return SessionCommand.legend(for: sent) }
         guard let shifted = key.shiftedLabel else { return key.label }
         let held = keyboard.modifiers
         let capitalized = held.contains(.capsLock) && key.label.first?.isLetter == true
@@ -4798,10 +4815,10 @@ public final class SessionModel: Identifiable {
     /// fn is latched or held, on screen or on a hardware keyboard, so the top row sends its F-keys.
     public var isFunctionOn: Bool { keyboard.modifiers.contains(.function) }
 
-    /// What assistive technologies call a deck key: a top-row key is its F-key while fn is in
-    /// effect, because that is what it then sends.
+    /// What assistive technologies call a deck key: what it sends while fn is in effect, such as a top-row key's F-key.
     public func deckAccessibilityName(for key: MacKeyboardLayout.Key) -> String {
-        if case .system = key.role, isFunctionOn { return key.label }
+        if let sent = functionLayerKey(for: key) { return SessionCommand.name(of: sent) }
+        if case .system = key.role, showsFunctionLayer { return key.label }
         return key.accessibilityName
     }
 

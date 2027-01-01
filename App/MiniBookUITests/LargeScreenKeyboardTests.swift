@@ -215,6 +215,21 @@ final class LargeScreenKeyboardTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: " 3 key presses"))
     }
 
+    /// The key is called what it sends, until fn is used up.
+    @MainActor
+    func testFnNamesTheKeysByWhatTheySend() throws {
+        let app = try launch()
+        app.press(.keyboard)
+        let digit = app.element("mac-key-digit1").waitToExist()
+        XCTAssertEqual(digit.label, "1")
+        app.element("modifier-function").tap()
+        XCTAssertTrue(digit.wait(for: \.label, toEqual: "F1", timeout: 5))
+        XCTAssertEqual(app.element("mac-key-upArrow").label, "Page Up")
+        digit.tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 1 key presses"))
+        XCTAssertTrue(digit.wait(for: \.label, toEqual: "1", timeout: 5))
+    }
+
     /// The first keyboard has a switch beside the toolbar. It changes the keyboard where it is, sends nothing to the
     /// computer and moves nothing. Closed without Done it comes back once.
     @MainActor

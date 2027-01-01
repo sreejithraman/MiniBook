@@ -448,6 +448,11 @@ public enum SessionCommand: Sendable, Hashable {
         return symbol == "?" ? label(for: key)?.cap ?? symbol : symbol
     }
 
+    /// On a key cap of the Mac keyboard. Forward delete is a symbol there, as delete is.
+    static func legend(for key: KeyCode) -> String { key == .deleteForward ? key.shortcutSymbol : label(for: key)?.cap ?? "" }
+
+    static func name(of key: KeyCode) -> String { label(for: key)?.name ?? "" }
+
     private static func label(for key: KeyCode) -> KeyLabel? {
         if let label = keys[key] { return label }
         guard let character = KeyTranslator.character(for: key, shift: false) else { return nil }

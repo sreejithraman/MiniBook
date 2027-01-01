@@ -17,6 +17,7 @@ struct MacKeyboardView: View {
     let layout: DeckLayout
     private var settings = LaptopKeyboardSettings()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.sessionAccent) private var accent
 
     private struct Feedback: Equatable {
         let haptics: Bool
@@ -60,6 +61,9 @@ struct MacKeyboardView: View {
         let centre = min(layout.keys.maxX - width / 2, max(layout.keys.x + width / 2, placed.frame.midX))
         return Text(session.deckLegend(for: placed.key))
             .font(.system(size: 32, weight: .medium, design: .rounded))
+            .minimumScaleFactor(0.5)
+            .lineLimit(1)
+            .padding(.horizontal, 4)
             .foregroundStyle(.primary)
             .frame(width: width, height: 56)
             // It floats over the keys, as the toolbar does over the picture.
@@ -84,8 +88,9 @@ struct MacKeyboardView: View {
         } else if case .modifier(let modifier) = key.role {
             ModifierKeyCap(session: session, modifier: modifier, pressed: pressed, deckKey: key)
         } else {
+            let isInFunctionLayer = session.isInFunctionLayer(key)
             KeyCap(
-                tone: key.role == .character ? .character : .control,
+                tone: isInFunctionLayer ? .active : key.role == .character ? .character : .control,
                 accessibilityName: session.deckAccessibilityName(for: key),
                 pressed: pressed,
                 press: {
@@ -95,15 +100,22 @@ struct MacKeyboardView: View {
             ) {
                 if case .system(let system) = key.role {
                     SystemKeyLegend(systemImage: system.systemImage, functionLabel: key.label,
-                                    isFunction: session.isFunctionOn)
+                                    isFunction: isInFunctionLayer)
                 } else {
                     // Dimmed, a lone symbol such as delete's needs more size than a word such as esc.
-                    let isSymbol = key.label.count == 1
-                    Text(session.deckLegend(for: key))
-                        .font(.system(key.role == .character ? .title3 : isSymbol ? .body : .footnote, design: .rounded))
+                    let legend = session.deckLegend(for: key), isSymbol = legend.count == 1
+                    Text(legend)
+                        .font(.system(key.role == .character ? isInFunctionLayer ? .callout : .title3 : isSymbol ? .body : .footnote, design: .rounded)
+                            .weight(isInFunctionLayer ? .medium : .regular))
                         .minimumScaleFactor(0.4)
                         .lineLimit(1)
                         .padding(.horizontal, 2)
+                }
+            }
+            // Not by the colour alone.
+            .overlay {
+                if isInFunctionLayer {
+                    RoundedRectangle(cornerRadius: KeyTone.cornerRadius).strokeBorder(accent.glyph.opacity(0.6), lineWidth: 1).allowsHitTesting(false)
                 }
             }
             .accessibilityIdentifier("mac-key-\(key.id)")
