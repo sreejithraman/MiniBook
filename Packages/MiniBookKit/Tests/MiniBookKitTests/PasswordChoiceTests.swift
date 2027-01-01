@@ -413,16 +413,164 @@ import Testing
         try await open(rig)
         switch changed {
         case "another app": rig.mac?.change { $0.front = "com.apple.mail" }
-        case "a field": rig.session.simulateNotice(.remoteSecureInput(true))
+        case "a field":
+            let before = model.secureInputNotices
+            rig.session.simulateNotice(.remoteSecureInput(true))
+            try await waitUntil { model.secureInputNotices > before }
         case "lock":
             rig.mac?.change { $0.isLocked = true }
             rig.session.simulateNotice(.remoteScreenLocked(true))
+            try await waitUntil { model.isRemoteScreenLocked }
         default: break
         }
-        try await Task.sleep(for: .milliseconds(200))
         try await submitted(rig)
         #expect(rig.typed == (changed == "nothing" ? "another" : "") && rig.returns == 0)
         #expect(model.banner?.title == (changed == "nothing" ? nil : "Password Not Typed"))
+    }
+
+    // MARK: Events in order
+
+    /// Returns once the notice has arrived, without giving up the thread it is called on.
+    nonisolated private static func send(_ notice: SessionNotice, from session: SimulatedSession, to arrived: ArrivedEvents) {
+        session.simulateNotice(notice)
+        let start = ContinuousClock.now
+        while arrived.count == 0, ContinuousClock.now - start < .seconds(5) {}
+    }
+
+    /// The event is collected but not handled yet.
+    @Test(arguments: [SessionNotice.remoteScreenLocked(true), .remoteSecureInput(true)], [false, true])
+    func anEntryUsesCurrentState(notice: SessionNotice, ssh: Bool) async throws {
+        let rig = try await rig(ssh: ssh, asks: nil), model = rig.model
+        defer { model.disconnect() }
+        try await open(rig)
+        let arrived = try #require(model.arrivedEvents)
+        try await waitUntil { arrived.count == 0 }
+        Self.send(notice, from: rig.session, to: arrived)
+        #expect(arrived.count > 0 && !model.isRemoteScreenLocked)
+        model.submitPasswordEntry("another")
+        #expect(arrived.count == 0 && model.banner?.title == "Password Not Typed")
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(rig.typed.isEmpty && rig.returns == 0)
+    }
+
+    /// Each way to enter a password, with an event collected during the last look.
+    @Test(arguments: [
+        ("entry", nil, .remoteSecureInput(true)), ("entry", nil, .remoteScreenLocked(true)),
+        ("entry", .remoteSecureInput(true), .remoteSecureInput(false)),
+        ("offer", .remoteSecureInput(true), .remoteSecureInput(false)), ("offer", .remoteSecureInput(true), .remoteScreenLocked(true)),
+        ("menu", nil, .remoteSecureInput(true)), ("menu", nil, .remoteScreenLocked(true)),
+        ("menu", .remoteSecureInput(true), .remoteSecureInput(false)),
+    ] as [(String, SessionNotice?, SessionNotice)], [false, true])
+    func passwordStepsUseCurrentState(_ way: (from: String, asks: SessionNotice?, notice: SessionNotice), ssh: Bool) async throws {
+        let rig = try await rig(ssh: ssh, asks: way.asks), model = rig.model, session = rig.session
+        defer { model.disconnect() }
+        if way.asks == nil { rig.mac?.change { $0.asksForPassword = false } }
+        switch way.from {
+        case "entry": try await open(rig)
+        case "menu" where way.asks == nil: try await asked(rig)
+        default: break
+        }
+        let arrived = try #require(model.arrivedEvents)
+        try await waitUntil { arrived.count == 0 }
+        model.leavesEventsWaiting = true
+        let isSent = Mutex(false)
+        if ssh {
+            // With the Mac's last answer, which is from before.
+            rig.line.onAsk.withLock {
+                $0 = { command in
+                    guard command == MacCommand.consoleAndLook.commandLine, !isSent.withLock({ $0 }) else { return }
+                    isSent.withLock { $0 = true }
+                    Self.send(way.notice, from: session, to: arrived)
+                }
+            }
+        } else {
+            isSent.withLock { $0 = true }
+            Self.send(way.notice, from: session, to: arrived)
+        }
+        switch way.from {
+        case "entry": model.submitPasswordEntry("another")
+        case "offer": model.answerUnlockOffer()
+        default: if way.asks == nil { model.answerLoginPasswordQuestion(types: true) } else { model.pasteLoginPassword() }
+        }
+        try await waitUntil { isSent.withLock { $0 } && !model.isAnsweringUnlockOffer && !model.isWaitingToTypePassword }
+        #expect(arrived.count == 0 && rig.typed.isEmpty && rig.returns == 0)
+        #expect(model.banner?.title == "Password Not Typed" || model.uiState.passwordEntryStop == .fieldClosed)
+    }
+
+    /// Without SSH, a lock screen that has gone, or whose field has.
+    @Test(arguments: [SessionNotice.remoteScreenLocked(false), .remoteSecureInput(false)])
+    func unlockUsesCurrentState(notice: SessionNotice) async throws {
+        let rig = try await rig(ssh: false, asks: .remoteScreenLocked(true)), model = rig.model
+        defer { model.disconnect() }
+        let arrived = try #require(model.arrivedEvents)
+        model.leavesEventsWaiting = true
+        Self.send(notice, from: rig.session, to: arrived)
+        model.answerUnlockOffer()
+        try await waitUntil { !model.isAnsweringUnlockOffer }
+        #expect(arrived.count == 0 && rig.typed.isEmpty && model.banner?.title == "Password Not Typed")
+    }
+
+    /// A field that the Mac says closed must be found open as often as before, from then on.
+    @Test func looksAtALockScreenStartAgainAfterANotice() async throws {
+        let rig = try await rig(ssh: true, asks: .remoteScreenLocked(true)), model = rig.model, session = rig.session
+        defer { model.disconnect() }
+        let arrived = try #require(model.arrivedEvents)
+        try await waitUntil { arrived.count == 0 }
+        model.leavesEventsWaiting = true
+        let looks = Mutex(0), isTapped = Mutex(false), last = SessionModel.looksAtOpenField + 1
+        rig.line.onAsk.withLock {
+            $0 = { command in
+                guard command == MacCommand.console.commandLine, isTapped.withLock({ $0 }),
+                      !session.receivedInput.contains(where: { if case .text = $0 { true } else { false } }) else { return }
+                let look = looks.withLock { $0 += 1; return $0 }
+                if look == last { Self.send(.remoteSecureInput(false), from: session, to: arrived) }
+            }
+        }
+        isTapped.withLock { $0 = true }
+        model.answerUnlockOffer()
+        try await waitUntil { !rig.typed.isEmpty }
+        #expect(rig.typed == "demo" && looks.withLock { $0 } >= last + SessionModel.looksAtOpenField)
+    }
+
+    @Test func eventsAreHandledInOrderAndOnce() async throws {
+        let rig = try await rig(ssh: false, asks: nil), model = rig.model
+        defer { model.disconnect() }
+        try await open(rig)
+        let arrived = try #require(model.arrivedEvents), before = model.secureInputNotices
+        try await waitUntil { arrived.count == 0 }
+        model.leavesEventsWaiting = true
+        for isOn in [true, false, true] {
+            rig.session.simulateNotice(.remoteScreenLocked(isOn))
+            rig.session.simulateNotice(.remoteSecureInput(isOn))
+        }
+        try await waitUntil { arrived.count == 6 }
+        #expect(model.secureInputNotices == before && !model.isRemoteScreenLocked)
+        model.submitPasswordEntry("another")
+        #expect(model.isRemoteScreenLocked && model.secureInputNotices == before + 3 && arrived.count == 0)
+        model.leavesEventsWaiting = false
+        rig.session.simulateNotice(.remoteScreenLocked(false))
+        try await waitUntil { !model.isRemoteScreenLocked }
+        #expect(model.secureInputNotices == before + 3 && rig.typed.isEmpty)
+    }
+
+    /// The end of the connection is among what has arrived, and more after it.
+    @Test func whatIsLeftOfAConnectionNeverReachesTheNext() async throws {
+        let rig = try await rig(ssh: false, asks: nil), model = rig.model
+        defer { model.disconnect() }
+        try await open(rig)
+        let arrived = try #require(model.arrivedEvents)
+        try await waitUntil { arrived.count == 0 }
+        model.leavesEventsWaiting = true
+        rig.session.simulateDisconnect(.connectionLost(detail: ""))
+        try await waitUntil { arrived.count > 0 }
+        arrived.append(.notice(.remoteScreenLocked(true)))
+        model.submitPasswordEntry("another")
+        #expect(model.phase != .connected && model.arrivedEvents == nil && arrived.count > 0)
+        model.leavesEventsWaiting = false
+        try await waitUntil { rig.fixture.backend.sessions.count == 2 && model.acceptsInput }
+        try await settle()
+        #expect(!model.isRemoteScreenLocked && model.arrivedEvents !== arrived)
+        #expect(rig.typed.isEmpty && !rig.fixture.backend.sessions[1].receivedInput.contains(.text("another")))
     }
 
     // MARK: Asking first

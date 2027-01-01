@@ -194,7 +194,7 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var lastSecureInput: Bool?
     /// Screen Sharing and SSH can report the same transition at different times.
     @ObservationIgnored private var lastLock = false
-    @ObservationIgnored private var secureInputNotices = 0
+    @ObservationIgnored private(set) var secureInputNotices = 0
     /// How often the Mac said something that may mean that somebody unlocked it.
     @ObservationIgnored private var lockedScreenChanges = 0
     /// How many times a computer that is asked all the time gave another answer than that its lock screen asks for
@@ -387,6 +387,10 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var tunnel: (any SSHSessionHandle)?
     @ObservationIgnored private var connectTask: Task<Void, Never>?
     @ObservationIgnored private var sessionTasks: [Task<Void, Never>] = []
+    /// Events collected from ``session`` and not handled yet.
+    @ObservationIgnored private(set) var arrivedEvents: ArrivedEvents?
+    /// For tests: collected events wait until something handles them.
+    @ObservationIgnored var leavesEventsWaiting = false
     @ObservationIgnored private var bannerTask: Task<Void, Never>?
     /// A notice that only informs, while one that comes first is up, and until when it is still news.
     @ObservationIgnored private var waitingBanner: (banner: SessionBanner, until: Double)?
@@ -1228,10 +1232,16 @@ public final class SessionModel: Identifiable {
         }
 
         let token = attempt
-        sessionTasks.append(Task { [weak self] in
+        let arrived = ArrivedEvents(attempt: token)
+        arrivedEvents = arrived
+        sessionTasks.append(Task.detached(priority: .userInitiated) { [weak self, weak arrived] in
             for await event in events {
-                guard let self, self.attempt == token else { return }
-                self.handle(event)
+                guard let arrived else { return }
+                arrived.append(event)
+                Task { @MainActor [weak self] in
+                    guard let self, !self.leavesEventsWaiting else { return }
+                    self.handleArrivedEvents()
+                }
             }
         })
         if let displayWake = outcome.displayWake {
@@ -1310,6 +1320,11 @@ public final class SessionModel: Identifiable {
             requestedHDR = Array(repeating: session.info.mode == .highPerformance && wantsHDRAtConnect, count: virtualDisplays)
             displaysChangedScreens()
         }
+    }
+
+    /// Handles the events collected so far, in order.
+    private func handleArrivedEvents() {
+        while let arrivedEvents, arrivedEvents.attempt == attempt, let event = arrivedEvents.next() { handle(event) }
     }
 
     private func handle(_ event: SessionEvent) {
@@ -1453,6 +1468,7 @@ public final class SessionModel: Identifiable {
         }
         for task in sessionTasks { task.cancel() }
         sessionTasks.removeAll()
+        arrivedEvents = nil
         sizerTask?.cancel()
         sizerTask = nil
         // A request still waiting must not hold up the next session's.
@@ -3316,6 +3332,7 @@ public final class SessionModel: Identifiable {
     /// What the password field holds is sent: typed at the remote machine, and the field goes. One entered for a
     /// request of the remote machine is typed only if that is still there, and Return is never pressed.
     public func submitPasswordEntry(_ password: String) {
+        handleArrivedEvents()
         guard uiState.isPasswordEntryPresented, uiState.passwordEntryStop == nil else { return }
         let target = entryTarget
         entryTarget = nil
@@ -3357,6 +3374,7 @@ public final class SessionModel: Identifiable {
             } else if isReady {
                 isReady = await self.appsField(for: user, asAt: target.place?.value, turn: turn).isTheSame
             }
+            self.handleArrivedEvents()
             // Whoever did something else there meanwhile has moved on.
             guard self.loginPasswordTurn == turn, self.acceptsInput, !self.isInBackground else { return }
             self.endLoginPassword(turn)
@@ -5104,6 +5122,7 @@ public final class SessionModel: Identifiable {
     private func readyLockScreen(as user: String, for turn: PasswordTurn) async -> MacConsole.Answer? {
         var changes = lockedScreenChanges
         var console = await macDesk.console(for: user, within: Self.lockPatience)
+        handleArrivedEvents()
         guard loginPasswordTurn == turn else { return nil }
         // What the Mac said meanwhile is newer than its answer.
         if let console, lockedScreenChanges == changes { noteLock(console.lock.isLocked) }
@@ -5114,6 +5133,7 @@ public final class SessionModel: Identifiable {
             try? await dependencies.clock.sleep(for: Self.fieldInterval)
             guard loginPasswordTurn == turn else { return nil }
             console = await macDesk.console(for: user, within: Self.lockPatience)
+            handleArrivedEvents()
             guard loginPasswordTurn == turn else { return nil }
             if let console, lockedScreenChanges == changes { noteLock(console.lock.isLocked) }
             guard console?.lock.isLocked == true else { return console }
@@ -5135,6 +5155,7 @@ public final class SessionModel: Identifiable {
         var notices = secureInputNotices, quiet = 0
         for _ in 0..<Self.mostLooksAtField {
             try? await dependencies.clock.sleep(for: Self.fieldInterval)
+            handleArrivedEvents()
             guard loginPasswordTurn == turn else { return false }
             quiet = secureInputNotices == notices && session?.isTakingInput == true ? quiet + 1 : 0
             notices = secureInputNotices
@@ -5236,6 +5257,10 @@ public final class SessionModel: Identifiable {
             } else {
                 asks = await self.readyLockScreenUnasked(for: turn)
             }
+            let before = self.lockedScreenChanges
+            self.handleArrivedEvents()
+            // Newer than the computer's answer.
+            if self.lockedScreenChanges != before { hasSaidSo = false }
             // Meanwhile the person may have left MiniBook or typed it in another way.
             guard self.loginPasswordTurn == turn, self.acceptsInput, !self.isInBackground, !self.isPasswordRequestAnswered || isForAnother else { return }
             if offered == .passwordField, asks != true || !self.isStillAsked(target) {
@@ -5288,6 +5313,7 @@ public final class SessionModel: Identifiable {
         isWaitingToTypePassword = true
         let asked = dependencies.clock.uptime
         let lock = await lockNow(as: user, onHyprland: onHyprland)
+        handleArrivedEvents()
         // It says how things were when it was given. One that comes late still tells whether to ask for Return.
         let isRecent = dependencies.clock.uptime - asked <= Self.returnPatience
         let isCalledOff = loginPasswordTurn != turn
@@ -5599,6 +5625,10 @@ public final class SessionModel: Identifiable {
             } else {
                 _ = await self.readyLockScreenUnasked(for: turn)
             }
+            let before = self.lockedScreenChanges
+            self.handleArrivedEvents()
+            // Newer than the Mac's answer.
+            if self.lockedScreenChanges != before { hasSaidSo = false }
             guard self.loginPasswordTurn == turn, self.acceptsInput, !self.isInBackground, !self.isPasteOnItsWay else { return }
             self.endLoginPassword(turn)
             // Typed whatever the answer, since the person chose where, unless something known has changed since then.
