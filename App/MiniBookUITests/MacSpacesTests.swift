@@ -20,14 +20,27 @@ final class MacSpacesTests: XCTestCase {
         try XCTSkipUnless(Self.hasSpaces)
         let app = openSpaces("mac-apps")
         let first = app.buttons["space-1"], third = app.buttons["space-3"]
+        let map = app.scrollViews.containing(.button, identifier: "space-1").firstMatch
+        func reveal(_ card: XCUIElement) {
+            let visible = map.frame.insetBy(dx: -1, dy: -1)
+            func isWhole(_ frame: CGRect) -> Bool { !frame.isEmpty && visible.contains(frame) }
+            for _ in 0..<4 {
+                let frame = card.frame
+                if isWhole(frame) { break }
+                if frame.midX > visible.midX { map.swipeLeft(velocity: .slow) } else { map.swipeRight(velocity: .slow) }
+            }
+            card.waitForFrame("fully visible in \(visible)", where: isWhole)
+        }
         XCTAssertTrue(first.isSelected)
         XCTAssertEqual(app.buttons["space-2"].label, "Music")
+        reveal(third)
         tapFoot(of: third)
         // Control, and an arrow for each of two Spaces.
         XCTAssertTrue(app.waitForRemoteDisplay(containing: " 3 key presses"), "\(app.remoteDisplay.value ?? "")")
         XCTAssertTrue(third.wait(for: \.isSelected, toEqual: true, timeout: 10) && !first.isSelected)
 
         // Mail is only there, so the Mac goes to it by itself.
+        reveal(first)
         pick("com.apple.mail", window: "window-12", on: first, in: app)
         XCTAssertTrue(first.wait(for: \.isSelected, toEqual: true, timeout: 10))
         app.expectRemoteDisplay(staysAt: " 3 key presses")
