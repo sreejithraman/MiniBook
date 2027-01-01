@@ -180,6 +180,39 @@ private func propose(_ width: Double, _ height: Double, at deviceScale: Double, 
         }
     }
 
+    @Test(arguments: [true, false])
+    func fittingAroundTheToolbarKeepsThePictureSharp(retina: Bool) throws {
+        // Screen, device scale, then the space with a bottom and a side toolbar.
+        let screens: [(Double, Double, Double, [(Double, Double)])] = [
+            (402, 874, 3, [(402, 664), (334, 724)]),
+            (874, 402, 3, [(750, 244), (682, 304)]),
+            (1032, 1376, 2, [(1032, 1210), (964, 1270)]),
+            (1376, 1032, 2, [(1376, 866), (1308, 926)]),
+            (420, 900, 2, [(420, 832), (352, 900)]),
+            (466, 678, 3, [(382, 530), (382, 590)]),
+            (669, 951, 3, [(669, 775), (601, 835)]),
+            (951, 669, 3, [(867, 521), (867, 581)]),
+        ]
+        for (width, height, scale, panes) in screens {
+            let screen = ViewSize(width: width, height: height)
+            let before = try propose(width, height, at: scale, retina: retina).request
+            for (paneWidth, paneHeight) in panes {
+                let pane = ViewSize(width: paneWidth, height: paneHeight)
+                let request = try #require(VirtualDisplaySizer.proposal(forPane: pane, deviceScale: scale, limits: macLimits,
+                                                                         prefersRetina: retina, screen: screen)).request
+                func density(_ display: VirtualDisplayRequest) -> Double {
+                    max(Double(display.pointSize.width) / pane.width, Double(display.pointSize.height) / pane.height) * Double(display.scale)
+                }
+                let pixels = density(request)
+                let w = request.pointSize.width * request.scale, h = request.pointSize.height * request.scale
+                #expect(w <= 3840 && h <= 2160)
+                #expect(retina || request.scale == 1)
+                #expect(pane.width - Double(w) / pixels < 2 && pane.height - Double(h) / pixels < 2)
+                #expect(pixels >= min(scale, density(before)) - 0.01, "\(pane)")
+            }
+        }
+    }
+
     @Test func aStormOfResizesYieldsOneProposal() throws {
         var sizer = VirtualDisplaySizer(limits: roomyLimits)
         #expect(sizer.nextDeadline == nil)

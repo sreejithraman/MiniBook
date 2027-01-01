@@ -74,6 +74,50 @@ final class SessionFlowTests: XCTestCase {
         app.buttons["computer-Studio Mac"].waitToExist()
     }
 
+    @MainActor
+    func testFitThisDeviceFillsTheSpaceAboveAndBesideTheToolbar() throws {
+        let app = XCUIApplication.minibook(scenario: "fit-to-device", autoConnect: true)
+        let strip = app.element("control-strip").waitToExist()
+        let screen = app.remoteDisplay.waitToExist().frame
+        try XCTSkipIf(screen.width > screen.height || strip.frame.height > strip.frame.width, "Needs an upright screen with the toolbar below.")
+        app.expectRemoteDisplay(staysAt: ", display requests 0")
+        let picture = app.element("remote-picture").frameAtRest()
+        XCTAssertEqual(picture.minX, screen.minX, accuracy: 3)
+        XCTAssertEqual(picture.maxX, screen.maxX, accuracy: 3)
+        XCTAssertEqual(picture.maxY, strip.frame.minY - 8, accuracy: 3)
+
+        app.moveToolbar(to: .left)
+        let left = strip.frame.maxX + 8
+        app.element("remote-picture").waitForFrame("beside the toolbar") {
+            abs($0.minX - left) <= 3 && abs($0.maxX - screen.maxX) <= 3 && $0.height > picture.height + 50
+        }
+        app.expectRemoteDisplay(staysAt: ", display requests 1")
+    }
+
+    @MainActor
+    func testEachTurnResizesOnceWithTheKeyboardOpenOrInFullScreen() throws {
+        let app = XCUIApplication.minibook(scenario: "fit-to-device", autoConnect: true)
+        let screen = app.remoteDisplay.waitToExist().frame
+        try XCTSkipUnless(screen.width < screen.height, "Starts upright.")
+        app.press(.keyboard)
+        XCTAssertTrue(app.wait(5) { app.isOpen(.keyboard) })
+        app.expectRemoteDisplay(staysAt: ", display requests 0")
+        XCTAssertTrue(app.turnToLandscape())
+        app.expectRemoteDisplay(staysAt: ", display requests 1")
+        app.press(.keyboard)
+        XCTAssertTrue(app.wait(5) { !app.isOpen(.keyboard) })
+        app.expectRemoteDisplay(staysAt: ", display requests 1")
+
+        if app.enterFullScreen(ifOffered: true) {
+            app.expectRemoteDisplay(staysAt: ", display requests 1")
+            XCUIDevice.shared.orientation = .portrait
+            XCTAssertTrue(app.wait(10) { app.windowFrame.height > app.windowFrame.width })
+            app.expectRemoteDisplay(staysAt: ", display requests 2")
+            app.exitFullScreen()
+            app.expectRemoteDisplay(staysAt: ", display requests 2")
+        }
+    }
+
     /// A display fitted to an HDR screen is HDR, and the connection details say so beside its size.
     @MainActor
     func testTheConnectionDetailsSayHDROnlyWhileADisplayIsHDR() {

@@ -325,7 +325,7 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
             let mode = session.uiState.inputMode == .touch ? "touch mode" : "trackpad mode"
             let display = session.selectedDisplay.map { "display \($0.pixelSize.width)×\($0.pixelSize.height)" } ?? "no display"
             let path = desktopPath.map { ", \(keyboardReloads) reloads\($0.summary(in: window))" } ?? ""
-            return "\(status), \(mode), zoom \(zoom) %, \(display), \(session.inputTally.summary), \(session.inputTally.deletes) deletes, \(session.clipboard.sendCount) clipboard sends, \(isFirstResponder ? "has keyboard focus" : "no keyboard focus")\(path)"
+            return "\(status), \(mode), zoom \(zoom) %, \(display), \(session.inputTally.summary), \(session.inputTally.deletes) deletes, \(session.clipboard.sendCount) clipboard sends, \(isFirstResponder ? "has keyboard focus" : "no keyboard focus"), display requests \(session.displayRequestSerial)\(path)"
         }
         set {}
     }

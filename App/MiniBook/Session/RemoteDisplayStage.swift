@@ -13,6 +13,7 @@ import MiniBookKit
 /// the expanded toolbar. A collapsed handle floats over the desktop.
 struct RemoteDisplayStage: View {
     let session: SessionModel
+    let titleTop: CGFloat?
     @Environment(\.displayScale) private var displayScale
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.launchOptions) private var launchOptions
@@ -38,14 +39,7 @@ struct RemoteDisplayStage: View {
     private var ignoredRegions: SafeAreaRegions { isDocked ? .container : .all }
     private var ignoredEdges: Edge.Set { isDocked ? [.top, .horizontal] : .all }
 
-    private func stageInsets(_ proxy: GeometryProxy) -> EdgeInsets {
-        var insets = proxy.safeAreaInsets
-        if isDocked { insets.bottom = 0 }
-        return insets
-    }
-
-    /// What the desktop keeps free of. Only the fitted picture makes room for controls: moving the toolbar must never resize
-    /// the remote computer's display or change the stage coordinates during a drag.
+    /// What the picture keeps clear of locally, including temporary controls.
     private func pictureInsets(size: CGSize, safe: ViewInsets, layout: SessionLayout) -> ViewInsets {
         let ui = session.uiState
         guard !isDocked else { return safe }
@@ -107,14 +101,8 @@ struct RemoteDisplayStage: View {
 
     private func stage(barEdge: HorizontalEdge?) -> some View {
         GeometryReader { proxy in
-            let insets = stageInsets(proxy)
-            let size = CGSize(
-                width: proxy.size.width + insets.leading + insets.trailing,
-                height: proxy.size.height + insets.top + insets.bottom
-            )
-            let isLeftToRight = layoutDirection == .leftToRight
-            let safe = ViewInsets(insets, layoutDirection: layoutDirection)
-            let layout = ScreenArrangement(of: session, size: size, safe: safe, fold: fold, isLeftToRight: isLeftToRight).layout
+            let stage = StageMeasurement(proxy, session: session, direction: layoutDirection, fold: fold, titleTop: titleTop)
+            let size = stage.size, insets = stage.insets, safe = stage.safe, layout = stage.layout
             let picture = pictureInsets(size: size, safe: safe, layout: layout)
             // Words and buttons keep to the desktop's part of the screen, clear of the fold, the panel and the pill.
             let clearance = clearance(of: picture, safe: safe, layout: layout)
@@ -245,7 +233,7 @@ struct RemoteDisplayStage: View {
             }
             .background {
                 // The renderer draws the desktop where it is told to, so each step of the way is told.
-                StageLayout(session: session, size: size, scale: displayScale, goal: picture, insets: picture)
+                StageLayout(session: session, stage: stage, scale: displayScale, goal: picture, insets: picture)
                     .animation(reduceMotion || session.uiState.isSidePanelDragged ? nil : .controls(), value: picture)
                     // Turned or opened, it is another stage, and the one before has no more to say.
                     .id(size)
@@ -258,10 +246,33 @@ struct RemoteDisplayStage: View {
     }
 }
 
+/// The same space is measured while connecting and while showing the desktop.
+@MainActor
+private struct StageMeasurement {
+    let size: CGSize
+    let insets: EdgeInsets
+    let safe: ViewInsets
+    let layout: SessionLayout
+    let panel: SessionModel.StagePanel
+    let panes: (size: CGSize, alternatives: [CGSize])?
+
+    init(_ proxy: GeometryProxy, session: SessionModel, direction: LayoutDirection, fold: FoldContext, titleTop: CGFloat? = nil) {
+        var margins = proxy.safeAreaInsets
+        if fold.pose == .docked { margins.bottom = 0 }
+        insets = margins
+        safe = ViewInsets(margins, layoutDirection: direction)
+        size = CGSize(width: proxy.size.width + safe.left + safe.right, height: proxy.size.height + safe.top + safe.bottom)
+        let arrangement = ScreenArrangement(of: session, size: size, safe: safe, fold: fold, isLeftToRight: direction == .leftToRight)
+        layout = arrangement.layout
+        panel = session.stagePanel
+        panes = fold.pose == .docked ? nil : arrangement.displayPanes(titleTop: titleTop)
+    }
+}
+
 /// Has the desktop make room, and take it back, together with the toolbar and the panel.
 private struct StageLayout: View, Animatable {
     let session: SessionModel
-    let size: CGSize
+    let stage: StageMeasurement
     let scale: CGFloat
     let goal: ViewInsets
     var insets: ViewInsets
@@ -274,13 +285,19 @@ private struct StageLayout: View, Animatable {
     private struct Metrics: Equatable {
         var size: CGSize
         var insets: ViewInsets
+        var displayPane: CGSize?
+        var alternatePanes: [CGSize]
         var goal: ViewInsets
         var scale: CGFloat
+        var panel: SessionModel.StagePanel
     }
 
     var body: some View {
-        Color.clear.onChange(of: Metrics(size: size, insets: insets, goal: goal, scale: scale), initial: true) { _, new in
-            session.stageLayoutChanged(size: new.size, safeArea: new.insets, goal: new.goal, deviceScale: new.scale)
+        let metrics = Metrics(size: stage.size, insets: insets, displayPane: stage.panes?.size,
+                              alternatePanes: stage.panes?.alternatives ?? [], goal: goal, scale: scale, panel: stage.panel)
+        Color.clear.onChange(of: metrics, initial: true) { _, new in
+            session.stageLayoutChanged(size: new.size, safeArea: new.insets, goal: new.goal, deviceScale: new.scale,
+                                       displayPane: new.displayPane, alternatePanes: new.alternatePanes, panel: new.panel)
         }
     }
 }
@@ -383,29 +400,38 @@ private struct ExternalOnlyTrackpad: View {
 /// Reports the pane a remote display would get here, and whether its screen can show HDR, before
 /// there is one. A session asks for its displays while it connects: a "fit to this device" one
 /// needs the shape to ask for, and High Performance whether to ask for HDR.
-struct StagePaneProbe: ViewModifier {
+struct StagePaneProbe: View {
+    let session: SessionModel
+    @Environment(\.launchOptions) private var launchOptions
+
+    var body: some View {
+        ZStack {
+            ScreenHDRReader { session.windowScreenChanged(showsHDR: $0 || launchOptions.isHDRScreenOverride, screen: $1, maximumFPS: $2) }
+            SessionArrangement(foldOverride: launchOptions.foldOverride) {
+                ConnectingPane(session: session)
+            } deck: {
+                EmptyView()
+            }
+            .ignoresSafeArea(.keyboard)
+        }
+    }
+}
+
+private struct ConnectingPane: View {
     let session: SessionModel
     @Environment(\.displayScale) private var displayScale
     @Environment(\.layoutDirection) private var layoutDirection
-    @Environment(\.launchOptions) private var launchOptions
+    @Environment(\.foldContext) private var fold
 
-    func body(content: Content) -> some View {
-        content.background {
-            ScreenHDRReader { session.windowScreenChanged(showsHDR: $0 || launchOptions.isHDRScreenOverride, screen: $1, maximumFPS: $2) }
-            GeometryReader { proxy in
-                let insets = proxy.safeAreaInsets
-                let size = CGSize(
-                    width: proxy.size.width + insets.leading + insets.trailing,
-                    height: proxy.size.height + insets.top + insets.bottom
-                )
-                Color.clear
-                    // Before the session shows, or iOS's keyboard would start to come up in place of MiniBook's.
-                    .onChange(of: ScreenArrangement.largeScreen(size), initial: true) { _, new in session.setLargeScreen(new) }
-                    .onChange(of: size, initial: true) { _, new in
-                        session.stageLayoutChanged(size: new, safeArea: ViewInsets(insets, layoutDirection: layoutDirection), deviceScale: displayScale)
-                    }
+    var body: some View {
+        GeometryReader { proxy in
+            let stage = StageMeasurement(proxy, session: session, direction: layoutDirection, fold: fold)
+            let largeScreen = ScreenArrangement.largeScreen(stage.size)
+            // On large screens the toolbar keeps a button for each panel. Allow for them on the first request.
+            Color.clear.onChange(of: largeScreen, initial: true) { _, new in session.setLargeScreen(new) }
+            if !fold.isAwaitingOcclusions, session.uiState.largeScreen == largeScreen {
+                StageLayout(session: session, stage: stage, scale: displayScale, goal: stage.safe, insets: stage.safe)
             }
-            .ignoresSafeArea(.keyboard)
         }
     }
 }

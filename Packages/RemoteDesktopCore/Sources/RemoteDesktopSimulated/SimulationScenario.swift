@@ -112,6 +112,8 @@ public struct SimulationScenario: Sendable {
     /// Takes requests for virtual displays, and answers each with this size: a server that shares a
     /// monitor which has no other.
     public var fixedVirtualPixelSize: PixelSize?
+    /// Some video streams report their pixel dimensions without the desktop's backing scale.
+    public var reportedVirtualScale: Double?
     /// Doesn't answer the first request for virtual displays, so the session opens with a display of the
     /// size every server makes. Later requests are answered.
     public var ignoresOpeningDisplays = false

@@ -5,6 +5,7 @@
 
 import Foundation
 import RemoteDesktopCore
+import RemoteDesktopInteraction
 @testable import RemoteDesktopRender
 import RemoteDesktopSimulated
 import Synchronization
@@ -480,11 +481,16 @@ import Testing
     private static let upright = CGSize(width: 1032, height: 1376)
 
     /// A fitted session connected on its side.
-    private func fittedSession() async throws -> (SessionModel, SimulatedSession) {
+    private func fittedSession(toolbar: DisplayEdge? = nil) async throws -> (SessionModel, SimulatedSession) {
         var fixture = try Fixture()
         fixture.computer.display = .fitToDevice
         let model = fixture.makeModel()
-        model.stageLayoutChanged(size: Self.onItsSide, safeArea: .zero, deviceScale: 2)
+        if let toolbar {
+            model.setLargeScreen(.pad)
+            stageToolbar(toolbar, on: model)
+        } else {
+            model.stageLayoutChanged(size: Self.onItsSide, safeArea: .zero, deviceScale: 2)
+        }
         model.start()
         try await waitUntil { model.phase == .connected && model.selectedDisplay?.kind == .virtual && !model.isDisplayReconfiguring }
         let mac = try #require(fixture.backend.sessions.last)
@@ -622,34 +628,566 @@ import Testing
         try await waitUntil { (model.selectedDisplay?.pixelSize.width ?? 0) > (model.selectedDisplay?.pixelSize.height ?? 0) && !model.isDisplayReconfiguring }
     }
 
-    @Test func movingTheControlsChangesTheLocalFitWithoutResizingTheVirtualDisplay() async throws {
+    @Test func theFirstDisplayFillsTheSpaceAboveTheToolbar() async throws {
         var fixture = try Fixture()
         fixture.computer.display = .fitToDevice
         let model = fixture.makeModel()
-        let pane = CGSize(width: 951, height: 669)
-        model.stageLayoutChanged(size: pane, safeArea: .zero, deviceScale: 3)
+        defer { model.disconnect() }
+        let size = CGSize(width: 402, height: 874)
+        let screen = SessionLayout.Screen(size: size, safe: ViewInsets(top: 116, bottom: 34))
+        let layout = SessionLayout(screen, panel: nil, contents: ToolbarContents())
+        model.stageLayoutChanged(size: size, safeArea: screen.safe, deviceScale: 3, displayPane: layout.desktop.size)
         model.start()
-        try await waitUntil { model.phase == .connected && model.selectedDisplay?.kind == .virtual && !model.isDisplayReconfiguring }
-        let mac = try #require(fixture.backend.sessions.last)
-        let asked = mac.requestedDisplays.count
-        let before = model.uiState.viewport.contentFrame
-        for collapsed in [false, true, false] {
-            let layout = SessionLayout(.init(size: pane), panel: nil, position: .init(edge: .bottom), collapsed: collapsed, contents: ToolbarContents())
-            model.stageLayoutChanged(size: pane, safeArea: layout.insets(in: pane), deviceScale: 3)
-            await model.waitUntilPaneIsSizedFor(answered: true)
-            #expect((model.uiState.viewport.contentFrame == before) == collapsed)
-            #expect(mac.requestedDisplays.count == asked)
+        try await waitUntil { model.phase == .connected && model.selectedDisplay?.kind == .virtual }
+        model.stageLayoutChanged(size: size, safeArea: layout.insets(in: size), deviceScale: 3, displayPane: layout.desktop.size)
+        await model.waitUntilPaneIsSizedFor(answered: true)
+        let mac = try #require(fixture.backend.sessions.first)
+        #expect(mac.requestedDisplays.isEmpty)
+        let frame = model.uiState.viewport.contentFrame
+        #expect(abs(frame.width - 402) < 1)
+        #expect(abs(frame.height - 664) < 1)
+    }
+
+    @Test func onlyDroppingTheToolbarOnAnotherAxisResizesTheDesktop() async throws {
+        var fixture = try Fixture()
+        fixture.computer.display = .fitToDevice
+        let model = fixture.makeModel()
+        defer { model.disconnect() }
+        let size = Self.onItsSide
+        let screen = SessionLayout.Screen(size: size, safe: ViewInsets(top: 76, bottom: 20), keyboard: 402)
+        func layout(_ edge: DisplayEdge, panel: SessionLayout.Panel? = nil, collapsed: Bool = false) -> SessionLayout {
+            SessionLayout(screen, panel: panel, position: .init(edge: edge), collapsed: collapsed, contents: ToolbarContents())
         }
-        model.stageLayoutChanged(size: pane, safeArea: .init(bottom: 325), deviceScale: 3)
-        await model.waitUntilPaneIsSizedFor(answered: true)
-        #expect(model.uiState.viewport.contentFrame.height < before.height)
-        #expect(mac.requestedDisplays.count == asked)
+        let bottom = layout(.bottom), side = layout(.right)
+        model.stageLayoutChanged(size: size, safeArea: bottom.insets(in: size), deviceScale: 2, displayPane: bottom.desktop.size)
+        model.start()
+        try await waitUntil { model.phase == .connected && model.selectedDisplay?.kind == .virtual }
+        let mac = try #require(fixture.backend.sessions.first)
+        func check(_ insets: ViewInsets, pane: CGSize = bottom.desktop.size, requests: Int = 0) async {
+            model.stageLayoutChanged(size: size, safeArea: insets, deviceScale: 2, displayPane: pane)
+            await model.waitUntilPaneIsSizedFor(answered: true)
+            #expect(mac.requestedDisplays.count == requests)
+        }
+        let original = model.uiState.viewport.contentFrame
+        for panel in SessionLayout.Panel.allCases {
+            if panel == .more { model.openMore() } else { model.setInputPanel(panel == .keyboard ? .systemKeyboard : .trackpad) }
+            let open = layout(.bottom, panel: panel)
+            await check(open.insets(in: size))
+            let frame = model.uiState.viewport.contentFrame
+            #expect(frame.width < bottom.desktop.width)
+            #expect(abs(frame.center.x - open.desktop.midX) < 1)
+            #expect(abs(frame.center.y - open.desktop.midY) < 1)
+            model.controls.closeMore()
+            model.setInputPanel(.hidden)
+            await check(bottom.insets(in: size))
+            #expect(model.uiState.viewport.contentFrame == original)
+        }
+        model.uiState.isPasswordEntryPresented = true
+        await check(ViewInsets(top: 76, bottom: 452))
+        model.uiState.isPasswordEntryPresented = false
+        await check(bottom.insets(in: size))
+        mac.simulateNotice(.message("Connected"))
+        try await waitUntil { model.banner?.title == "Connected" }
+        await check(bottom.insets(in: size))
+        model.dismissBanner()
+        model.setControlsCollapsed(true)
+        await check(layout(.bottom, collapsed: true).insets(in: size))
+        #expect(abs(model.uiState.viewport.contentFrame.center.y - original.center.y - 30) < 1)
+        model.setControlsCollapsed(false)
+        await check(bottom.insets(in: size))
+        #expect(model.uiState.viewport.contentFrame == original)
         model.showDesktopOnly()
-        model.stageLayoutChanged(size: pane, safeArea: .zero, deviceScale: 3)
+        await check(.zero)
+        #expect(abs(model.uiState.viewport.contentFrame.center.y - size.height / 2) < 1)
+        model.setFullScreen(false)
+        model.setControlsCollapsed(false)
+        await check(bottom.insets(in: size))
+
+        // A preview can last longer than the debounce interval. Only the drop changes the saved position.
+        await check(side.insets(in: size))
+        model.moveControls(to: .init(edge: .right), pose: screen.pose)
+        await check(side.insets(in: size), pane: side.desktop.size, requests: 1)
+        #expect(abs(model.uiState.viewport.contentFrame.height - 936) < 1)
+        model.moveControls(to: .init(edge: .left), pose: screen.pose)
+        await check(layout(.left).insets(in: size), pane: side.desktop.size, requests: 1)
+    }
+
+    @Test(arguments: [InputPanel.systemKeyboard, .trackpad, .hidden])
+    func aToolbarDropResizesBeforeThePanelCloses(panel: InputPanel) async throws {
+        var fixture = try Fixture()
+        fixture.computer.display = .fitToDevice
+        let model = fixture.makeModel()
+        defer { model.disconnect() }
+        if panel == .hidden {
+            model.setFullScreen(true)
+            model.setWindowed(true)
+        }
+        let size = Self.onItsSide
+        let screen = SessionLayout.Screen(size: size, safe: .init(top: 76, bottom: 20), keyboard: 402)
+        func stage(_ edge: DisplayEdge, _ panel: SessionLayout.Panel?) {
+            let place = ControlStripPosition(edge: edge)
+            let layout = SessionLayout(screen, panel: panel, position: place, contents: ToolbarContents())
+            let usual = SessionLayout(screen, panel: nil, position: place, contents: ToolbarContents())
+            model.stageLayoutChanged(size: size, safeArea: layout.insets(in: size), deviceScale: 2, displayPane: usual.desktop.size)
+        }
+        stage(.bottom, nil)
+        model.start()
+        try await waitUntil { model.phase == .connected && model.selectedDisplay?.kind == .virtual }
+        let mac = try #require(fixture.backend.sessions.first)
+        model.setInputPanel(panel)
+        let open: SessionLayout.Panel? = panel == .hidden ? nil : panel == .trackpad ? .trackpad : .keyboard
+        stage(.bottom, open)
         await model.waitUntilPaneIsSizedFor(answered: true)
-        #expect(model.uiState.viewport.contentFrame == before)
-        #expect(mac.requestedDisplays.count == asked)
-        model.disconnect()
+        #expect(mac.requestedDisplays.isEmpty)
+        model.moveControls(to: .init(edge: .right), pose: screen.pose)
+        stage(.right, open)
+        await model.waitUntilPaneIsSizedFor(answered: true)
+        #expect(mac.requestedDisplays.count == 1)
+        model.setInputPanel(.hidden)
+        stage(.right, nil)
+        await model.waitUntilPaneIsSizedFor(answered: true)
+        #expect(mac.requestedDisplays.count == 1)
+    }
+
+    @Test(arguments: [false, true])
+    func movingTheToolbarBackKeepsTheChosenZoomAndCentre(onDuo: Bool) async throws {
+        var fixture = try Fixture()
+        fixture.computer.display = .fitToDevice
+        let model = fixture.makeModel()
+        defer { model.disconnect() }
+        let size = onDuo ? CGSize(width: 669, height: 951) : Self.onItsSide
+        let screen = SessionLayout.Screen(size: size, safe: onDuo ? .init(top: 82, bottom: 34) : .init(top: 76, bottom: 20))
+        func stage(_ edge: DisplayEdge) {
+            model.moveControls(to: .init(edge: edge), pose: screen.pose)
+            let layout = SessionLayout(screen, panel: nil, position: .init(edge: edge), contents: ToolbarContents())
+            model.stageLayoutChanged(size: size, safeArea: layout.insets(in: size), deviceScale: onDuo ? 3 : 2, displayPane: layout.desktop.size)
+        }
+        stage(.bottom)
+        model.start()
+        try await waitUntil { model.phase == .connected && model.selectedDisplay?.kind == .virtual }
+        let mac = try #require(fixture.backend.sessions.first)
+        func centre() -> PixelPoint {
+            let view = model.uiState.viewport
+            return view.remotePoint(for: view.availableRect.center)
+        }
+        for zoom in [1.0, 3.0] {
+            if zoom > 1 {
+                model.uiState.viewport.zoom(by: zoom, around: .init(x: 300, y: 400))
+                model.uiState.viewport.pan(by: .init(dx: 45, dy: -70))
+            }
+            let before = model.uiState.viewport, anchor = centre()
+            for edge in [DisplayEdge.left, .bottom] {
+                stage(edge)
+                await model.waitUntilPaneIsSizedFor(answered: true)
+                if onDuo {
+                    let expected = edge == .bottom ? PixelSize(width: 1642, height: 1902) : PixelSize(width: 1368, height: 1902)
+                    #expect(model.selectedDisplay?.pixelSize == expected)
+                    #expect(model.selectedDisplay?.scale == 1)
+                    let pixels = model.uiState.viewport.magnification
+                    let previous = 3 * zoom * (edge == .bottom ? 775 : 835) / 1902
+                    #expect(abs(pixels - previous) < 0.01)
+                    let frame = model.uiState.viewport.contentFrame
+                    let geometry = RenderGeometry(viewSize: size, deviceScale: 3,
+                                                  contentFrame: CGRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height),
+                                                  remoteScale: model.selectedDisplay?.scale ?? 1)
+                    let image = CursorImage(pixelSize: .init(width: 16, height: 16), bgraPixels: Data(count: 1024), hotspot: .zero)
+                    let cursor = try #require(CursorLayout.frame(pointer: .zero, image: image, geometry: geometry, displayPixelSize: expected))
+                    #expect(abs(cursor.width * 3 / 16 - max(3, previous)) < 0.01)
+                }
+            }
+            #expect(abs(model.uiState.viewport.scale - before.scale) < 0.001)
+            #expect(abs(centre().x - anchor.x) < 1 && abs(centre().y - anchor.y) < 1)
+        }
+        #expect(mac.requestedDisplays.count == 4)
+        stage(.left)
+        model.uiState.viewport.zoom(by: 0.8, around: .init(x: 320, y: 400))
+        model.uiState.viewport.pan(by: .init(dx: -36, dy: 30))
+        let changed = model.uiState.viewport, point = centre()
+        await model.waitUntilPaneIsSizedFor(answered: true)
+        let final = model.uiState.viewport
+        #expect(abs(centre().x / Double(final.contentSize.width) - point.x / Double(changed.contentSize.width)) < 0.001)
+        #expect(abs(centre().y / Double(final.contentSize.height) - point.y / Double(changed.contentSize.height)) < 0.001)
+        #expect(abs(final.scale / final.fitScale - 2.4) < 0.01)
+    }
+
+    @Test(arguments: [900, 1000])
+    func aKnownMacStartsAtTheNarrowWindowsSize(height: Int) async throws {
+        var scenario = fastScenario()
+        scenario.minimumVirtualPointSize = PixelSize(width: 200, height: 200)
+        var fixture = try Fixture([scenario])
+        fixture.kind = .mac
+        fixture.computer.display = .fitToDevice
+        fixture.computer.prefersRetina = false
+        let model = fixture.makeModel()
+        defer { model.disconnect() }
+        model.setWindowed(true)
+        model.stageLayoutChanged(size: CGSize(width: 420, height: height), safeArea: ViewInsets(left: 68), deviceScale: 2,
+                                 displayPane: CGSize(width: 352, height: height))
+        model.start()
+        try await waitUntil { model.phase == .connected && model.selectedDisplay?.kind == .virtual }
+        await model.waitUntilPaneIsSizedFor(answered: true)
+        let mac = try #require(fixture.backend.sessions.first)
+        #expect(fixture.backend.requestedOptions.first?.displays == .virtual([
+            VirtualDisplayRequest(pointSize: .init(width: 704, height: height * 2), scale: 1)
+        ]))
+        #expect(mac.requestedDisplays.isEmpty)
+    }
+
+    @Test func droppingTheToolbarAgainRetriesARefusedSize() async throws {
+        var fixture = try Fixture()
+        fixture.computer.display = .fitToDevice
+        let model = fixture.makeModel()
+        defer { model.disconnect() }
+        let size = Self.onItsSide
+        func stage(_ edge: DisplayEdge) {
+            let layout = SessionLayout(.init(size: size), panel: nil, position: .init(edge: edge), contents: ToolbarContents())
+            model.stageLayoutChanged(size: size, safeArea: layout.insets(in: size), deviceScale: 2, displayPane: layout.desktop.size)
+        }
+        stage(.bottom)
+        model.start()
+        try await waitUntil { model.phase == .connected && model.selectedDisplay?.kind == .virtual }
+        let mac = try #require(fixture.backend.sessions.first)
+        let original = model.selectedDisplay?.pixelSize
+        mac.refuseNextDisplayChange()
+        for edge in [DisplayEdge.left, .bottom, .left] {
+            stage(edge)
+            await model.waitUntilPaneIsSizedFor(answered: true)
+            if edge == .bottom {
+                #expect(mac.requestedDisplays.count == 1)
+                #expect(model.selectedDisplay?.pixelSize == original)
+            }
+        }
+        #expect(mac.requestedDisplays.count == 2)
+        #expect(mac.requestedDisplays.first == mac.requestedDisplays.last)
+        #expect(model.selectedDisplay?.pixelSize != original)
+    }
+
+    private func stageToolbar(_ edge: DisplayEdge, on model: SessionModel, size: CGSize = SessionResilienceTests.onItsSide) {
+        let reach = DeckLayout.keyboardReach(in: ViewSize(width: size.width, height: size.height), bottomInset: 20, choice: model.uiState.keyboardChoice)
+        let screen = SessionLayout.Screen(size: size, safe: .init(top: 76, bottom: 20), isWindowed: model.uiState.isWindowed,
+                                          keyboard: reach, grip: SessionLayout.grip, hasOwnKeyboard: true)
+        let position = ControlStripPosition(edge: edge)
+        model.moveControls(to: position, pose: screen.pose)
+        let contents = ToolbarContents(keepsPanels: true)
+        let panel: SessionLayout.Panel? = model.uiState.isMoreOpen ? .more
+            : model.uiState.deckSurface.map { $0 == .keyboard ? .keyboard : .trackpad }
+        let layout = SessionLayout(screen, panel: panel, position: position, contents: contents,
+                                   panelWidth: model.uiState.sidePanelWidth.map { CGFloat($0) })
+        let panes = SessionLayout.displayPanes(on: screen, position: position, contents: contents)
+        model.stageLayoutChanged(size: size, safeArea: layout.insets(in: size), deviceScale: 2, displayPane: panes.size, alternatePanes: panes.alternatives)
+    }
+
+    @Test(arguments: [DisplayEdge.bottom, .left, .right], [false, true])
+    func aRoundTripKeepsTheDesktopPannedToTheEdge(toolbar: DisplayEdge, pointerInView: Bool) async throws {
+        let (model, mac) = try await fittedSession(toolbar: toolbar)
+        defer { model.disconnect() }
+        var requests = 0
+        let panels: [(InputPanel, KeyboardChoice?)] = [
+            (.hidden, nil), (.trackpad, nil), (.systemKeyboard, .keyboard), (.systemKeyboard, .keyboardAndTrackpad),
+        ]
+        for (panel, choice) in panels {
+            if let choice { model.setKeyboardChoice(choice) } else { model.setInputPanel(panel) }
+            #expect(model.uiState.inputPanel == panel)
+            if let choice { #expect(model.uiState.keyboardChoice == choice) }
+            stageToolbar(toolbar, on: model)
+            await model.waitUntilPaneIsSizedFor(answered: true)
+            #expect(mac.requestedDisplays.count == requests)
+            for edge in DisplayEdge.allCases {
+                model.uiState.viewport.setMode(.fit)
+                let centre = model.uiState.viewport.availableRect.center
+                model.pointerMoved(to: centre)
+                model.uiState.viewport.zoom(by: 3, around: centre)
+                let amount = edge == .left || edge == .top ? 5000.0 : -5000.0
+                model.uiState.viewport.pan(by: edge.isVertical ? .init(dx: amount, dy: 0) : .init(dx: 0, dy: amount))
+                if pointerInView { model.pointerMoved(to: centre) }
+                let before = model.uiState.viewport
+                let point = before.remotePoint(for: centre)
+                for destination in [toolbar.isVertical ? toolbar.opposite : .left, toolbar] {
+                    stageToolbar(destination, on: model)
+                    await model.waitUntilPaneIsSizedFor(answered: true)
+                    if !toolbar.isVertical { requests += 1 }
+                    #expect(mac.requestedDisplays.count == requests)
+                }
+                let after = model.uiState.viewport
+                let returned = after.remotePoint(for: after.availableRect.center)
+                #expect(abs(returned.x - point.x) < 1)
+                #expect(abs(returned.y - point.y) < 1)
+                #expect(abs(after.scale - before.scale) < 0.001)
+            }
+        }
+    }
+
+    @Test(arguments: [DisplayEdge.top, .bottom])
+    func theEdgeStaysInViewAsTheToolbarMovesBesideTheKeyboard(_ edge: DisplayEdge) async throws {
+        let (model, _) = try await fittedSession(toolbar: .bottom)
+        defer { model.disconnect() }
+        model.setKeyboardChoice(.keyboard)
+        stageToolbar(.bottom, on: model)
+        let centre = model.uiState.viewport.availableRect.center
+        model.uiState.viewport.zoom(by: 3, around: centre)
+        model.uiState.viewport.pan(by: .init(dx: 0, dy: edge == .top ? 5000 : -5000))
+        model.pointerMoved(to: centre)
+        for destination in [DisplayEdge.left, .bottom] {
+            stageToolbar(destination, on: model)
+            await model.waitUntilPaneIsSizedFor(answered: true)
+            let view = model.uiState.viewport
+            let gap = edge == .top ? view.availableRect.minY - view.contentFrame.minY : view.contentFrame.maxY - view.availableRect.maxY
+            #expect(abs(gap) < 1)
+        }
+    }
+
+    @Test func openingAPanelAndMovingThePointerStillBringItIntoView() async throws {
+        let (model, _) = try await fittedSession(toolbar: .left)
+        defer { model.disconnect() }
+        model.setInputMode(.trackpad)
+        model.uiState.viewport.zoom(by: 3, around: model.uiState.viewport.availableRect.center)
+        func seesPointer() -> Bool {
+            let view = model.uiState.viewport
+            return view.availableRect.contains(view.viewPoint(for: model.uiState.pointer))
+        }
+        model.uiState.viewport.pan(by: .init(dx: 0, dy: 5000))
+        #expect(!seesPointer())
+        for (panel, edge) in [(InputPanel.trackpad, DisplayEdge.right), (.systemKeyboard, .left), (.hidden, .right)] {
+            model.setInputPanel(panel)
+            stageToolbar(edge, on: model)
+            #expect(seesPointer())
+            model.uiState.viewport.pan(by: .init(dx: 0, dy: 5000))
+            #expect(!seesPointer())
+        }
+        stageToolbar(.left, on: model)
+        #expect(!seesPointer())
+        let pointer = model.uiState.pointer
+        for (phase, x, time) in [(TouchSample.Phase.began, 200.0, 1.0), (.moved, 230, 1.1), (.ended, 230, 1.2)] {
+            model.handleTouches([TouchSample(id: 1, phase: phase, location: ViewPoint(x: x, y: 200), timestamp: time)], on: .stage)
+        }
+        #expect(model.uiState.pointer != pointer)
+        #expect(seesPointer())
+    }
+
+    private func panAwayFromPointer(_ model: SessionModel) -> ViewportModel {
+        let centre = model.uiState.viewport.availableRect.center
+        model.pointerMoved(to: centre)
+        model.uiState.viewport.zoom(by: 3, around: centre)
+        model.uiState.viewport.pan(by: .init(dx: 5000, dy: 0))
+        let panned = model.uiState.viewport
+        #expect(!panned.availableRect.contains(panned.viewPoint(for: model.uiState.pointer)))
+        return panned
+    }
+
+    @Test func moreInPlaceOfTheSideTrackpadKeepsTheDesktopPanned() async throws {
+        let (model, mac) = try await fittedSession(toolbar: .bottom)
+        defer { model.disconnect() }
+        model.setInputPanel(.trackpad)
+        stageToolbar(.bottom, on: model)
+        let panned = panAwayFromPointer(model)
+        model.openMore()
+        stageToolbar(.bottom, on: model)
+        #expect(model.uiState.isMoreOpen)
+        #expect(model.uiState.viewport == panned)
+        model.controls.closeMore()
+        stageToolbar(.bottom, on: model)
+        #expect(model.uiState.viewport == panned)
+        await model.waitUntilPaneIsSizedFor(answered: true)
+        #expect(mac.requestedDisplays.isEmpty)
+    }
+
+    @Test func draggingOutwardAtTheWidestTrackpadKeepsTheDesktopPanned() async throws {
+        let (model, mac) = try await fittedSession(toolbar: .bottom)
+        defer { model.disconnect() }
+        model.setInputPanel(.trackpad)
+        model.setSidePanelWidth(600)
+        stageToolbar(.bottom, on: model)
+        model.setWindowed(true)
+        let narrow = CGSize(width: 1000, height: 750)
+        stageToolbar(.bottom, on: model, size: narrow)
+        await model.waitUntilPaneIsSizedFor(answered: true)
+        let requests = mac.requestedDisplays.count
+        let panned = panAwayFromPointer(model)
+        #expect(panned.safeAreaInsets.right == 500 + Double(SessionLayout.gap))
+        #expect(model.uiState.sidePanelWidth == 600)
+        model.setSidePanelWidth(500, isFinal: false)
+        stageToolbar(.bottom, on: model, size: narrow)
+        #expect(model.uiState.viewport == panned)
+        model.setSidePanelWidth(500)
+        stageToolbar(.bottom, on: model, size: narrow)
+        await model.waitUntilPaneIsSizedFor(answered: true)
+        #expect(model.uiState.viewport == panned)
+        #expect(mac.requestedDisplays.count == requests)
+    }
+
+    @Test func moreRevealsThePointerItWouldCoverInTouchMode() async throws {
+        let (model, mac) = try await fittedSession(toolbar: .bottom)
+        defer { model.disconnect() }
+        model.setInputMode(.touch)
+        model.setInputPanel(.hidden)
+        stageToolbar(.bottom, on: model)
+        #expect(model.deckPage == nil && model.uiState.inputMode == .touch)
+        let size = Self.onItsSide
+        let screen = SessionLayout.Screen(size: size, safe: .init(top: 76, bottom: 20), grip: SessionLayout.grip, hasOwnKeyboard: true)
+        let position = ControlStripPosition(edge: .bottom), contents = ToolbarContents(keepsPanels: true)
+        let panes = SessionLayout.displayPanes(on: screen, position: position, contents: contents)
+        let goal = SessionLayout(screen, panel: .more, position: position, contents: contents).insets(in: size)
+        let before = model.stagePanel, start = model.uiState.viewport.safeAreaInsets
+        let room = model.uiState.viewport.availableRect
+        model.uiState.viewport.zoom(by: 3, around: room.center)
+        model.pointerMoved(to: .init(x: room.maxX - 80, y: room.midY))
+        let zoomed = model.uiState.viewport
+        #expect(zoomed.viewPoint(for: model.uiState.pointer).x > zoomed.bounds.inset(by: goal).maxX)
+        model.openMore()
+        // Deliver the previous measurement before the first frame of the new layout.
+        model.stageLayoutChanged(size: size, safeArea: start, goal: start, deviceScale: 2,
+                                 displayPane: panes.size, alternatePanes: panes.alternatives, panel: before)
+        #expect(model.uiState.viewport == zoomed)
+        model.stageLayoutChanged(size: size, safeArea: start, goal: goal, deviceScale: 2,
+                                 displayPane: panes.size, alternatePanes: panes.alternatives, panel: model.stagePanel)
+        stageToolbar(.bottom, on: model)
+        let shown = model.uiState.viewport
+        #expect(shown.safeAreaInsets == goal)
+        #expect(shown.availableRect.contains(shown.viewPoint(for: model.uiState.pointer)))
+        await model.waitUntilPaneIsSizedFor(answered: true)
+        #expect(mac.requestedDisplays.isEmpty)
+    }
+
+    private func stageWindow(_ model: SessionModel, width: CGFloat, height: CGFloat, edge: DisplayEdge) {
+        let size = CGSize(width: width, height: height)
+        let screen = SessionLayout.Screen(size: size, isWindowed: true, grip: SessionLayout.grip)
+        let position = ControlStripPosition(edge: edge)
+        model.moveControls(to: position, pose: screen.pose)
+        let layout = SessionLayout(screen, panel: nil, position: position, contents: ToolbarContents())
+        let panes = SessionLayout.displayPanes(on: screen, position: position, contents: ToolbarContents())
+        model.stageLayoutChanged(size: size, safeArea: layout.insets(in: size), deviceScale: 2,
+                                 displayPane: panes.size, alternatePanes: panes.alternatives)
+    }
+
+    @Test func resizingAcrossTheRetinaLimitChangesScaleBeforeTheToolbarMoves() async throws {
+        var fixture = try Fixture()
+        fixture.computer.display = .fitToDevice
+        let model = fixture.makeModel()
+        defer { model.disconnect() }
+        model.setWindowed(true)
+        func stage(_ width: CGFloat) {
+            stageWindow(model, width: width, height: 1000, edge: .bottom)
+        }
+        stage(810)
+        model.start()
+        try await waitUntil { model.phase == .connected && model.selectedDisplay?.kind == .virtual }
+        let mac = try #require(fixture.backend.sessions.first)
+        #expect(model.selectedDisplay?.scale == 2)
+        for (width, requests, scale) in [(811, 0, 2.0), (808, 1, 1.0), (810, 2, 2.0)] {
+            stage(CGFloat(width))
+            await model.waitUntilPaneIsSizedFor(answered: true)
+            #expect(mac.requestedDisplays.count == requests)
+            #expect(model.selectedDisplay?.scale == scale)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func tailRemoteKeepsRetinaThroughSmallWindowChanges(reportsScale: Bool) async throws {
+        var scenario = fastScenario()
+        scenario.account = nil
+        scenario.minimumVirtualPointSize = PixelSize(width: 640, height: 480)
+        scenario.reportedVirtualScale = reportsScale ? nil : 1
+        var fixture = try Fixture()
+        fixture.backend = RecordingBackend([scenario], id: BackendID.tailRemote)
+        fixture.computer.backendID = BackendID.tailRemote
+        fixture.computer.display = .fitToDevice
+        let model = fixture.makeModel()
+        defer { model.disconnect() }
+        model.setWindowed(true)
+        stageWindow(model, width: 662, height: 1000, edge: .bottom)
+        model.start()
+        try await waitUntil { model.phase == .connected && model.selectedDisplay?.kind == .virtual }
+        let server = try #require(fixture.backend.sessions.first)
+        #expect(model.selectedDisplay?.scale == (reportsScale ? 2 : 1))
+        for (width, scales) in [(664, [Int]()), (660, [1]), (662, [1, 2]), (664, [1, 2])] {
+            stageWindow(model, width: CGFloat(width), height: 1000, edge: .bottom)
+            await model.waitUntilPaneIsSizedFor(answered: true)
+            #expect(server.requestedDisplays.compactMap { $0.first?.scale } == scales)
+        }
+    }
+
+    @Test(arguments: [(760, DisplayEdge.bottom), (812, .bottom), (1200, .bottom), (1120, .bottom), (1120, .top), (1120, .left),
+                      (1010, .bottom), (1012, .bottom)])
+    func everyToolbarPositionUsesTheSameDisplayScale(width: Int, start: DisplayEdge) async throws {
+        var fixture = try Fixture()
+        fixture.computer.display = .fitToDevice
+        let model = fixture.makeModel()
+        defer { model.disconnect() }
+        model.setWindowed(true)
+        func stage(_ edge: DisplayEdge) {
+            stageWindow(model, width: CGFloat(width), height: width < 1000 ? 1000 : 420, edge: edge)
+        }
+        stage(start)
+        model.start()
+        try await waitUntil { model.phase == .connected && model.selectedDisplay?.kind == .virtual }
+        let mac = try #require(fixture.backend.sessions.first)
+        let scale = width == 812 || width == 1010 ? 2.0 : 1.0
+        #expect(model.selectedDisplay?.scale == scale)
+        let cycle: [DisplayEdge] = [.bottom, .top, .left]
+        let index = try #require(cycle.firstIndex(of: start))
+        for drop in 1...cycle.count {
+            let edge = cycle[(index + drop) % cycle.count]
+            stage(edge)
+            await model.waitUntilPaneIsSizedFor(answered: true)
+            #expect(mac.requestedDisplays.count == drop)
+            #expect(model.selectedDisplay?.scale == scale)
+            if scale == 1 { #expect(abs(model.uiState.viewport.magnification - 1) < 0.01) }
+        }
+    }
+
+    @Test func aNarrowWindowKeepsItsFirstDisplayWhenTheComputerAllowsSmallerOnes() async throws {
+        var scenario = fastScenario()
+        scenario.minimumVirtualPointSize = PixelSize(width: 200, height: 200)
+        var fixture = try Fixture([scenario])
+        fixture.computer.display = .fitToDevice
+        fixture.computer.prefersRetina = false
+        fixture.computer.hasSecondaryDisplay = true
+        let model = fixture.makeModel()
+        defer { model.disconnect() }
+        model.setWindowed(true)
+        model.stageLayoutChanged(size: CGSize(width: 420, height: 900), safeArea: ViewInsets(left: 68), deviceScale: 2,
+                                 displayPane: CGSize(width: 352, height: 900))
+        model.start()
+        try await waitUntil { model.phase == .connected && model.selectedDisplay?.kind == .virtual }
+        await model.waitUntilPaneIsSizedFor(answered: true)
+        let mac = try #require(fixture.backend.sessions.first)
+        #expect(mac.requestedDisplays.isEmpty)
+        #expect(abs(model.uiState.viewport.contentFrame.height - 900) < 2)
+        let accepted = model.selectedDisplay?.pixelSize
+        model.stageLayoutChanged(size: CGSize(width: 421, height: 900), safeArea: ViewInsets(left: 68), deviceScale: 2,
+                                 displayPane: CGSize(width: 353, height: 900))
+        await model.waitUntilPaneIsSizedFor(answered: true)
+        #expect(mac.requestedDisplays.isEmpty)
+        model.windowScreenChanged(showsHDR: true)
+        await model.waitUntilPaneIsSizedFor(answered: true)
+        #expect(mac.requestedDisplays.last?.first?.pointSize == accepted)
+        #expect(mac.requestedDisplays.last?.first?.wantsHDR == true)
+        model.externalScreenChanged(ExternalScreen(size: .init(width: 1920, height: 1080), scale: 1))
+        await model.waitUntilPaneIsSizedFor(answered: true)
+        #expect(mac.requestedDisplays.last?.first?.pointSize == accepted)
+        #expect(mac.requestedDisplays.last?.last?.pointSize == PixelSize(width: 1920, height: 1080))
+    }
+
+    @Test func aWindowResizeIgnoresTinyGapsButCorrectsVisibleOnes() async throws {
+        var fixture = try Fixture()
+        fixture.computer.display = .fitToDevice
+        let model = fixture.makeModel()
+        defer { model.disconnect() }
+        func resize(_ width: CGFloat) {
+            model.stageLayoutChanged(size: CGSize(width: width, height: 968), safeArea: ViewInsets(bottom: 68), deviceScale: 2,
+                                     displayPane: CGSize(width: width, height: 900))
+        }
+        resize(1000)
+        model.start()
+        try await waitUntil { model.phase == .connected && model.selectedDisplay?.kind == .virtual }
+        let mac = try #require(fixture.backend.sessions.first)
+        resize(1004)
+        await model.waitUntilPaneIsSizedFor(answered: true)
+        #expect(mac.requestedDisplays.isEmpty)
+        for width in [1010, 1040, 1060] { resize(CGFloat(width)) }
+        await model.waitUntilPaneIsSizedFor(answered: true)
+        #expect(mac.requestedDisplays.count == 1)
+        #expect(abs(model.uiState.viewport.contentFrame.width - 1060) < 1)
     }
 
     /// An iPhone Duo opened into the laptop pose: the whole inner screen first, the pane above the

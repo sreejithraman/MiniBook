@@ -14,6 +14,16 @@ import Synchronization
 public struct AppleScreenSharingBackend: RemoteDesktopBackend {
     public static let backendID = "apple-screen-sharing"
 
+    package static func displayLimits(count: Int, usesStrips: Bool) -> DisplayConfigurationLimits {
+        DisplayConfigurationLimits(
+            maximumVirtualDisplays: count,
+            minimumPointSize: PixelSize(width: Int(VirtualDisplayMode.minimumPointSideAt1x), height: Int(usesStrips ? VirtualDisplayMode.minimumPointHeightInStrips : VirtualDisplayMode.minimumPointSideAt1x)),
+            minimumHiDPIPointSize: PixelSize(width: Int(VirtualDisplayMode.minimumPointWidth), height: Int(VirtualDisplayMode.minimumPointHeight)),
+            maximumPixelSize: PixelSize(width: Int(VirtualDisplayMode.maximumPixelWidth), height: Int(VirtualDisplayMode.maximumPixelHeight)),
+            canSelectPhysicalDisplays: count == 0
+        )
+    }
+
     /// How long the opening exchange may take, and how long a mode may take to show its first picture.
     public var handshakeTimeout: Duration = .seconds(20)
     public var firstPictureTimeout: Duration = .seconds(20)
@@ -809,14 +819,8 @@ final class ARDDisplayConfiguration: DisplayConfiguration {
     var limits: DisplayConfigurationLimits {
         let isHighPerformance = core?.info.mode == .highPerformance
         let legs = core?.shared.withLock { $0.legDisplays.count } ?? 0
-        return DisplayConfigurationLimits(
-            // The number of virtual displays is fixed when the session starts.
-            maximumVirtualDisplays: isHighPerformance ? max(1, legs) : 0,
-            minimumPointSize: PixelSize(width: Int(VirtualDisplayMode.minimumPointSideAt1x), height: Int(core?.minimumDisplayHeightAt1x ?? VirtualDisplayMode.minimumPointSideAt1x)),
-            minimumHiDPIPointSize: PixelSize(width: Int(VirtualDisplayMode.minimumPointWidth), height: Int(VirtualDisplayMode.minimumPointHeight)),
-            maximumPixelSize: PixelSize(width: Int(VirtualDisplayMode.maximumPixelWidth), height: Int(VirtualDisplayMode.maximumPixelHeight)),
-            canSelectPhysicalDisplays: !isHighPerformance
-        )
+        // The number of virtual displays is fixed when the session starts.
+        return AppleScreenSharingBackend.displayLimits(count: isHighPerformance ? max(1, legs) : 0, usesStrips: core?.usesStrips == true)
     }
 
     var openedAsAsked: Bool { core?.shared.withLock { !$0.fellBackToOpeningDisplays } ?? true }

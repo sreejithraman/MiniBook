@@ -248,7 +248,7 @@ final class SimulatedSessionCore: Sendable, InputSink {
                     name: index == 0 ? String(localized: "Virtual Display", bundle: #bundle) : String(localized: "Virtual Display #\(index + 1)", bundle: #bundle),
                     pixelSize: scenario.fixedVirtualPixelSize ?? (scenario.ignoresOpeningDisplays ? PixelSize(width: 3840, height: 2160)
                         : PixelSize(width: request.pointSize.width * request.scale, height: request.pointSize.height * request.scale)),
-                    scale: Double(request.scale),
+                    scale: scenario.reportedVirtualScale ?? Double(request.scale),
                     isHDR: request.wantsHDR && scenario.makesHDRDisplays
                 )
             }

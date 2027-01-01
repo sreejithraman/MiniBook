@@ -128,7 +128,7 @@ struct SimulatedDisplayConfiguration: DisplayConfiguration {
                     width: min(request.pointSize.width * request.scale, limits.maximumPixelSize.width),
                     height: min(request.pointSize.height * request.scale, limits.maximumPixelSize.height)
                 ),
-                scale: Double(request.scale),
+                scale: core.scenario.reportedVirtualScale ?? Double(request.scale),
                 isHDR: request.wantsHDR && core.scenario.makesHDRDisplays
             )
         }

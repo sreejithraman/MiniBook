@@ -13,11 +13,15 @@ import MiniBookKit
 /// The remote display can use the whole screen or leave room for the system bars. Folded like a
 /// laptop, the upper pane belongs to the remote display and the controls move to the lower pane.
 struct SessionScreen: View {
+    static let columnTitleHeight: CGFloat = 54
     let session: SessionModel
     @Environment(\.launchOptions) private var launchOptions
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.dynamicTypeSize) private var textSize
+    @State private var titleTops: [UserInterfaceSizeClass: CGFloat] = [:]
+    private var heightClass: UserInterfaceSizeClass { verticalSizeClass ?? .regular }
+    @State private var knowsWindowMode = false
     @State private var haptics = GestureHaptics()
     @State private var titlePanels = TitlePanelState<FilesMenu.Choice>()
     @State private var titlePanelTaps = TitlePanelTaps()
@@ -50,8 +54,11 @@ struct SessionScreen: View {
     var body: some View {
         NavigationStack {
             content
+                .onGeometryChange(for: CGFloat.self, of: { $0.safeAreaInsets.top }) { top in
+                    if session.computer.display == .fitToDevice, !hidesTitleBar, !showsTitleAlone, top > 0 { titleTops[heightClass] = top }
+                }
                 .safeAreaInset(edge: .top, spacing: 0) {
-                    if showsTitleAlone { title.frame(maxWidth: .infinity).frame(height: 54) }
+                    if showsTitleAlone { title.frame(maxWidth: .infinity).frame(height: Self.columnTitleHeight) }
                 }
                 .overlay {
                     if titlePanels.isPresented, showsRemoteDisplay {
@@ -75,7 +82,32 @@ struct SessionScreen: View {
         .persistentSystemOverlays(ownsTheScreen ? .hidden : .automatic)
         .defersSystemGestures(on: ownsTheScreen ? .all : [])
         .background {
-            WindowModeProbe(override: launchOptions.isWindowedOverride) { session.setWindowed($0) }
+            // A turn can change the title's height while the keyboard or full screen hides it.
+            // Measure an inline title so restoring it won't resize the desktop again.
+            if session.computer.display == .fitToDevice, hidesTitleBar, !session.uiState.isWindowed,
+               !session.uiState.isDeckDocked, titleTops[heightClass] == nil {
+                NavigationStack {
+                    GeometryReader { proxy in
+                        Color.clear.ignoresSafeArea()
+                            .onChange(of: proxy.safeAreaInsets.top, initial: true) { _, top in
+                                if top > 0 { titleTops[heightClass] = top }
+                            }
+                    }
+                    .navigationTitle(session.title)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbarVisibility(.visible, for: .navigationBar)
+                }
+                .ignoresSafeArea(.keyboard)
+                .opacity(0)
+                .accessibilityHidden(true)
+                .allowsHitTesting(false)
+            }
+            // In a window the desktop has the whole window, including the space used by Cancel while connecting.
+            if case .connecting = session.phase, session.uiState.isWindowed { StagePaneProbe(session: session) }
+            WindowModeProbe(override: launchOptions.isWindowedOverride) { windowed in
+                session.setWindowed(windowed)
+                knowsWindowMode = true
+            }
         }
         .background { TransferAnnouncer(session: session) }
         // Full Keyboard Access starts on Cancel then.
@@ -163,12 +195,12 @@ struct SessionScreen: View {
         switch session.phase {
         case .connecting(let step):
             ConnectingView(session: session, step: step)
-                .modifier(StagePaneProbe(session: session))
+                .background { if knowsWindowMode, !session.uiState.isWindowed { StagePaneProbe(session: session) } }
         case .failed(let failure):
             FailureView(session: session, failure: failure)
         case .connected, .reconnecting, .ended:
             SessionArrangement(foldOverride: launchOptions.foldOverride, onPoseChange: { session.setDeckDocked($0 == .docked) }, isFullScreen: ownsTheScreen) {
-                RemoteDisplayStage(session: session)
+                RemoteDisplayStage(session: session, titleTop: hidesTitleBar && !session.uiState.isWindowed ? titleTops[heightClass] : nil)
             } deck: {
                 InputDeck(session: session)
             }

@@ -94,6 +94,8 @@ struct ScreenArrangement {
     let screen: SessionLayout.Screen
     let contents: ToolbarContents
     let layout: SessionLayout
+    private let hasColumnTitle: Bool
+    private let position: ControlStripPosition?
     private let panel: SessionLayout.Panel?
     private let hasAppRow: Bool
     private let panelWidth: CGFloat?
@@ -119,7 +121,9 @@ struct ScreenArrangement {
             keyboardHasRow: session.showsWorkspaceStrip
         )
         contents = session.toolbarContents()
+        hasColumnTitle = screen.column != nil && !fold.isSimulated
         let place = ui.toolbarPlaces[screen.pose] ?? ToolbarPlace()
+        position = place.position(on: screen)
         panel = ui.isMoreOpen ? .more : ui.isPasswordEntryPresented ? nil : ui.isKeyboardRequested || ui.deckSurface == .keyboard ? .keyboard
             : !ui.hasOverlayDeck ? nil : session.trackpadPage.isAboveTrackpad ? .page : .trackpad
         hasAppRow = session.hasAppRow
@@ -127,13 +131,24 @@ struct ScreenArrangement {
         isCollapsed = ui.areControlsCollapsed
         lastRow = ui.topRow
         layout = SessionLayout(
-            screen, panel: panel, position: place.position(on: screen), collapsed: isCollapsed, contents: contents, hasAppRow: hasAppRow, panelWidth: panelWidth,
+            screen, panel: panel, position: position, collapsed: isCollapsed, contents: contents, hasAppRow: hasAppRow, panelWidth: panelWidth,
             last: lastRow
         )
     }
 
     /// Whether this has room for MiniBook's own keyboard.
     static func largeScreen(_ size: CGSize) -> LargeScreen? { LargeScreen(size: size, isPad: UIDevice.current.userInterfaceIdiom == .pad) }
+
+    /// Only the saved toolbar position counts. A drag previews other positions until the finger lifts.
+    func displayPanes(titleTop: CGFloat?) -> (size: CGSize, alternatives: [CGSize]) {
+        var usual = screen
+        if let titleTop { usual.safe.top = titleTop }
+        // A Duo can briefly show the navigation bar while changing screens. The session has its own title there.
+        if hasColumnTitle { usual.safe.top = SessionScreen.columnTitleHeight }
+        usual.isFullScreen = false
+        usual.column?.covered = nil
+        return SessionLayout.displayPanes(on: usual, position: position, contents: contents)
+    }
 
     /// With the toolbar somewhere else.
     func layout(at position: ControlStripPosition) -> SessionLayout {

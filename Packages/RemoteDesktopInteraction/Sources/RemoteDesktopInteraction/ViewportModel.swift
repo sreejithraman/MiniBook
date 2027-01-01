@@ -44,8 +44,9 @@ public struct ViewportModel: Sendable, Hashable, Codable {
         var contentWidth: Double { Double(max(contentSize.width, 0)) }
         var contentHeight: Double { Double(max(contentSize.height, 0)) }
 
-        var fitScale: Double {
-            let safe = safeRect
+        var fitScale: Double { fit(in: safeRect.size) }
+
+        func fit(in safe: ViewSize) -> Double {
             guard !contentSize.isEmpty, safe.width > 0, safe.height > 0 else { return 1 }
             return ViewportModel.usable(min(safe.width / contentWidth, safe.height / contentHeight))
         }
@@ -72,6 +73,15 @@ public struct ViewportModel: Sendable, Hashable, Codable {
     public var contentSize: PixelSize {
         get { inputs.contentSize }
         set { update(recentres: true) { $0.contentSize = newValue } }
+    }
+
+    /// A toolbar drop changes the local fit before the remote display catches up. Keep the
+    /// current zoom relative to the two settled fits, including any pinch during the wait.
+    public mutating func resizeDisplay(to size: PixelSize, from oldPane: ViewSize, in newPane: ViewSize, centredOn point: PixelPoint? = nil) {
+        var next = inputs
+        next.contentSize = size
+        let zoom = scale / inputs.fit(in: oldPane) * next.fit(in: newPane)
+        update(recentres: true, resizedScale: zoom, resizeCentre: point) { $0 = next }
     }
 
     /// Device pixels per view point; decides what ``ZoomMode/actualSize`` means.
@@ -118,6 +128,21 @@ public struct ViewportModel: Sendable, Hashable, Codable {
     /// Where the whole display lands in the view. The renderer draws exactly this rectangle.
     public var contentFrame: ViewRect {
         ViewRect(x: origin.x, y: origin.y, width: inputs.contentWidth * scale, height: inputs.contentHeight * scale)
+    }
+
+    /// Keep a panned edge against the toolbar even when the new space cannot have the same centre.
+    public var resizeAnchor: PixelPoint {
+        let room = availableRect, frame = contentFrame
+        var point = room.center
+        if frame.width > room.width + Self.tolerance {
+            if abs(frame.minX - room.minX) < Self.tolerance { point.x = room.minX }
+            if abs(frame.maxX - room.maxX) < Self.tolerance { point.x = room.maxX }
+        }
+        if frame.height > room.height + Self.tolerance {
+            if abs(frame.minY - room.minY) < Self.tolerance { point.y = room.minY }
+            if abs(frame.maxY - room.maxY) < Self.tolerance { point.y = room.maxY }
+        }
+        return remotePoint(for: point)
     }
 
     public var fitScale: Double { inputs.fitScale }
@@ -330,7 +355,7 @@ public struct ViewportModel: Sendable, Hashable, Codable {
         )
     }
 
-    private mutating func update(recentres: Bool, _ change: (inout Inputs) -> Void) {
+    private mutating func update(recentres: Bool, resizedScale: Double? = nil, resizeCentre: PixelPoint? = nil, _ change: (inout Inputs) -> Void) {
         let old = inputs
         change(&inputs)
         guard inputs != old else { return }
@@ -338,7 +363,7 @@ public struct ViewportModel: Sendable, Hashable, Codable {
         // Which part of the content was in the middle of what the user could see.
         let oldWidth = old.contentWidth * scale
         let oldHeight = old.contentHeight * scale
-        let oldCentre = old.availableRect.center
+        let oldCentre = resizeCentre.map { viewPoint(for: $0) } ?? old.availableRect.center
         let anchorX = oldWidth > 0 ? (oldCentre.x - origin.x) / oldWidth : 0.5
         let anchorY = oldHeight > 0 ? (oldCentre.y - origin.y) / oldHeight : 0.5
 
@@ -350,7 +375,7 @@ public struct ViewportModel: Sendable, Hashable, Codable {
         case .free:
             // A resized remote display keeps its zoom relative to fit rather than its raw scale.
             if old.contentSize != inputs.contentSize, !old.contentSize.isEmpty {
-                scale = scale / old.fitScale * fitScale
+                scale = resizedScale ?? (scale / old.fitScale * fitScale)
             }
             // A toolbar or panel can change Fit without changing either display. Keep the
             // chosen zoom even if the new Fit would now be larger.
