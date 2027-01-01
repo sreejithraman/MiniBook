@@ -66,6 +66,27 @@ import Testing
         #expect(saved.reach(in: ViewSize(width: 466, height: 956), bottomInset: 34) == 306)
     }
 
+    @Test func theMacsActionsStayAboveTheTrackpadWhenThePhoneTurns() throws {
+        for size in [CGSize(width: 320, height: 568), CGSize(width: 568, height: 320), CGSize(width: 320, height: 568)] {
+            let upright = size.width < size.height
+            let reach = KeyboardReaches.estimate(in: ViewSize(width: size.width, height: size.height), bottomInset: 0)
+            let screen = SessionLayout.Screen(size: size, safe: ViewInsets(top: upright ? 20 : 0), keyboard: reach, aspect: 1.6)
+            let page = SessionLayout(screen, panel: .page, position: .init(edge: .bottom), contents: ToolbarContents(), hasAppRow: true)
+            let panel = try #require(page.panel)
+            let margins = SessionLayout.PanelMargins(of: panel, on: screen)
+            let height = panel.height - 16 - margins.bottom
+            let row = page.showsAppRow && WorkspaceMapLayout.keepsAppRow(inDeckOf: height)
+            let deck = height - (row ? SessionLayout.appRow : 0)
+            #expect(row == upright)
+            if !upright { #expect(panel.height == 162 && margins.bottom == 0 && height == 146) }
+            let cards = try #require(MacMapLayout.height(inDeckOf: deck) ?? WorkspaceMapLayout.appsHeight(inDeckOf: deck))
+            let pad = DeckLayout(in: ViewSize(width: panel.width - 16, height: deck),
+                                 mapHeight: cards + WorkspaceMapLayout.rowSpacing + WorkspaceMapLayout.actionsHeight)
+            #expect(upright ? cards >= 44 : cards == 0)
+            #expect(pad.trackpadRegions.first.map { $0.height >= DeckLayout.minimumPadHeight } == true)
+        }
+    }
+
     /// Every iPhone held upright keeps a trackpad worth having, on an estimate too.
     @Test(arguments: [(320.0, 568.0, 0.0, 20.0), (375, 667, 0, 20), (375, 812, 34, 50), (393, 852, 34, 59), (402, 874, 34, 62),
                       (430, 932, 34, 59), (440, 956, 34, 62)])

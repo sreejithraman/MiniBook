@@ -418,7 +418,15 @@ public final class MacDesk: Desk {
 
     /// The Mac's Spaces, or as much as it tells of them. `nil` before the first answer, and where it
     /// tells nothing, which leaves ``state``.
-    public private(set) var map: MacMap?
+    public private(set) var map: MacMap? {
+        didSet {
+            // The same app can be in front on two Spaces. Losing the map also loses that distinction.
+            guard let oldValue else { return }
+            if oldValue.displays.contains(where: { old in
+                map?.displays.first { $0.id == old.id }?.current != old.current
+            }) { onQuitTargetChange?() }
+        }
+    }
 
     /// Whether ``map`` has been asked for, so that `nil` is the answer and no longer a wait for one.
     public private(set) var hasMapReply = false
@@ -954,13 +962,7 @@ public final class MacDesk: Desk {
 
     private func show(_ found: MacMap) {
         canStep = found.canStep
-        if map != found {
-            // The same app can be in front on two Spaces.
-            if let map, map.displays.contains(where: { old in
-                found.displays.first { $0.id == old.id }?.current != old.current
-            }) { onQuitTargetChange?() }
-            map = found
-        }
+        if map != found { map = found }
         if !hasMapReply { hasMapReply = true }
     }
 
@@ -1636,6 +1638,11 @@ final class ScriptedMac: Sendable {
 }
 
 extension WorkspaceMapLayout {
+    /// Give up the icon row only if doing so makes room for the Mac's actions and trackpad.
+    public static func keepsAppRow(inDeckOf height: Double) -> Bool {
+        appsHeight(inDeckOf: height - SessionLayout.appRow) != nil || appsHeight(inDeckOf: height) == nil
+    }
+
     /// The height of the Apps page's apps above its keys in a deck this tall: the map's, or none
     /// where only the keys and the trackpad fit. `nil` where not even those do.
     public static func appsHeight(inDeckOf height: Double) -> Double? {

@@ -295,7 +295,8 @@ private struct DeckPanel: View {
             let isApps = session.trackpadPage == .apps
             // The map says all that the row does, and has its place.
             let workspacesHeight = wantsMap && !isApps ? WorkspaceMapLayout.workspacesHeight(inDeckOf: area.size.height) : nil
-            let showsRow = showsRow && workspacesHeight == nil
+            let keepsAppRow = !wantsMap || !isApps || WorkspaceMapLayout.keepsAppRow(inDeckOf: area.size.height)
+            let showsRow = showsRow && workspacesHeight == nil && keepsAppRow
             let hasKeys = (surface == .keyboard || docked || hasKeyboardsPlace) && rowReplacesKeys
             let rowGap = session.showsWorkspaceStrip || hasKeys ? WorkspaceRowLayout.gapBelow : AppRow.height - WorkspaceStrip.height
             let height = area.size.height - (showsRow ? WorkspaceStrip.height + rowGap : 0)

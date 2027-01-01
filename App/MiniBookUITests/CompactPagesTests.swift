@@ -104,6 +104,43 @@ final class CompactPagesTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: " 1 clicks"), "\(app.remoteDisplay.value ?? "")")
     }
 
+    /// A short keyboard leaves room for the Mac's actions and the pad. Trackpad still has the running apps.
+    @MainActor
+    func testTheMacsActionsKeepTheirPlaceOnAShortPanel() throws {
+        var app = XCUIApplication.minibook(scenario: "mac-apps", autoConnect: true)
+        app.buttons["more-menu"].waitToExist(30)
+        let size = app.windowFrame.size
+        try XCTSkipUnless(size.width < 492 && size.height > 800, "only on an iPhone held upright")
+        app.terminate()
+        app = XCUIApplication.minibook(scenario: "mac-apps", autoConnect: true, extra: .keyboardReach(150, in: size, bottom: 34) + ["-MiniBookQuestionStays"])
+        app.buttons["more-menu"].waitToExist(30)
+        if !app.isOpen(.trackpad) { app.press(.trackpad) }
+        app.openMoreRows()
+        app.tapMoreRow(app.element("show-windows"))
+        app.buttons["Trust"].firstMatch.waitToExist().tap()
+        let safari = app.macApp("com.apple.Safari")
+        XCTAssertTrue(safari.waitToExist().waitForValue(containing: "In front"))
+        app.press(.desktop)
+        let quit = app.buttons["mac-apps-quit"]
+        quit.waitToExist().waitForFrame("on the short panel") { !$0.isEmpty }
+        XCTAssertFalse(app.element("app-row").exists)
+        XCTAssertGreaterThanOrEqual(app.element("deck-trackpad").frame.height, 63.9)
+        for action in ["spotlight", "missionControl", "quit"] {
+            let key = app.buttons["mac-apps-\(action)"].waitToExist()
+            XCTAssertTrue(key.isHittable && app.windowFrame.contains(key.frame))
+        }
+        capture("short-mac-actions", app)
+        quit.tap()
+        XCTAssertEqual(app.staticTexts["quit-question"].waitToExist().label, "Quit Safari?")
+        app.buttons["quit-cancel"].tap()
+        app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
+        try XCTSkipUnless(app.turnToLandscape(), "the interface did not rotate on this device")
+        XCTAssertTrue(safari.waitToExist().waitForValue(containing: "In front"))
+        app.element("app-row").waitToExist()
+        if MacSpacesTests.hasSpaces { app.buttons["space-1"].waitToExist() }
+        capture("mac-actions-after-turn", app)
+    }
+
     /// A panel too low for the workspaces leads to all of them.
     @MainActor
     func testWorkspacesWithoutRoomAreBehindFullView() throws {

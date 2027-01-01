@@ -2541,11 +2541,26 @@ public final class SessionModel: Identifiable {
     /// Quits the app that the question named, or none where that is no longer in front.
     public func quit(_ question: QuitQuestion) {
         guard quitQuestion == question else { return }
-        cancelQuit()
         if let app = question.app { return quitApp(app.id) }
-        // A queued ⌘Q could reach another app after a waiting ⌘Tab.
-        guard !isPasteOnItsWay else { return showWaitingForText() }
+        settleTouches()
+        guard quitQuestion == question else { return }
+        cancelQuit()
+        guard canSendQuitNow() else { return }
         perform(MacShortcut.quit)
+    }
+
+    /// Only an immediate ⌘Q can stand for the answer. Shift or Control would log out or lock the Mac.
+    private func canSendQuitNow() -> Bool {
+        guard !isPasteOnItsWay else {
+            showWaitingForText()
+            return false
+        }
+        guard !isSwitchingApps, keyboard.modifiers.subtracting(.command).isEmpty else {
+            show(SessionBanner(kind: .information, title: String(localized: "Quit App", bundle: #bundle),
+                               message: String(localized: "Release the modifier keys and finish switching apps, then tap Quit again.", bundle: #bundle)))
+            return false
+        }
+        return true
     }
 
     // MARK: User intents — session
@@ -6215,6 +6230,7 @@ public final class SessionModel: Identifiable {
         }
         noteForSpaces(event)
         if isPasteOnItsWay {
+            dismissQuit(for: event)
             return afterPaste(registeringAction: false) {
                 $0.finishShortcut()
                 if acts { $0.noteAction() }
@@ -6315,11 +6331,25 @@ public final class SessionModel: Identifiable {
     /// `isSecret` keeps a password out of ``inputTally``.
     private func transmit(_ event: InputEvent, isSecret: Bool) {
         guard let input = session?.input else { return }
+        // The question may have opened after a paste held this event back.
+        dismissQuit(for: event)
         if !isSecret { inputTally.note(event, withText: dependencies.talliesText) }
         input.send(event)
         noteAppSwitch(event)
         // Whichever keyboard, button or gesture it came from.
-        if case .key(let key) = event, key.phase == .down, key.modifiers.hasControl, key.key == .leftArrow || key.key == .rightArrow { macDesk.stepped() }
+        if event.stepsBetweenSpaces { macDesk.stepped() }
+    }
+
+    private func dismissQuit(for event: InputEvent) {
+        guard let question = uiState.askedToQuit else { return }
+        switch event {
+        case .key(let key) where key.phase == .down:
+            let command = key.modifiers.hasCommand || !commandsDown.isEmpty
+            if event.stepsBetweenSpaces || command && (key.key == .tab || key.key == .h || key.key == .q) { cancelQuit() }
+        case .pointer(let pointer) where !pointer.buttons.isEmpty && question.app == nil:
+            cancelQuit()
+        default: break
+        }
     }
 
     /// What the person does on the Mac on the way to a Space they tapped. Noted at once, though a paste may
@@ -6328,19 +6358,11 @@ public final class SessionModel: Identifiable {
         switch event {
         case .key(let key):
             guard key.phase == .down else { break }
-            let isStep = key.modifiers.hasControl && (key.key == .leftArrow || key.key == .rightArrow)
-            let command = key.modifiers.hasCommand || !commandsDown.isEmpty
-            let goesElsewhere = isStep || key.key == .tab && command
-            // After ⌘H or ⌘Q of their own the question would be about the next app.
-            if goesElsewhere || command && (key.key == .h || key.key == .q) { cancelQuit() }
-            macDesk.personActed(goesElsewhere: goesElsewhere)
+            let switchesApps = key.key == .tab && (key.modifiers.hasCommand || !commandsDown.isEmpty)
+            macDesk.personActed(goesElsewhere: event.stepsBetweenSpaces || switchesApps)
         case .pointer(let pointer):
             macDesk.pointerMoved(on: macDesk.map?.display(shownAs: pointer.display, in: layout)?.id)
-            if !pointer.buttons.isEmpty {
-                // It may be on a window of another app, and then only the Mac knows.
-                if let askedToQuit = uiState.askedToQuit, askedToQuit.app == nil { cancelQuit() }
-                macDesk.personActed()
-            }
+            if !pointer.buttons.isEmpty { macDesk.personActed() }
         case .scroll(let scroll):
             // One from before the tap may still be running out.
             if scroll.momentumPhase == .none { macDesk.personActed() }
@@ -6369,6 +6391,7 @@ public final class SessionModel: Identifiable {
         }
         guard isSwitchingApps, commandsDown.isEmpty else { return }
         isSwitchingApps = false
+        cancelQuit()
         macDesk.switchedApps()
     }
 
@@ -6580,6 +6603,11 @@ extension ConnectionFailure {
 }
 
 private extension InputEvent {
+    var stepsBetweenSpaces: Bool {
+        guard case .key(let key) = self, key.phase == .down, key.modifiers.hasControl else { return false }
+        return key.key == .leftArrow || key.key == .rightArrow
+    }
+
     /// A person who does this has something else in mind than waiting for a password to be typed. The pointer may
     /// just pass over, and keys are let go of for many reasons.
     func actsOnRemote(on desktop: DesktopKind) -> Bool {
