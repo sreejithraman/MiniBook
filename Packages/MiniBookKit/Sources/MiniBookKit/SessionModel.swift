@@ -244,6 +244,12 @@ public final class SessionModel: Identifiable {
         /// The process whose password field was open.
         var field: Int?
 
+        init(_ console: MacConsole.Answer? = nil, app: MacState.App.ID? = nil) {
+            (lock, field) = (console?.lock, console?.field)
+            // Nor is there one to compare behind another desktop or a lock screen.
+            self.app = lock == nil || lock == .unlocked || lock == .field ? app : nil
+        }
+
         func fits(_ lock: ScreenLock?) -> Bool { self.lock == nil || lock == nil || self.lock == lock }
 
         /// Whether nothing known both times has changed.
@@ -252,8 +258,23 @@ public final class SessionModel: Identifiable {
             return (lock == nil || other.lock == nil || field == other.field) && (app == nil || other.app == nil || app == other.app)
         }
 
+        /// Takes over the lock only.
         func completed(by other: FieldPlace?) -> FieldPlace {
-            FieldPlace(lock: lock ?? other?.lock, app: app ?? other?.app, field: lock == nil ? other?.field : field)
+            var place = self
+            place.lock = lock ?? other?.lock
+            return place
+        }
+
+        /// Compares what was known at first with the last answer.
+        func isConfirmed(by last: FieldPlace) -> Bool {
+            guard last.lock?.isLocked != true else { return false }
+            if lock != nil {
+                guard last.lock == lock, last.field == field else { return false }
+            } else if last.field != nil, app == nil {
+                return false
+            }
+            // The process with the password field identifies the app too.
+            return app == last.app || app == nil && field != nil
         }
     }
     /// Only a password delivered for what the remote machine is asking for needs the Return reminder.
@@ -3321,11 +3342,10 @@ public final class SessionModel: Identifiable {
 
     private func fieldPlace() -> Task<FieldPlace, Never>? {
         guard canAskWhetherLocked else { return nil }
-        return Task { [macDesk, user = prompts.loginUsername] in
-            let console = await macDesk.console(for: user, within: Self.lockPatience)
-            guard console?.lock.isLocked != true else { return FieldPlace(lock: console?.lock) }
-            let app = await macDesk.front(within: Self.lockPatience, while: { !Task.isCancelled })?.app
-            return FieldPlace(lock: console?.lock, app: app, field: console?.field)
+        // The app shown when the person chose comes first. The Mac's answer may be later.
+        return Task { [macDesk, user = prompts.loginUsername, shown = macDesk.shownFront] in
+            let now = await macDesk.consoleAndFront(for: user, within: Self.lockPatience, while: { !Task.isCancelled })
+            return FieldPlace(now.console, app: shown ?? now.app)
         }
     }
 
@@ -3391,12 +3411,11 @@ public final class SessionModel: Identifiable {
         return (await isInFront(place, console: console, turn: turn), lock)
     }
 
-    /// Whether the Mac's answer now fits what it said when the person chose Login Password. Without an answer then,
-    /// only a lock screen or a field that has gone counts.
+    /// Whether the Mac's answer now fits what it said when the person chose Login Password.
     private func isTheSame(_ place: FieldPlace?, _ reason: UnlockOffer.Reason?, console: MacConsole.Answer?, turn: PasswordTurn) async -> Bool {
         let lock = console?.lock
         guard let before = place?.lock else {
-            guard reason != .lockScreen || lock != .unlocked && lock != .field else { return false }
+            guard reason != .lockScreen else { return lock != .unlocked && lock != .field }
             guard reason != .passwordField || lock != .unlocked else { return false }
             return await isInFront(place, console: console, turn: turn)
         }
@@ -3406,17 +3425,16 @@ public final class SessionModel: Identifiable {
         return await isInFront(place, console: console, turn: turn)
     }
 
-    /// Whether the password field and the app in front are still the same. The Mac is asked at most twice, and for both
-    /// at once last.
+    /// Whether the password field and the app in front are still the same. The Mac is asked for both at once, and once
+    /// more if it doesn't tell.
     private func isInFront(_ place: FieldPlace?, console: MacConsole.Answer?, turn: PasswordTurn) async -> Bool {
-        guard let place, let console, !console.lock.isLocked else { return true }
-        if place.lock != nil, place.field != console.field { return false }
-        guard console.lock != .elsewhere, let app = place.app else { return true }
-        let user = prompts.loginUsername
-        for _ in 0..<2 {
-            guard let front = await macDesk.front(within: Self.lockPatience, while: { self.loginPasswordTurn == turn }) else { continue }
-            guard front.app == app else { return false }
-            if let last = await macDesk.consoleAndFront(for: user, within: Self.lockPatience) { return last == (console, app) }
+        guard console?.lock.isLocked != true else { return true }
+        let place = place ?? FieldPlace(), user = prompts.loginUsername
+        for isAgain in [false, true] {
+            let answer = await macDesk.consoleAndFront(for: user, within: Self.lockPatience, while: { self.loginPasswordTurn == turn })
+            if !isAgain, answer.console == nil, answer.app == nil { continue }
+            if place.isConfirmed(by: FieldPlace(answer.console, app: answer.app)) { return true }
+            if answer.console != nil, answer.app != nil { return false }
         }
         return false
     }
@@ -3431,8 +3449,8 @@ public final class SessionModel: Identifiable {
         show(SessionBanner(
             kind: .information, title: String(localized: "Password Not Typed", bundle: #bundle),
             message: reason == .passwordField
-                ? String(localized: "The password field on “\(title)” changed or closed. Select it again, then enter the password.", bundle: #bundle)
-                : String(localized: "“\(title)” changed in the meantime. Check where you want the password, then try again.", bundle: #bundle),
+                ? String(localized: "The password field on “\(title)” may have changed or closed. Select it again, then enter the password.", bundle: #bundle)
+                : String(localized: "“\(title)” may have changed in the meantime. Check where you want the password, then try again.", bundle: #bundle),
             needsAttention: true
         ))
     }
@@ -5588,7 +5606,7 @@ public final class SessionModel: Identifiable {
         closeLoginPasswordQuestion(byItself: false)
         guard types, hasLoginPassword, loginPasswordTurn == nil, makeWayForPassword() else { return }
         var target = passwordTarget()
-        target.before = question.place
+        target.before = question.place ?? FieldPlace()
         typeLoginPassword(for: target)
     }
 
