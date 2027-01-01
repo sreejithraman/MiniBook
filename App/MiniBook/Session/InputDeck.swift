@@ -124,7 +124,7 @@ struct InputDeck: View {
             .overlay {
                 // Over the panels, for a finger to drag it across them.
                 if !isDocked, !session.uiState.isPasswordEntryPresented, !fold.isAwaitingOcclusions {
-                    ControlStrip(session: session, arrangement: arrangement).environment(\.hasFlatKeys, false).ignoresSafeArea()
+                    ControlStrip(session: session, arrangement: arrangement, panelMove: move).environment(\.hasFlatKeys, false).ignoresSafeArea()
                 }
             }
             .onChange(of: ScreenArrangement.largeScreen(screen), initial: true) { _, new in session.setLargeScreen(new) }

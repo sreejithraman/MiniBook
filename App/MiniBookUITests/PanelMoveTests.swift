@@ -152,6 +152,60 @@ final class PanelMoveTests: XCTestCase {
         XCTAssertTrue(small.waitForExistence(timeout: 5))
     }
 
+    /// Exercises a key of the toolbar before and after it is at rest.
+    @MainActor
+    private func tapShift(_ app: XCUIApplication, at point: CGPoint? = nil, isTaken: Bool, line: UInt = #line) {
+        let shift = app.element("toolbar-shift"), count = isTaken ? 1 : 0
+        if let point {
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: point.x, dy: point.y)).tap()
+        } else {
+            XCTAssertEqual(shift.value as? String, "Off", line: line)
+            shift.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
+        if isTaken {
+            XCTAssertTrue(app.wait(5) { shift.value as? String == "On for the next key" }, "\(shift.value ?? "")", line: line)
+        } else {
+            XCTAssertTrue(shift.stays { shift.value as? String == "Off" }, "\(shift.value ?? "")", line: line)
+        }
+        app.expectRemoteDisplay(staysAt: "typed “”, \(count) key presses, 0 clicks")
+    }
+
+    @MainActor
+    func testTheToolbarsKeysWorkOnceItIsAtRest() throws {
+        let app = launch(["-session.keyboard.pad", "system", "-session.keyboard.duo", "system", "-MiniBookToolbarIsSlow"], isSlow: false)
+        let strip = app.element("control-strip"), before = strip.frame
+        try XCTSkipUnless(before.width > before.height, "needs a toolbar at the bottom")
+        app.press(.keyboard)
+        // Most of the way is behind it.
+        Thread.sleep(forTimeInterval: 13)
+        let place = strip.frame
+        XCTAssertNotEqual(place, before)
+        tapShift(app, isTaken: false)
+        waitForKey(app)
+        Thread.sleep(forTimeInterval: 22)
+        XCTAssertNotEqual(strip.frame, place, "it was at rest already")
+        tapShift(app, isTaken: true)
+    }
+
+    @MainActor
+    func testTheToolbarsKeysWorkOnceTheKeyboardIsBack() throws {
+        let app = launch(), place = app.element("control-strip").frame, shift = app.element("toolbar-shift"), low = shift.frame
+        try XCTSkipUnless(place.width > place.height, "needs a toolbar at the bottom")
+        app.press(.keyboard)
+        waitForKey(app)
+        app.openMoreRows()
+        app.buttons["more-menu"].tap()
+        // XCTest can take longer to find it again than the keyboard takes to come to that place.
+        XCTAssertTrue(app.wait(3) { shift.frame == low }, "\(shift.frame), not \(low)")
+        let key = app.keyboards.keys["g"].firstMatch
+        XCTAssertFalse(key.exists, "the keyboard came before the touch")
+        tapShift(app, at: CGPoint(x: low.midX, y: low.midY), isTaken: false)
+        waitForKey(app)
+        XCTAssertTrue(app.wait(5) { shift.frame.maxY < key.frame.minY }, "\(shift.frame)")
+        Thread.sleep(forTimeInterval: 1.5)
+        tapShift(app, isTaken: true)
+    }
+
     /// Panels with a hardware keyboard attached.
     @MainActor
     func testPanelsWithAHardwareKeyboard() throws {
