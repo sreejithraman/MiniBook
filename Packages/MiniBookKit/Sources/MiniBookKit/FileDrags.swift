@@ -27,6 +27,8 @@ protocol FileDragHost: AnyObject {
     /// Where the remote pointer is on that surface.
     var pointerOnDropWellSurface: ViewPoint? { get }
     func showFileDragNotice(_ banner: SessionBanner)
+    /// Whether the person would see a notice now.
+    var canShowFileDragNotice: Bool { get }
 }
 
 /// Drags of files between this device and the remote machine, for one session.
@@ -62,6 +64,19 @@ public final class FileDragModel {
     @ObservationIgnored private var outgoing: (any OutgoingFileDrag)?
     /// Counts ended sessions. Drags that come or go during one leave it alone.
     @ObservationIgnored private var endedSessions = 0
+    /// Drops of which nothing was sent before their session ended, until the next one says so.
+    @ObservationIgnored private var lostDrops: [LostDrop] = []
+    /// What was dropped in the sessions before this one is not mentioned: the person ended them.
+    @ObservationIgnored private var firstSessionToMention = 0
+
+    private struct LostDrop {
+        let session: Int
+        let count: Int
+        let unreadable: Int
+        /// What the one file dropped is called, if that is known.
+        let name: String?
+    }
+
     @ObservationIgnored private var watcher: Task<Void, Never>?
     /// The buttons the session was last told are down.
     @ObservationIgnored private var sentButtons: PointerButtons = []
@@ -93,6 +108,32 @@ public final class FileDragModel {
     func disconnected() {
         endedSessions += 1
         stop()
+    }
+
+    /// The person ended the session, and knows that nothing more is sent.
+    func forgetLostDrops() {
+        lostDrops = []
+        firstSessionToMention = endedSessions
+    }
+
+    /// Says once what was not sent because its session ended. Waits for a session in which it is seen.
+    func mentionLostDrops() {
+        guard let host, host.canShowFileDragNotice else { return }
+        // The session that is ending may still look connected.
+        let lost = lostDrops.filter { $0.session < endedSessions }
+        guard !lost.isEmpty else { return }
+        lostDrops.removeAll { $0.session < endedSessions }
+        let count = lost.reduce(0) { $0 + $1.count }, unreadable = lost.reduce(0) { $0 + $1.unreadable }
+        guard count > 0 else { return noteUnreadable(unreadable) }
+        let message = if count > 1 {
+            String(localized: "\(count) files weren’t sent because the connection closed. Drop them again.", bundle: #bundle)
+        } else if let name = lost.first(where: { $0.count == 1 })?.name {
+            String(localized: "“\(DroppedFile.shortened(name))” wasn’t sent because the connection closed. Drop it again.", bundle: #bundle)
+        } else {
+            String(localized: "1 file wasn’t sent because the connection closed. Drop it again.", bundle: #bundle)
+        }
+        let title = unreadable > 0 ? Self.unreadableTitle(unreadable) : String(localized: "Not Copied", bundle: #bundle)
+        host.showFileDragNotice(SessionBanner(kind: .information, title: title, message: message))
     }
 
     private func stop() {
@@ -168,9 +209,11 @@ public final class FileDragModel {
                 do {
                     destination = .folder(try await outgoing.drop())
                 } catch {
-                    // Only a drop the machine turned down is news; a session that ended says so itself.
-                    if self?.endedSessions == session, error as? FileDragError == .notAccepted { self?.noteRefusal() }
-                    for copy in await copies { copy.discard() }
+                    let isRefused = error as? FileDragError == .notAccepted
+                    if isRefused, self?.endedSessions == session { self?.noteRefusal() }
+                    let staged = await copies
+                    for copy in staged { copy.discard() }
+                    if !isRefused { self?.noteLost(names, staged: staged.count, in: session) }
                     return
                 }
             } else if let transfer, (transfer as? SSHFileTransfer)?.isSessionAccount != true {
@@ -180,6 +223,7 @@ public final class FileDragModel {
             let staged = await copies
             guard let self, self.endedSessions == session else {
                 for copy in staged { copy.discard() }
+                self?.noteLost(names, staged: staged.count, in: session)
                 return
             }
             for copy in staged { self.transfers.upload(copy, to: destination) }
@@ -197,10 +241,22 @@ public final class FileDragModel {
         ))
     }
 
+    /// Nothing of a drop was handed over before `session` ended.
+    private func noteLost(_ names: [String], staged: Int, in session: Int) {
+        guard session >= firstSessionToMention else { return }
+        let name = names.count == 1 ? names.first.flatMap { DroppedFile.isUnnamed($0) ? nil : $0 } : nil
+        lostDrops.append(LostDrop(session: session, count: staged, unreadable: max(0, names.count - staged), name: name))
+        mentionLostDrops()
+    }
+
+    private static func unreadableTitle(_ count: Int) -> String {
+        count == 1 ? String(localized: "1 Item Couldn’t Be Read", bundle: #bundle) : String(localized: "\(count) Items Couldn’t Be Read", bundle: #bundle)
+    }
+
     private func noteUnreadable(_ count: Int) {
         host?.showFileDragNotice(SessionBanner(
             kind: .information,
-            title: count == 1 ? String(localized: "1 Item Couldn’t Be Read", bundle: #bundle) : String(localized: "\(count) Items Couldn’t Be Read", bundle: #bundle),
+            title: Self.unreadableTitle(count),
             message: ""
         ))
     }
@@ -293,5 +349,15 @@ public enum DroppedFile {
         let name = suggested.flatMap { $0.isEmpty ? nil : $0 } ?? String(localized: "Untitled", bundle: #bundle)
         guard (name as NSString).pathExtension.isEmpty, let ending = UTType(typeIdentifier)?.preferredFilenameExtension else { return name }
         return "\(name).\(ending)"
+    }
+
+    /// Whether ``name(suggested:typeIdentifier:)`` had nothing to go by.
+    static func isUnnamed(_ name: String) -> Bool {
+        name.isEmpty || (name as NSString).deletingPathExtension == String(localized: "Untitled", bundle: #bundle)
+    }
+
+    /// A name short enough for a notice, with its start and its ending.
+    static func shortened(_ name: String) -> String {
+        name.count > 40 ? "\(name.prefix(24))…\(name.suffix(15))" : name
     }
 }

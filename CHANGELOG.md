@@ -7,8 +7,8 @@ made from the section for its version, so write entries as plain text for tester
 ## 1.3.0
 
 - If a connection closes while MiniBook is still preparing a file you dropped, that file is no longer sent after MiniBook
-  reconnects. To try it: drop a large file that's still in iCloud on your computer's desktop, leave MiniBook for a
-  minute, then come back. If the file isn't in Transfers after MiniBook reconnects, drop it again.
+  reconnects. A notice says that it wasn't sent, and asks you to drop it again. To try it: drop a large file that's still
+  in iCloud onto your computer's desktop, leave MiniBook for a minute, then come back.
 - On computers that support resizing, Fit This Device now fills the space around the toolbar.
   Try moving the toolbar from the bottom to the top or a side, then open and close the keyboard.
   Text may look smaller in windows where Retina won't fit at every toolbar position.

@@ -1303,7 +1303,7 @@ public final class SessionModel: Identifiable {
         startCapabilityConsumers(for: session)
         watchForSleepingScreen()
         watchForLockedScreen()
-        if case .disconnected(let reason) = session.state { sessionEnded(reason) }
+        if case .disconnected(let reason) = session.state { sessionEnded(reason) } else { fileDrags.mentionLostDrops() }
     }
 
     /// The remote machine's pointer moved without this client (someone at its own mouse, or the
@@ -2456,6 +2456,7 @@ public final class SessionModel: Identifiable {
             captureThumbnail()
             tearDownSession()
         }
+        fileDrags.forgetLostDrops()
         let ssh = takeTunnel()
         phase = .ended(.userInitiated)
         Task {
@@ -2613,6 +2614,7 @@ public final class SessionModel: Identifiable {
     private func close() {
         guard phase != .closed else { return }
         phase = .closed
+        fileDrags.forgetLostDrops()
         setPasswordEntryPresented(false)
         onPictureInPictureRequest?(false)
         waitingBanner = nil
@@ -2727,6 +2729,7 @@ public final class SessionModel: Identifiable {
             isRemoteScreenAsleep = false
         }
         clipboard.setActive(true)
+        fileDrags.mentionLostDrops()
         updateDormancy()
         dialHeldReconnect()
         connectIfWantedAfterSleep()
@@ -6499,6 +6502,8 @@ extension SessionModel: FileDragHost {
     var pointerOnDropWellSurface: ViewPoint? {
         pointerDisplay.flatMap { dropWellSurfacePoint(for: uiState.pointer, on: $0.id) }
     }
+
+    var canShowFileDragNotice: Bool { phase == .connected && !isInBackground }
 
     /// Only what went wrong with a drag is told this way.
     func showFileDragNotice(_ banner: SessionBanner) {

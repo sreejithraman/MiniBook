@@ -1933,6 +1933,41 @@ import Testing
         try await waitUntil { fixture.backend.attempts == 3 && model.phase == .connected }
     }
 
+    /// The connection for files can outlast the screen's. What was dropped before is not sent over it, and
+    /// the next session says so, but not after Sleep.
+    @Test(arguments: [false, true]) func aDropIsNotSentOverAFilesConnectionThatSurvives(sleeps: Bool) async throws {
+        let scripted = ScriptedMac()
+        let (model, fixture, connector) = try await showingApps { scripted.run($0) }
+        defer { model.disconnect() }
+        let logins = connector.logins.count
+        #expect(model.files.isSignedIn)
+        let source = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).txt")
+        try Data("contents".utf8).write(to: source)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let copy = try StagedUpload(copying: source)
+        let (copying, gate) = AsyncStream<Void>.makeStream()
+        defer { gate.finish() }
+        model.fileDrags.connected(nil)
+        #expect(model.fileDrags.drop(names: ["a.txt"], at: ViewPoint(x: 200, y: 150)) {
+            for await _ in copying {}
+            return [copy]
+        })
+        if sleeps {
+            model.sleepMac()
+            try await waitUntil { model.phase == .ended(.userInitiated) }
+            model.reconnect()
+        } else {
+            fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+        }
+        try await waitUntil { fixture.backend.sessions.count == 2 && model.phase == .connected }
+        if !sleeps { #expect(model.files.isSignedIn && model.transfers.isAvailable && connector.logins.count == logins) }
+        gate.finish()
+        try await waitUntil { !FileManager.default.fileExists(atPath: copy.file.path) }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(model.transfers.items.isEmpty)
+        #expect(model.banner?.message == (sleeps ? nil : "“a.txt” wasn’t sent because the connection closed. Drop it again."))
+    }
+
     /// Siri, a widget or a control: the session that says Disconnected is still the Mac's.
     @Test func askingToConnectAfterSleepConnectsAgain() async throws {
         let fixture = try Self.fixture()

@@ -199,8 +199,125 @@ private struct LateRefusal: FileDragAndDrop, OutgoingFileDrag {
         try await waitUntil { fixture.backend.sessions.count == 2 && model.phase == .connected }
         gate.finish()
         try await waitUntil { !exists(copy) }
+        try await waitUntil { model.banner != nil }
         #expect(model.transfers.items.isEmpty && !model.transfers.hasActivity)
+        #expect(model.banner?.title == "1 Item Couldn’t Be Read")
+        #expect(model.banner?.message == "1 file wasn’t sent because the connection closed. Drop it again.")
+    }
+
+    struct Loss: Sendable {
+        let names: [String]
+        let message: String
+    }
+
+    /// Lost while the computer has not yet said where the drop belongs. Said once, by the next session.
+    @Test(arguments: [
+        Loss(names: ["Report.pdf"], message: "“Report.pdf” wasn’t sent because the connection closed. Drop it again."),
+        Loss(names: ["a.txt", "b.txt", "c.txt"], message: "3 files weren’t sent because the connection closed. Drop them again."),
+        Loss(names: ["Untitled.png"], message: "1 file wasn’t sent because the connection closed. Drop it again."),
+        Loss(
+            names: ["Minutes of the meeting about the new building, final version.pdf"],
+            message: "“Minutes of the meeting a…nal version.pdf” wasn’t sent because the connection closed. Drop it again."
+        ),
+    ]) func theNextSessionSaysWhatWasNotSent(loss: Loss) async throws {
+        var scenario = fastScenario()
+        scenario.fileDrags?.refusalDelay = .seconds(600)
+        let fixture = try Fixture([scenario])
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        let copies = try loss.names.map { try staged($0) }
+        #expect(model.fileDrags.drop(names: loss.names, at: ViewPoint(x: 60, y: 200)) { copies })
+        try await waitUntil { session.fileDragEvents.last == .dropped(folder: nil) }
+        session.simulateDisconnect(.connectionLost(detail: ""))
+        try await waitUntil { model.banner != nil }
+        #expect(fixture.backend.sessions.count == 2 && model.phase == .connected)
+        #expect(model.banner?.title == "Not Copied" && model.banner?.message == loss.message)
+        #expect(model.banner?.needsAttention == true)
+        #expect(model.transfers.items.isEmpty && !copies.contains(where: exists))
+
+        fixture.backend.sessions[1].simulateDisconnect(.connectionLost(detail: ""))
+        try await waitUntil { fixture.backend.sessions.count == 3 && model.phase == .connected }
         #expect(model.banner == nil)
+    }
+
+    @Test func aLossWhileAwayIsSaidOnTheReturnToTheApp() async throws {
+        let fixture = try Fixture()
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let copy = try staged("a.txt")
+        let (copying, gate) = AsyncStream<Void>.makeStream()
+        defer { gate.finish() }
+        #expect(model.fileDrags.drop(names: ["a.txt"], at: try folder(in: fixture.backend.sessions[0], of: model)) {
+            for await _ in copying {}
+            return [copy]
+        })
+        model.pictureInPictureChanged(isActive: true)
+        model.sceneDidResignActive()
+        model.sceneDidEnterBackground()
+        fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+        try await waitUntil { fixture.backend.sessions.count == 2 && model.phase == .connected }
+        gate.finish()
+        try await waitUntil { !exists(copy) }
+        #expect(model.banner == nil)
+        model.sceneWillEnterForeground()
+        #expect(model.banner?.message == "“a.txt” wasn’t sent because the connection closed. Drop it again.")
+    }
+
+    /// Disconnect while the connection is up, or on its way back.
+    @Test(arguments: [false, true]) func nothingIsSaidOfADropAfterDisconnect(whileReconnecting: Bool) async throws {
+        var fixture = try Fixture()
+        if whileReconnecting { fixture.reconnection = ReconnectionPolicy(attempts: 2, initialDelay: .seconds(600), maximumDelay: .seconds(600), jitter: 0) }
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let (early, late) = (try staged("a.txt"), try staged("b.txt"))
+        let (copying, gate) = AsyncStream<Void>.makeStream()
+        defer { gate.finish() }
+        let place = try folder(in: fixture.backend.sessions[0], of: model)
+        #expect(model.fileDrags.drop(names: ["b.txt"], at: place) {
+            for await _ in copying {}
+            return [late]
+        })
+        if whileReconnecting {
+            model.fileDrags.connected(nil)
+            let (short, end) = AsyncStream<Void>.makeStream()
+            #expect(model.fileDrags.drop(names: ["a.txt"], at: place) {
+                for await _ in short {}
+                return [early]
+            })
+            fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+            try await waitUntil { model.phase == .reconnecting(attempt: 1) }
+            end.finish()
+            try await waitUntil { !exists(early) }
+        } else {
+            early.discard()
+        }
+        model.disconnect()
+        model.reconnect()
+        try await waitUntil { model.phase == .connected }
+        gate.finish()
+        try await waitUntil { !exists(late) }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(model.banner == nil && model.transfers.items.isEmpty)
+    }
+
+    @Test func aDropPartlyHandedOverIsLeftToTheTransferList() async throws {
+        var scenario = fastScenario()
+        scenario.transferRate = 100
+        let fixture = try Fixture([scenario])
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let session = fixture.backend.sessions[0]
+        let copies = [try staged("a.txt", contents: "a"), try staged("b.txt", contents: String(repeating: "b", count: 100_000)), try staged("c.txt")]
+        #expect(model.fileDrags.drop(names: ["a.txt", "b.txt", "c.txt"], at: try folder(in: session, of: model)) { copies })
+        try await waitUntil { model.transfers.items.first?.state == .finished && model.transfers.items[1].state == .running }
+        session.simulateDisconnect(.connectionLost(detail: ""))
+        try await waitUntil { fixture.backend.sessions.count == 2 && model.phase == .connected && !model.transfers.hasActiveTransfers }
+        #expect(model.transfers.items.map(\.name) == ["a.txt", "b.txt", "c.txt"])
+        #expect(model.transfers.items.map(\.state) == [
+            .finished, .failed(message: TransferQueue.interruptedMessage), .failed(message: "The session ended."),
+        ])
+        #expect(model.banner == nil && !copies.contains(where: exists))
     }
 
     @Test func aRefusalThatComesAfterTheSessionIsNotShownOverTheNext() async throws {

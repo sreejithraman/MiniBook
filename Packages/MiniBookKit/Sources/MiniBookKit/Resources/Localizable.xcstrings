@@ -11,7 +11,9 @@
     "%@ Mbps" : {},
     "%@ sees a request and can let you view and control what’s on screen." : {},
     "%@ with %@" : {},
+    "%lld files weren’t sent because the connection closed. Drop them again." : {},
     "%lld Items Couldn’t Be Read" : {},
+    "1 file wasn’t sent because the connection closed. Drop it again." : {},
     "1 Item Couldn’t Be Read" : {},
     "A %@-bit RSA key can be broken. Use one only for a server that accepts nothing stronger." : {},
     "About Dragging Files" : {},
@@ -484,7 +486,8 @@
     "“%@” still didn’t accept this iPhone. If its screen was locked, unlock it and try again. Otherwise check in the terminal that the command ran without an error, and as the user you sign in as." : {},
     "“%@” still doesn’t answer over SSH. Check that the command in the terminal has finished without an error." : {},
     "“%@” stopped sharing its screen, logged out or shut down." : {},
-    "“%@” was locked. Nothing was typed." : {}
+    "“%@” was locked. Nothing was typed." : {},
+    "“%@” wasn’t sent because the connection closed. Drop it again." : {}
   },
   "version" : "1.0"
 }
