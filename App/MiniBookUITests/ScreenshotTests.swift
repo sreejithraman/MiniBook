@@ -810,7 +810,7 @@ final class ScreenshotTests: XCTestCase {
             app.openMoreRows()
             app.tapMoreRow(app.element("show-windows"))
             app.buttons["Trust"].firstMatch.waitToExist().tap()
-            app.buttons["mac-apps-quit"].waitToExist()
+            XCTAssertTrue(app.macApp("com.apple.Safari").waitToExist().waitForValue(containing: "In front", timeout: 10))
         }
     }
 

@@ -419,7 +419,7 @@ struct MorePanel: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: min(tileWidth, textSize.isAccessibilitySize ? 220 : 120)), spacing: 8, alignment: .top)], spacing: 8) {
                 ForEach(SessionCommandCatalog.moreTiles(session.controls.morePlan, in: context, hasKeyboardChoice: session.offersKeyboardChoice,
                                                             isLargeText: textSize.isAccessibilitySize,
-                                                            hasSleep: session.showsAppsPage && session.showsWindows), id: \.self) { item in
+                                                            hasMacState: session.hasMacState), id: \.self) { item in
                     switch item {
                     case .command(let command): tile(command, in: context)
                     case .passwords:

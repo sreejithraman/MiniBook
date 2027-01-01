@@ -110,14 +110,29 @@ final class MacAppsTests: XCTestCase {
         let quit = app.buttons["mac-apps-quit"].waitToExist(), question = app.staticTexts["quit-question"]
         // The second of two quick taps sends nothing either.
         quit.waitForFrame("at rest") { !$0.isEmpty }
+        let place = quit.frame
         quit.doubleTap()
         app.expectRemoteDisplay(staysAt: "0 key presses")
         XCTAssertTrue(question.waitForNonExistence(timeout: 9))
         quit.tapAtRest()
         question.waitToExist()
-        XCTAssertTrue(question.waitForNonExistence(timeout: 9))
-        XCTAssertTrue(quit.wait(for: \.isHittable, toEqual: true, timeout: 3))
-        app.expectRemoteDisplay(staysAt: "0 key presses")
+        XCTAssertFalse(question.waitForNonExistence(timeout: 2))
+        XCTAssertTrue(question.waitForNonExistence(timeout: 7))
+        XCTAssertTrue((app.remoteDisplay.value as? String)?.contains(" 0 key presses, 0 clicks") == true)
+        let hittable = quit.wait(for: \.isHittable, toEqual: true, timeout: 3)
+        // Keep the accessibility check even if a touch at the same spot works.
+        defer { XCTAssertTrue(hittable) }
+        let center = CGPoint(x: place.midX, y: place.midY)
+        let cancel = app.buttons["quit-cancel"]
+        guard !question.exists, !app.buttons["quit-confirm"].exists, !cancel.exists,
+              quit.isEnabled, quit.frame.contains(center), app.frame.contains(center) else {
+            return XCTFail("Quit did not return to its place")
+        }
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: center.x - app.frame.minX, dy: center.y - app.frame.minY)).tap()
+        question.waitToExist()
+        cancel.waitToExist().tap()
+        XCTAssertTrue(question.waitForNonExistence(timeout: 3))
+        app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
     }
 
     /// Hide App is in More, for the app in front.

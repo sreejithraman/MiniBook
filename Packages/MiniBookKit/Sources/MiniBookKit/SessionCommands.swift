@@ -689,7 +689,7 @@ public enum SessionCommandCatalog {
     /// A command that is on the toolbar or in the title bar is left out, and is back as soon as that way to it goes.
     /// The keyboard button's menu is one, but with `isLargeText` holding the button shows its name instead.
     public static func moreTiles(_ plan: ToolbarPlan, in context: SessionCommandContext, hasKeyboardChoice: Bool = false, isLargeText: Bool = false,
-                                 hasSleep: Bool = false) -> [MoreTile] {
+                                 hasMacState: Bool = false) -> [MoreTile] {
         var reachable = context.titleCommands.union(context.commandsBelow.filter { $0 == .paste })
         if plan.keys != .absent { reachable.formUnion(toolbarKeys(in: context)) }
         if plan.showsTouchMode { reachable.insert(.toggleInputMode) }
@@ -703,14 +703,15 @@ public enum SessionCommandCatalog {
         }
         let displays: [SessionCommand] = context.capabilities.contains(.displayChoice) ? [.view] : []
         // The presets are for every toolbar: its own Zoom goes between the whole desktop and the last zoom.
-        let hide = SessionCommand.shortcut(MacShortcut.hide.shortcut)
-        let app: [MoreTile] = context.desktopPage == .apps && !reachable.contains { $0.doesTheSame(as: hide) } ? [.hideApp] : []
+        // Over SSH, Hide targets the app shown in front. A pinned ⌘H goes to whichever app has focus.
+        let hide = SessionCommand.shortcut(MacShortcut.hide.shortcut).combination
+        let hasHide = context.desktopPage == .apps && (hasMacState || !reachable.contains { $0.combination == hide })
         return offered([.zoom, .fullScreen, .mute, .toggleInputMode, .paste, .composeText, .dictate])
             // Whatever else pastes this device's clipboard.
             + (context.capabilities.contains(.devicePaste) ? [.passwords] : [])
             + (hasKeyboardChoice && (plan.panels != .shown || isLargeText) ? [.keyboards] : [])
             + offered([.files] + displays + moreComputerCommands(in: context))
-            + app + (hasSleep ? [.sleep] : [])
+            + (hasHide ? [.hideApp] : []) + (hasMacState ? [.sleep] : [])
             + offered([.quality, .highDynamicRange, .desktopOnly, .pictureInPicture,
                        .showWindows, .showApps, .keyboardShortcuts, .editToolbar, .gestureGuide])
     }

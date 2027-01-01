@@ -668,6 +668,7 @@ public final class SessionModel: Identifiable {
         macDesk.pressArrow = { [weak self] in _ = self?.send($0.shortcut) }
         desk.beforeWindowChange = { [weak self] in self?.canChangeWindows() == true }
         macDesk.beforeWindowChange = desk.beforeWindowChange
+        macDesk.onQuitTargetChange = { [weak self] in self?.cancelQuit() }
         macDesk.onFocusChange = { [weak self] in
             self?.uiState.endPasswordReturn()
             self?.cancelQuit()
@@ -2312,6 +2313,8 @@ public final class SessionModel: Identifiable {
         info != nil && info?.desktopEnvironment != .hyprland && kind?.isMac == true && !computer.observeOnly && !computer.isDemo
     }
 
+    public var hasMacState: Bool { showsAppsPage && macDesk.state != nil }
+
     /// The app in front on a Mac, while it is known: seen over SSH with the Apps page on screen, and
     /// since the last ⌘Tab.
     public var frontApp: MacState.App? { macDesk.state?.front }
@@ -2325,12 +2328,14 @@ public final class SessionModel: Identifiable {
 
     public func hideApp(_ app: MacState.App.ID) {
         guard acceptsInput else { return }
+        cancelQuit()
         macDesk.hide(app)
     }
 
     /// Asks an app to quit, as its Quit command would: one with unsaved work asks about it on the Mac.
     public func quitApp(_ app: MacState.App.ID) {
         guard acceptsInput else { return }
+        cancelQuit()
         macDesk.quit(app)
     }
 
@@ -2490,6 +2495,7 @@ public final class SessionModel: Identifiable {
         guard takesKeys, canPerform(shortcut) else { return }
         switch shortcut {
         case .hide, .quit:
+            cancelQuit()
             // The keys would act on whichever app the Mac has brought forward since, unseen here.
             guard let front = macDesk.state?.frontApp else { break }
             shortcut == .hide ? macDesk.hide(front) : macDesk.quit(front)
@@ -2503,28 +2509,43 @@ public final class SessionModel: Identifiable {
 
     /// Whether to quit the app in front, asked on the Apps page. Over as soon as another app may be in front.
     public struct QuitQuestion: Sendable, Hashable {
+        private let id = UUID()
+        public let askedAt = ContinuousClock.now
         /// `nil` where the Mac cannot be asked which it is.
         public let app: MacState.App?
+
+        public func timed(voiceOver: Bool, switchControl: Bool) -> Self? {
+            voiceOver || switchControl ? nil : self
+        }
     }
 
     public var quitQuestion: QuitQuestion? {
-        guard let askedToQuit, canPerform(.quit), askedToQuit.app == nil ? macDesk.state == nil : askedToQuit.app?.id == frontApp?.id else { return nil }
-        return askedToQuit
+        guard let question = uiState.askedToQuit, shownPage == .apps, canPerform(.quit),
+              question.app == nil ? macDesk.state == nil : question.app?.id == frontApp?.id else { return nil }
+        return question
     }
 
     public func askToQuit() {
-        guard canPerform(.quit) else { return }
-        askedToQuit = QuitQuestion(app: frontApp)
+        guard shownPage == .apps, canPerform(.quit) else { return }
+        uiState.askedToQuit = QuitQuestion(app: frontApp)
     }
 
-    public func cancelQuit() { if askedToQuit != nil { askedToQuit = nil } }
+    private func cancelQuit() {
+        if uiState.askedToQuit != nil { uiState.askedToQuit = nil }
+    }
+
+    public func cancelQuit(_ question: QuitQuestion) {
+        if uiState.askedToQuit == question { cancelQuit() }
+    }
 
     /// Quits the app that the question named, or none where that is no longer in front.
     public func quit(_ question: QuitQuestion) {
-        let isStillAsked = quitQuestion == question
-        askedToQuit = nil
-        guard isStillAsked else { return }
-        if let app = question.app { quitApp(app.id) } else { perform(MacShortcut.quit) }
+        guard quitQuestion == question else { return }
+        cancelQuit()
+        if let app = question.app { return quitApp(app.id) }
+        // A queued ⌘Q could reach another app after a waiting ⌘Tab.
+        guard !isPasteOnItsWay else { return showWaitingForText() }
+        perform(MacShortcut.quit)
     }
 
     // MARK: User intents — session
@@ -4908,7 +4929,6 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var commandsDown: KeyModifiers = []
     /// ⌘Tab was pressed there, and a ⌘ is still down.
     @ObservationIgnored private var isSwitchingApps = false
-    private var askedToQuit: QuitQuestion?
 
     /// The page about the desktop itself, which a tap on the Desktop zone shows and hides.
     public var desktopPage: DeckPage? { deckPages.first(where: \.isAboveTrackpad) }
@@ -6309,15 +6329,16 @@ public final class SessionModel: Identifiable {
         case .key(let key):
             guard key.phase == .down else { break }
             let isStep = key.modifiers.hasControl && (key.key == .leftArrow || key.key == .rightArrow)
-            let goesElsewhere = isStep || key.key == .tab && (key.modifiers.hasCommand || !commandsDown.isEmpty)
-            // After ⌘Q of their own the question would be about the next app.
-            if goesElsewhere || key.key == .q && (key.modifiers.hasCommand || !commandsDown.isEmpty) { cancelQuit() }
+            let command = key.modifiers.hasCommand || !commandsDown.isEmpty
+            let goesElsewhere = isStep || key.key == .tab && command
+            // After ⌘H or ⌘Q of their own the question would be about the next app.
+            if goesElsewhere || command && (key.key == .h || key.key == .q) { cancelQuit() }
             macDesk.personActed(goesElsewhere: goesElsewhere)
         case .pointer(let pointer):
             macDesk.pointerMoved(on: macDesk.map?.display(shownAs: pointer.display, in: layout)?.id)
             if !pointer.buttons.isEmpty {
                 // It may be on a window of another app, and then only the Mac knows.
-                if let askedToQuit, askedToQuit.app == nil { cancelQuit() }
+                if let askedToQuit = uiState.askedToQuit, askedToQuit.app == nil { cancelQuit() }
                 macDesk.personActed()
             }
         case .scroll(let scroll):

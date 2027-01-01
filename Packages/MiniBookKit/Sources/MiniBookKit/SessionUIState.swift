@@ -410,10 +410,12 @@ public final class SessionUIState {
     /// Displays); ``pointer`` is then in its pixels. `nil` while the pointer is on the shown display.
     public internal(set) var pointerDisplay: DisplayID?
     public internal(set) var inputMode: InputMode
+    var askedToQuit: SessionModel.QuitQuestion?
     /// What the keyboard control last chose for the bottom of the screen.
     public internal(set) var inputPanel: InputPanel {
         didSet {
             guard inputPanel != oldValue else { return }
+            askedToQuit = nil
             if showsKeyboard { endPasswordReturn() }
             if !isApplyingPanel {
                 isOpeningUndecided = false
@@ -440,6 +442,7 @@ public final class SessionUIState {
     public internal(set) var isMoreOpen = false {
         didSet {
             guard isMoreOpen != oldValue else { return }
+            if isMoreOpen { askedToQuit = nil }
             keyboardHeight = nil
             isMoreGivingWay = false
             if oldValue { letMoreGiveWay() }
@@ -583,7 +586,9 @@ public final class SessionUIState {
 
     /// The trackpad has the workspace map or a Mac's apps above it, where there are any: whichever of
     /// the two was used last, folded like a laptop or not.
-    public internal(set) var isWorkspaceMapChosen = false
+    public internal(set) var isWorkspaceMapChosen = false {
+        didSet { if !isWorkspaceMapChosen { askedToQuit = nil } }
+    }
 
     /// Only the overlay needs space in the viewport. A docked deck has a separate pane.
     public var hasOverlayDeck: Bool { !isDeckDocked && deckSurface != nil }

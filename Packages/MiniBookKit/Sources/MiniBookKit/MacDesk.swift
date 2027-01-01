@@ -380,11 +380,13 @@ public final class MacDesk: Desk {
     /// stop making sense.
     public private(set) var state: MacState? {
         didSet {
+            if (oldValue == nil) != (state == nil) || oldValue?.frontApp != state?.frontApp { onQuitTargetChange?() }
             if state == nil { map = nil }
             if let app = state?.frontApp { lastFront = app }
         }
     }
 
+    @ObservationIgnored var onQuitTargetChange: (() -> Void)?
     @ObservationIgnored var onFocusChange: (() -> Void)?
     @ObservationIgnored private var lastFront: MacState.App.ID? {
         didSet { if let oldValue, oldValue != lastFront { onFocusChange?() } }
@@ -952,7 +954,13 @@ public final class MacDesk: Desk {
 
     private func show(_ found: MacMap) {
         canStep = found.canStep
-        if map != found { map = found }
+        if map != found {
+            // The same app can be in front on two Spaces.
+            if let map, map.displays.contains(where: { old in
+                found.displays.first { $0.id == old.id }?.current != old.current
+            }) { onQuitTargetChange?() }
+            map = found
+        }
         if !hasMapReply { hasMapReply = true }
     }
 

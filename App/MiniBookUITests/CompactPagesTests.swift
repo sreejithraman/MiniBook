@@ -86,7 +86,7 @@ final class CompactPagesTests: XCTestCase {
         }
     }
 
-    /// A row of Spaces whose windows can be tapped, the keys, and a trackpad that is one plain shape to its corners.
+    /// One row of Spaces, three keys and a trackpad that takes taps right to its corners.
     @MainActor
     func testTheMacsSpacesAreInOneRow() throws {
         let app = try open("mac-spaces-displays")

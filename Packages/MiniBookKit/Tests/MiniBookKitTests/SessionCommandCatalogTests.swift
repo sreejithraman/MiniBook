@@ -209,15 +209,21 @@ extension SessionCommandCatalog {
     }
 
     /// What was a key under a Mac's apps before, unless the toolbar has it.
-    @Test func moreHidesAMacsAppAndPutsItToSleep() {
+    @Test func moreHidesAMacsAppAndPutsItToSleep() throws {
         var mac = mac
         mac.desktopPage = nil
-        #expect(Catalog.moreTiles(wide, in: mac, hasSleep: true).filter { [.hideApp, .sleep].contains($0) } == [.sleep])
+        #expect(Catalog.moreTiles(wide, in: mac, hasMacState: true).filter { [.hideApp, .sleep].contains($0) } == [.sleep])
         mac.desktopPage = .apps
-        let more = Catalog.moreTiles(wide, in: mac, hasSleep: true)
+        let more = Catalog.moreTiles(wide, in: mac, hasMacState: true)
         #expect(more.firstIndex(of: .hideApp).map { more[$0 + 1] } == .sleep && !Catalog.moreTiles(wide, in: mac).contains(.sleep))
-        mac.pinned = [.shortcut(MacShortcut.hide.shortcut)]
-        #expect(!Catalog.moreTiles(wide, in: mac).contains(.hideApp) && Catalog.moreTiles(.collapsed, in: mac).contains(.hideApp))
+        let recorded = try #require(RecordedShortcut(.h, modifiers: .leftCommand))
+        for id in ["windows.hide", recorded.command.id] {
+            mac.pinned = PinnedCommands(ids: [id]).commands
+            #expect(mac.pinned?.first?.combination == SessionCommand.shortcut(MacShortcut.hide.shortcut).combination)
+            #expect(!Catalog.moreTiles(wide, in: mac).contains(.hideApp))
+            #expect(Catalog.moreTiles(.collapsed, in: mac).contains(.hideApp))
+            #expect(Catalog.moreTiles(wide, in: mac, hasMacState: true).contains(.hideApp))
+        }
     }
 
     @Test func moreTakesWhatAShortToolbarHasNoRoomFor() {

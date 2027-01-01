@@ -19,7 +19,6 @@ struct MacAppsPage: View {
     @State private var presses = 0
     @State private var images = AppIconImages()
     @State private var quitWidth: CGFloat = 0
-    @State private var askedAt: ContinuousClock.Instant?
     @Namespace private var front
     @AccessibilityFocusState private var focus: Focus?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -68,10 +67,7 @@ struct MacAppsPage: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("mac-apps")
         .onAppear { session.macDesk.beginWatching() }
-        .onDisappear {
-            session.macDesk.endWatching()
-            session.cancelQuit()
-        }
+        .onDisappear { session.macDesk.endWatching() }
     }
 
     /// The page has the Spaces, or is about to. Wherever there is room for the Mac's apps while it can
@@ -250,6 +246,7 @@ struct MacAppsPage: View {
 
     private var actions: some View {
         let question = session.quitQuestion
+        let timed = question?.timed(voiceOver: isVoiceOverOn, switchControl: isSwitchControlOn)
         // Beside the picture there is only room for the icons. A name on only some of the keys looks broken.
         return ViewThatFits(in: .horizontal) {
             actions(named: true)
@@ -259,21 +256,23 @@ struct MacAppsPage: View {
         .accessibilityHidden(question != nil)
         .overlay {
             if let question {
-                ask(question).transition(reduceMotion ? .opacity : .move(edge: .trailing))
+                ask(question)
+                    .onDisappear { session.cancelQuit(question) }
+                    .transition(reduceMotion ? .opacity : .move(edge: .trailing))
             }
         }
         .buttonStyle(KeyCapButtonStyle())
         .frame(height: WorkspaceMapLayout.actionsHeight)
         .clipShape(.rect(cornerRadius: KeyTone.cornerRadius))
         .animation(reduceMotion ? .easeOut(duration: 0.18) : .snappy(duration: 0.26), value: question)
-        .task(id: question) {
-            guard question != nil, !isVoiceOverOn, !isSwitchControlOn else { return }
+        .task(id: timed) {
+            guard let timed else { return }
             try? await Task.sleep(for: Self.questionTime)
-            if !Task.isCancelled { session.cancelQuit() }
+            if !Task.isCancelled { session.cancelQuit(timed) }
         }
         .onChange(of: question) { old, new in
             // Whatever ended it, it does not come back by itself.
-            if new == nil { session.cancelQuit() }
+            if new == nil, let old { session.cancelQuit(old) }
             focus = new != nil ? .question : old != nil ? .quit : nil
         }
     }
@@ -299,7 +298,7 @@ struct MacAppsPage: View {
             .accessibilityIdentifier("quit-question")
             Button {
                 // On its way in, it passes under the finger.
-                guard askedAt.map({ $0.duration(to: .now) > .milliseconds(350) }) ?? true else { return }
+                guard question.askedAt.duration(to: .now) > .milliseconds(350) else { return }
                 act { session.quit(question) }
             } label: {
                 Text("Quit").font(.footnote.weight(.semibold)).foregroundStyle(.white)
@@ -307,13 +306,13 @@ struct MacAppsPage: View {
             .buttonStyle(QuitButtonStyle())
             .frame(width: 74)
             .accessibilityIdentifier("quit-confirm")
-            Button { session.cancelQuit() } label: { Text("Cancel").font(.footnote.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8) }
+            Button { session.cancelQuit(question) } label: { Text("Cancel").font(.footnote.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8) }
                 .frame(width: max(quitWidth, 76))
                 .accessibilityIdentifier("quit-cancel")
         }
         .background(Color(uiColor: .secondarySystemBackground))
         .accessibilityElement(children: .contain)
-        .accessibilityAction(.escape) { session.cancelQuit() }
+        .accessibilityAction(.escape) { session.cancelQuit(question) }
     }
 
     private func face(of shortcut: MacShortcut) -> (title: LocalizedStringKey, icon: String) {
@@ -331,7 +330,6 @@ struct MacAppsPage: View {
         return Button {
             act {
                 guard shortcut == .quit else { return session.perform(shortcut) }
-                askedAt = .now
                 session.askToQuit()
             }
         } label: {
