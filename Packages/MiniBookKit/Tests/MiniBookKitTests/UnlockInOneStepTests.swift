@@ -132,7 +132,7 @@ import Testing
         defer { rig.model.disconnect() }
         try await answer(rig)
         #expect(rig.typed() == "demo" && rig.returns() == 1)
-        #expect(!rig.model.isReturnAwaited)
+        #expect(!rig.model.isReturnAwaited && rig.model.passwordReturn == nil)
         #expect(rig.session().receivedInput.last?.key?.key == .returnOrEnter)
         rig.computer.set(isLocked: false)
         try await waitUntil { !rig.model.isLockedAtItsScreen }
@@ -231,6 +231,7 @@ import Testing
         #expect(rig.typed() == "demo" && rig.returns() == 0)
         // Return would go to something else.
         if ["unlocked", "field"].contains(then) { #expect(!rig.model.isReturnAwaited) }
+        if ["field closed", "checking", "another user"].contains(then) { #expect(rig.model.passwordReturn == nil) }
         if ["failed", "silent", "field closed", "checking"].contains(then) { #expect(rig.model.isReturnAwaited) }
         try await wait()
         #expect(rig.typed() == "demo" && rig.returns() == 0, "nor later")
@@ -252,6 +253,58 @@ import Testing
         }
         try await answer(rig)
         #expect(rig.typed() == "demo" && rig.returns() == 0)
+    }
+
+    @Test(arguments: ["keyboard", "scroll", "display", "control", "none"])
+    func returnAfterAnAnswerFromTheMac(_ change: String) async throws {
+        let rig = try await rig(), clock = rig.clock, model = rig.model
+        defer { model.disconnect() }
+        let session = rig.session()
+        rig.computer.whileAnswerIsOnItsWay.withLock {
+            $0 = .init {
+                await MainActor.run {
+                    clock.advance(by: .seconds(1))
+                    switch change {
+                    case "display", "control":
+                        session.simulateTakingInput(false, byChangingControl: change == "control")
+                        session.simulateTakingInput(true, byChangingControl: change == "control")
+                    case "keyboard": model.setInputPanel(.systemKeyboard); model.setInputPanel(.trackpad)
+                    case "scroll": model.pointerScrolled(by: ViewVector(dx: 0, dy: -10), at: ViewPoint(x: 100, y: 100), phase: .none)
+                    default: break
+                    }
+                }
+            }
+        }
+        try await answer(rig)
+        #expect(rig.returns() == 0 && (model.passwordReturn != nil) == (change == "none"))
+    }
+
+    @Test(arguments: ["app", "field"])
+    func returnBelongsToTheMacsField(_ change: String) async throws {
+        let rig = try await rig(), model = rig.model, mac = rig.computer.mac
+        defer { model.disconnect() }
+        mac.change { ($0.isLocked, $0.asksForPassword) = (false, true) }
+        try await waitUntil { model.unlockOffer == nil }
+        rig.session().simulateNotice(.remoteSecureInput(true))
+        try await waitUntil { model.unlockOffer?.reason == .passwordField }
+        model.macDesk.beginWatching()
+        defer { model.macDesk.endWatching() }
+        try await waitUntil { model.macDesk.state?.frontApp == "com.apple.Safari" }
+        _ = await model.macDesk.console(for: "demo")
+        model.typePassword("example")
+        let button = try #require(model.passwordReturn)
+        if change == "app" {
+            mac.change { $0.front = "com.apple.mail" }
+            _ = await model.macDesk.look()
+            try await waitUntil { model.macDesk.state?.frontApp == "com.apple.mail" }
+        } else {
+            mac.change { $0.fieldOwner += 1 }
+            _ = await model.macDesk.console(for: "demo")
+        }
+        #expect(model.uiState.passwordReturn == nil)
+        rig.clock.advance(by: .seconds(1))
+        model.pressPasswordReturn(button)
+        #expect(model.passwordReturn == nil && rig.returns() == 0)
     }
 
     /// Somebody at the computer may have unlocked it since.

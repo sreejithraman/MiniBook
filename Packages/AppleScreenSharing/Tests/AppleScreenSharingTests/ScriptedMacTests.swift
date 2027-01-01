@@ -1199,18 +1199,23 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         let events = session.events()
         #expect(session.capabilities.control.isAvailable)
         let actions = try #require(session.capabilities.remoteActions.value)
+        let before = session.inputInterruptions
+        var interrupted = false
         transport.latest.sendStatus(10)
         for await event in events {
+            if case .notice(.inputInterrupted) = event { interrupted = true }
             if case .capabilitiesChanged(let capabilities) = event {
                 #expect(capabilities.control.unavailableReason == .notPermitted)
                 #expect(capabilities.remoteActions.unavailableReason == .notPermitted)
                 break
             }
         }
+        #expect(interrupted && session.inputInterruptions == before + 1)
         // One looked up before that sends nothing now, nor once control is back.
         try await actions.perform(.missionControl)
         transport.latest.sendStatus(9)
         await until("control to come back") { session.capabilities.control.isAvailable }
+        #expect(session.inputInterruptions == before + 1)
         try await #require(session.capabilities.remoteActions.value).perform(.showDesktop)
         func keys() -> [ScriptedMac.Received] {
             transport.latest.record.withLock { $0.messages.filter { if case .key = $0 { true } else { false } } }
@@ -1224,6 +1229,7 @@ private func expected(width: Int, height: Int, generation: (Int, Int) -> Int = {
         var options = ScriptedMac.Options()
         options.isObserveOnly = true
         let session = try await AppleScreenSharingBackend.patient.connect(request(ScriptedMacTransport(options: options)))
+        #expect(session.capabilities.control.unavailableReason == .notPermitted)
         #expect(session.capabilities.remoteActions.unavailableReason == .notPermitted)
         await session.disconnect()
     }

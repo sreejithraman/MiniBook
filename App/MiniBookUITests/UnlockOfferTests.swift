@@ -54,7 +54,7 @@ final class UnlockOfferTests: XCTestCase {
         app.element("owner-check-offer").waitToExist()
         let value = app.remoteDisplay.value as? String ?? ""
         XCTAssertTrue(value.contains("1 passwords") && value.contains("typed “”"), value)
-        XCTAssertFalse(app.element("password-typed").exists, "Return was pressed")
+        XCTAssertFalse(app.buttons["password-return"].exists, "Return was pressed")
         XCTAssertFalse(unlock.exists, "it is unlocked")
         let picture = XCTAttachment(screenshot: app.screenshot())
         picture.name = "owner-check-offer"
@@ -122,8 +122,132 @@ final class UnlockOfferTests: XCTestCase {
         checkChoices(app, "")
         app.buttons["unlock-offer"].tapAtRest()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 passwords"), "\(app.remoteDisplay.value ?? "")")
-        app.element("password-typed").waitToExist()
+        app.buttons["password-return"].waitToExist()
         app.expectRemoteDisplay(staysAt: "typed “”, 0 key presses", "no Return")
+    }
+
+    @MainActor
+    func testMacPasswordLeavesReturnAvailable() {
+        let app = openPasswordField()
+        let password = app.buttons["unlock-offer"]
+        let frame = password.frameAtRest()
+        let middle = app.element("password-choices").frame.midX
+        let x = min(0.9, max(0.1, (middle - frame.minX) / frame.width))
+        password.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5)).doubleTap()
+        app.buttons["password-return"].waitToExist()
+        app.expectRemoteDisplay(staysAt: "typed “”, 0 key presses, 0 clicks, 0 secondary clicks, 0 scrolls, 0 touches, 1 passwords")
+    }
+
+    @MainActor
+    func testReturnBelowANotice() throws {
+        let app = passwordFieldWithANotice()
+        app.buttons["unlock-offer"].tapAtRest()
+        let button = app.buttons["password-return"].waitToExist()
+        Thread.sleep(forTimeInterval: 0.6)
+        button.doubleTap()
+        expectOneReturn(app)
+        app.terminate()
+        for attempt in 1...5 {
+            if try tapsReturnTwice(isLast: attempt == 5) { break }
+        }
+    }
+
+    @MainActor
+    private func passwordFieldWithANotice(extra: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-MiniBookScenario", "password-field-notice", "-MiniBookAutoConnect", "-MiniBookDiagnostics"] + extra
+        app.launch()
+        return app
+    }
+
+    @MainActor
+    private func expectOneReturn(_ app: XCUIApplication) {
+        XCTAssertTrue(app.buttons["password-return"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.element("session-banner").waitForNonExistence(timeout: 5))
+        app.expectRemoteDisplay(staysAt: "typed “”, 1 key presses, 0 clicks, 0 secondary clicks, 0 scrolls, 0 touches, 1 passwords")
+    }
+
+    /// Taps the button, the same place right after it, and once more later. Returns false if that went wrong and XCTest
+    /// was slower than the button, which stays for 6 s, or than the 4 s in which a second tap counts as a repeat.
+    /// The last time that is a failure.
+    @MainActor
+    private func tapsReturnTwice(isLast: Bool) throws -> Bool {
+        let app = passwordFieldWithANotice(extra: ["-MiniBookRepeatTapIsSlow"])
+        defer { app.terminate() }
+        let offer = app.buttons["unlock-offer"].waitToExist()
+        _ = offer.frameAtRest()
+        let typed = ProcessInfo.processInfo.systemUptime
+        offer.tap()
+        app.buttons["password-return"].waitToExist()
+        // One look for everything: each takes a while.
+        let screen = try app.snapshot()
+        guard let button = screen.first("password-return"), let banner = screen.first("session-banner"), let display = screen.first("remote-display") else {
+            XCTAssertFalse(isLast, "The Return button, the notice or the desktop is missing")
+            return false
+        }
+        XCTAssertGreaterThan(button.frame.minY, banner.frame.maxY)
+        let place = app.remoteDisplay.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: button.frame.midX - display.frame.minX, dy: button.frame.midY - display.frame.minY))
+        Thread.sleep(forTimeInterval: 0.5)
+        let before = ProcessInfo.processInfo.systemUptime
+        place.tap()
+        let between = ProcessInfo.processInfo.systemUptime
+        place.tap()
+        let after = ProcessInfo.processInfo.systemUptime
+        XCTContext.runActivity(named: "First tap within \(between - typed) s, both in \(after - before) s") { _ in }
+        // A second tap after those 4 s would count as a click.
+        let isOnce = app.waitForRemoteDisplay(containing: "1 key presses, 0 clicks", timeout: 5)
+        if !isOnce, !isLast, between - typed >= 6 || after - before >= 4 { return false }
+        expectOneReturn(app)
+        Thread.sleep(forTimeInterval: 3.2)
+        place.tap()
+        app.expectRemoteDisplay(staysAt: "1 key presses, 1 clicks, 0 secondary clicks, 0 scrolls, 0 touches, 1 passwords")
+        return true
+    }
+
+    @MainActor
+    func testReturnBesideTheToolbarWithTheTrackpadOpen() throws {
+        for large in [false, true] {
+            let extra = large ? ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] : []
+            let app = openPasswordField(extra: extra)
+            app.showInputPanel("Trackpad")
+            app.moveToolbar(to: .right)
+            let toolbar = app.element("control-strip").frameAtRest()
+            let window = app.windowFrame
+            XCTAssertTrue(app.isOpen(.trackpad))
+            app.buttons["unlock-offer"].tapAtRest()
+            let button = app.buttons["password-return"].waitToExist()
+            keep(app, large ? "return-large-text" : "return")
+            let snapshot = try button.snapshot()
+            button.doubleTap()
+            let frame = snapshot.frame
+            XCTAssertEqual(snapshot.label, "Return")
+            XCTAssertTrue(frame.height >= 43.9 && window.contains(frame))
+            XCTAssertFalse(frame.intersects(toolbar))
+            XCTAssertTrue(button.waitForNonExistence(timeout: 5))
+            app.expectRemoteDisplay(staysAt: "typed “”, 1 key presses, 0 clicks, 0 secondary clicks, 0 scrolls, 0 touches, 1 passwords")
+            app.terminate()
+        }
+    }
+
+    @MainActor
+    func testReturnStaysOnTheOpenKeyboard() {
+        for docked in [false, true] {
+            let app = openPasswordField(extra: docked ? ["-MiniBookFoldOverride", "docked"] : [])
+            if !docked { app.showInputPanel("System Keyboard") }
+            let keyboard = docked ? app.element("mac-keyboard") : app.keyboards.keys["b"].firstMatch
+            keyboard.waitToExist()
+            app.buttons["unlock-offer"].tapAtRest()
+            XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 passwords"))
+            XCTAssertTrue(keyboard.exists)
+            let button = app.buttons["password-return"]
+            XCTAssertFalse(button.exists)
+            app.press(.trackpad)
+            XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+            app.expectRemoteDisplay(staysAt: "typed “”, 0 key presses, 0 clicks")
+            XCTAssertFalse(button.exists)
+            app.terminate()
+        }
     }
 
     @MainActor
@@ -139,7 +263,7 @@ final class UnlockOfferTests: XCTestCase {
         app.buttons["other-password"].tapAtRest()
         field.waitToExist().typeText("hunter2\n")
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 passwords"), "\(app.remoteDisplay.value ?? "")")
-        app.element("password-typed").waitToExist()
+        app.buttons["password-return"].waitToExist()
         keep(app, "typed")
         app.expectRemoteDisplay(staysAt: "typed “”, 0 key presses", "no Return")
     }
@@ -298,5 +422,15 @@ final class UnlockOfferTests: XCTestCase {
         XCTAssertTrue(password.waitForNonExistence(timeout: 10))
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 passwords"), "\(app.remoteDisplay.value ?? "")")
         XCTAssertFalse(unlock.exists, "a password went for this request")
+    }
+}
+
+private extension XCUIElementSnapshot {
+    func first(_ identifier: String) -> (any XCUIElementSnapshot)? {
+        if self.identifier == identifier { return self }
+        for child in children {
+            if let found = child.first(identifier) { return found }
+        }
+        return nil
     }
 }

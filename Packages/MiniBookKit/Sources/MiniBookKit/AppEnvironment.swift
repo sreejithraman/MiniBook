@@ -3,6 +3,7 @@
 // Modified 2026-12-12 for MiniBook.
 
 public import Foundation
+import Observation
 import RemoteDesktopCore
 import AppleScreenSharing
 import VNCBackend
@@ -189,6 +190,16 @@ public final class AppEnvironment {
         library.onEdited = { [weak sessions] in sessions?.showChosenKinds() }
         sessions.onSessionOpened = { [weak library, weak sessions] in
             library?.activeComputerIDs = sessions?.activeComputerIDs ?? []
+            if options.scenarioName == "password-field-notice" {
+                Task { [weak sessions] in
+                    let notice = SessionBanner(kind: .information, title: "Connected", message: "")
+                    for await awaits in Observations({ [weak sessions] in sessions?.presented?.isReturnAwaited }) {
+                        guard let session = sessions?.presented, let awaits else { return }
+                        if awaits { session.show(notice) }
+                        else if session.banner?.id == notice.id { session.dismissBanner(); return }
+                    }
+                }
+            }
         }
         sessions.onSessionClosed = { [weak library, weak sessions] in
             library?.activeComputerIDs = sessions?.activeComputerIDs ?? []

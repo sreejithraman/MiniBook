@@ -9,6 +9,9 @@ made from the section for its version, so write entries as plain text for tester
 - On computers that support resizing, Fit This Device now fills the space around the toolbar.
   Try moving the toolbar from the bottom to the top or a side, then open and close the keyboard.
   Text may look smaller in windows where Retina won't fit at every toolbar position.
+- When MiniBook types a password and leaves Return to you, a Return button appears if the keyboard is closed.
+  It stays for six seconds, or longer with VoiceOver or Switch Control on. To try it, open the trackpad, select
+  a password field on your Mac, tap Mac Password, then tap Return.
 - With TailRemote and Fit This Device, tapping a Space on another display now explains why you
   can’t see it and leaves that display alone when MiniBook can identify it. Connection details
   now say TailRemote.

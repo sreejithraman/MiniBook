@@ -379,7 +379,21 @@ public final class MacDesk: Desk {
     /// What is running; `nil` without a connection, before the first answer, and when the answers
     /// stop making sense.
     public private(set) var state: MacState? {
-        didSet { if state == nil { map = nil } }
+        didSet {
+            if state == nil { map = nil }
+            if let app = state?.frontApp { lastFront = app }
+        }
+    }
+
+    @ObservationIgnored var onFocusChange: (() -> Void)?
+    @ObservationIgnored private var lastFront: MacState.App.ID? {
+        didSet { if let oldValue, oldValue != lastFront { onFocusChange?() } }
+    }
+    @ObservationIgnored private var lastConsole: MacConsole.Answer? {
+        didSet {
+            guard let lastConsole else { return }
+            if lastConsole.lock != .asking && lastConsole.lock != .field || oldValue != nil && oldValue != lastConsole { onFocusChange?() }
+        }
     }
 
     /// When ``state`` was asked for, and when the person last did something on the Mac.
@@ -626,7 +640,9 @@ public final class MacDesk: Desk {
         guard let line, !isGoingToSleep, case .output(let output) = await reply(to: .console, on: line, within: patience),
               line === self.line
         else { return nil }
-        return MacConsole.answer(for: user, byAccountName: byAccountName, from: output)
+        let answer = MacConsole.answer(for: user, byAccountName: byAccountName, from: output)
+        if let answer { lastConsole = answer }
+        return answer
     }
 
     /// The same and the app in front, in one answer. Waits for what MiniBook has on its way there, but not longer than
@@ -641,7 +657,10 @@ public final class MacDesk: Desk {
                 let moves = line.moves
                 guard case .output(let output) = await reply(to: .consoleAndLook, on: line, within: left), isOn() else { break }
                 if line.moves == moves, !isChangingApps {
-                    return (MacConsole.answer(for: user, from: MacCommand.consoleUsers(from: output)), MacCommand.state(from: output)?.frontApp)
+                    let answer = (console: MacConsole.answer(for: user, from: MacCommand.consoleUsers(from: output)), app: MacCommand.state(from: output)?.frontApp)
+                    if let app = answer.app { lastFront = app }
+                    if let console = answer.console { lastConsole = console }
+                    return answer
                 }
             }
             try? await clock.sleep(for: min(Self.movingDelay, max(left, .zero)))
@@ -830,7 +849,9 @@ public final class MacDesk: Desk {
                       case .output(let windows) = await reply(to: .map(everySpace: false), on: line, within: left), isOn() else { return nil }
                 if line.moves == moves, !isChangingApps {
                     switch MacMap.reading(from: windows) {
-                    case .map(let map): return Front(app: app, map: map)
+                    case .map(let map):
+                        lastFront = app
+                        return Front(app: app, map: map)
                     case .unusable: return nil
                     case .moving: break
                     }

@@ -349,7 +349,7 @@ public struct AppleScreenSharingBackend: RemoteDesktopBackend {
                 await session.disconnect()
                 throw .cancelled
             }
-            session.core.shared.withLock { $0.inputLostUntil = .now + session.core.timing.inputLossAfterLayout }
+            session.core.updateInputReadiness { $0.inputLostUntil = .now + session.core.timing.inputLossAfterLayout }
             return session
         }
         throw .authenticationFailed(detail: previousFailure)
@@ -689,6 +689,7 @@ public final class ARDSession: RemoteSession {
     public var capabilities: SessionCapabilities { core.shared.withLock { $0.capabilities } }
     public var isRemoteScreenLocked: Bool { core.shared.withLock { $0.isScreenLocked } }
     public var isTakingInput: Bool { !core.isMac || core.shared.withLock { $0.isTakingInput } }
+    public var inputInterruptions: Int { core.shared.withLock { $0.inputInterruptions } }
     public var input: any InputSink { core }
 
     public func events() -> AsyncStream<SessionEvent> { core.events.subscribe() }

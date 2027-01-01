@@ -15,6 +15,8 @@ import UIKit
     nonisolated static let repeatTime = slowForTests ?? .milliseconds(400)
     /// The same where a panel opened under the finger. Longer, as a panel takes longer to come. Keep the two apart.
     nonisolated static let panelOpenerTime = slowForTests ?? .milliseconds(600)
+    /// The same for the Return button after a password.
+    nonisolated static let returnTime = slowForTests ?? .milliseconds(600)
 
     /// How long the toolbar's handle waits once the toolbar has made room for iOS's keyboard, in seconds.
     nonisolated static let handleTime: TimeInterval = {
