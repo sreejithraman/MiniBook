@@ -1192,7 +1192,7 @@ import Testing
     @Test(arguments: [false, true]) func loginPasswordFinishesBeforeAnAppChange(cancelled: Bool) async throws {
         let scripted = ScriptedMac(), hold = Mutex(false), asking = Mutex(false)
         let (model, fixture, _) = try await showingApps { command in
-            if command == MacCommand.console.commandLine, hold.withLock({ $0 }) {
+            if command == MacCommand.consoleAndLook.commandLine, hold.withLock({ $0 }) {
                 asking.withLock { $0 = true }
                 while hold.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(10)) }
             }

@@ -27,6 +27,8 @@ made from the section for its version, so write entries as plain text for tester
   Paste menu now asks first when MiniBook can't tell that a password field is selected there. Tap Type Password to go
   on, or Cancel. To try it: with no password field selected, hold Paste in the toolbar, choose Login Password, then tap
   Cancel.
+- MiniBook checks more carefully what is on screen before it types a password. If that may have changed, it types nothing
+  and asks you to try again.
 - Unlock now unlocks your computer in one step: tap it, pass Face ID or Touch ID if you require it, and MiniBook types
   the password and presses Return. It does that only while your computer confirms over SSH that your own lock screen is
   asking, so turn on Show Apps for a Mac or Show Windows for Omarchy. Otherwise you press Return yourself, as before, and

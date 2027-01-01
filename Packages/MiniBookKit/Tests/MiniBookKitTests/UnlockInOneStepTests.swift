@@ -237,13 +237,17 @@ import Testing
     }
 
     /// What it says by itself while it is asked is newer than its answer.
-    @Test func aNoticeAfterTypingLeavesReturnToThePerson() async throws {
+    @Test(arguments: [false, true]) func aNoticeAfterTypingLeavesReturnToThePerson(waits: Bool) async throws {
         let rig = try await rig(), session = rig.session()
         defer { rig.model.disconnect() }
+        let model = rig.model, arrived = try #require(model.arrivedEvents), before = model.secureInputNotices
+        try await waitUntil { arrived.count == 0 }
+        model.leavesEventsWaiting = waits
         rig.computer.afterTyping.withLock {
             $0 = .init {
                 session.simulateNotice(.remoteSecureInput(false))
-                try await Task.sleep(for: .milliseconds(100))
+                // Collected, and handled unless it is to wait.
+                while await waits ? arrived.count == 0 : model.secureInputNotices == before { try await Task.sleep(for: .milliseconds(5)) }
             }
         }
         try await answer(rig)

@@ -382,6 +382,10 @@ public final class MacDesk: Desk {
         didSet { if state == nil { map = nil } }
     }
 
+    /// When ``state`` was asked for, and when the person last did something on the Mac.
+    @ObservationIgnored private var asked = -Double.infinity
+    @ObservationIgnored private var acted = -Double.infinity
+
     /// How often the front app in ``state`` has stopped being known: with a ⌘Tab, and as the apps go off
     /// screen or come back. A look that began before says nothing of the time after.
     @ObservationIgnored private var lapses = 0
@@ -625,13 +629,24 @@ public final class MacDesk: Desk {
         return MacConsole.answer(for: user, byAccountName: byAccountName, from: output)
     }
 
-    /// The same, with the app in front right after it.
-    func consoleAndFront(for user: String, within patience: Duration) async -> (console: MacConsole.Answer, app: MacState.App.ID)? {
-        guard let line, !isGoingToSleep, case .output(let output) = await reply(to: .consoleAndLook, on: line, within: patience),
-              line === self.line, let app = MacCommand.state(from: output)?.frontApp,
-              let console = MacConsole.answer(for: user, from: MacCommand.consoleUsers(from: output))
-        else { return nil }
-        return (console, app)
+    /// The same and the app in front, in one answer. Waits for what MiniBook has on its way there, but not longer than
+    /// `patience` in all, and goes on only while it `isWanted`. Either is `nil` without a clear answer.
+    func consoleAndFront(for user: String, within patience: Duration, while isWanted: () -> Bool) async -> (console: MacConsole.Answer?, app: MacState.App.ID?) {
+        guard let line else { return (nil, nil) }
+        let end = clock.uptime + patience / .seconds(1)
+        var left: Duration { .seconds(end - clock.uptime) }
+        func isOn() -> Bool { line === self.line && !isPaused && !isGoingToSleep && !Task.isCancelled && isWanted() && left > .zero }
+        while isOn() {
+            if !isChangingApps {
+                let moves = line.moves
+                guard case .output(let output) = await reply(to: .consoleAndLook, on: line, within: left), isOn() else { break }
+                if line.moves == moves, !isChangingApps {
+                    return (MacConsole.answer(for: user, from: MacCommand.consoleUsers(from: output)), MacCommand.state(from: output)?.frontApp)
+                }
+            }
+            try? await clock.sleep(for: min(Self.movingDelay, max(left, .zero)))
+        }
+        return (nil, nil)
     }
 
     /// Waits for the changes on their way, and says whether another request would still be sent.
@@ -643,6 +658,7 @@ public final class MacDesk: Desk {
     /// A shortcut that may have changed what is running was sent, or a change was asked for whose
     /// effect takes a moment.
     func changeSent() {
+        acted = clock.uptime
         guard let line else { return }
         line.moves += 1
         restart(after: Self.settleDelay + .seconds(max(0, line.slidesEnd - clock.uptime)))
@@ -668,6 +684,7 @@ public final class MacDesk: Desk {
     /// not much later, when it would take away what they are at. Control-Left, Control-Right or ⌘Tab of their
     /// own takes its place.
     func personActed(goesElsewhere: Bool = false) {
+        acted = clock.uptime
         // Also called for the keys pressed on the way, and for what a paste held up from before the tap.
         guard !isPressing, sending.map({ !$0.isPressing && $0.taps == taps }) ?? true else { return }
         if goesElsewhere { endTrip() } else { hasActed = true }
@@ -693,6 +710,9 @@ public final class MacDesk: Desk {
     func pointerMoved(on display: @autoclosure () -> MacMap.Display.ID?) {
         if let pointedDisplay, display() != pointedDisplay { strays += 1 }
     }
+
+    /// The app in front as last shown, unless the person has done something on the Mac about then or since.
+    var shownFront: MacState.App.ID? { asked > acted + Self.settleDelay / .seconds(1) ? state?.frontApp : nil }
 
     private func lapse() {
         state?.frontApp = nil
@@ -761,6 +781,7 @@ public final class MacDesk: Desk {
                 line.isDoubtful = false
                 line.isSuspect = false
                 if state != found { state = found }
+                self.asked = asked
                 onAccent?(found.accent)
                 fetchIcons(for: found, on: line)
             } else {
