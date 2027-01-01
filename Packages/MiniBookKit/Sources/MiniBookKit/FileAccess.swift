@@ -119,7 +119,7 @@ public enum RemoteFolder {
 
 /// SFTP over a connection, with the folder that the desktop there keeps its downloads in. A Linux desktop
 /// can have another one than "Downloads", named in its own language or chosen by its user.
-struct SSHFileTransfer: FileTransfer {
+final class SSHFileTransfer: FileTransfer {
     let base: any FileTransfer
     /// Without a shell, ask SFTP alone for the folder.
     let shell: (any SSHSessionHandle)?

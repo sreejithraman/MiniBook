@@ -654,6 +654,8 @@ public final class SessionModel: Identifiable {
         }
         files.onShellChanged = { [weak self] shell in
             self?.connectDesk()
+            self?.keyCheck?.cancel()
+            self?.keyCheck = nil
             guard let self, let shell else { return }
             self.sshAnswered(over: shell)
             self.learnWakeAddress(over: shell)
@@ -1303,7 +1305,7 @@ public final class SessionModel: Identifiable {
         startCapabilityConsumers(for: session)
         watchForSleepingScreen()
         watchForLockedScreen()
-        if case .disconnected(let reason) = session.state { sessionEnded(reason) }
+        if case .disconnected(let reason) = session.state { sessionEnded(reason) } else { showPendingFileNotices() }
     }
 
     /// The remote machine's pointer moved without this client (someone at its own mouse, or the
@@ -1363,7 +1365,7 @@ public final class SessionModel: Identifiable {
     }
 
     /// Handles the events collected so far, in order.
-    private func handleArrivedEvents() {
+    func handleArrivedEvents() {
         while let arrivedEvents, arrivedEvents.attempt == attempt, let event = arrivedEvents.next() { handle(event) }
     }
 
@@ -1478,7 +1480,7 @@ public final class SessionModel: Identifiable {
         isAwaitingPicture = false
         settleConnectionFeedback(.ready)
         endResuming()
-        showKeyNotice()
+        showPendingFileNotices()
     }
 
     private func sessionEnded(_ reason: DisconnectReason) {
@@ -1918,6 +1920,7 @@ public final class SessionModel: Identifiable {
             let works = await self.shownDesk.look()
             guard self.attempt == token, !Task.isCancelled else { return }
             self.windowSignIn = nil
+            defer { self.showPendingFileNotices() }
             if works {
                 self.savedDefaults?.set(true, forKey: self.wantsWindowsKey)
                 return
@@ -2047,6 +2050,7 @@ public final class SessionModel: Identifiable {
 
     public func cancelWindowSetup() {
         windowSetup = nil
+        showPendingFileNotices()
     }
 
     // MARK: Turning SSH on
@@ -2063,9 +2067,9 @@ public final class SessionModel: Identifiable {
     /// Files make way for the offer, which needs the desktop in view, and come back once it has worked.
     public func turnOnSSHForFiles() {
         guard canTurnOnSSH, prompts.pending == nil else { return }
-        setFilesPresented(false)
         sshStartup = nil
         offerToTurnOnSSH(forFiles: true)
+        setFilesPresented(false)
     }
 
     /// The command is in the offer already, for the user to read before anything happens there.
@@ -2104,7 +2108,6 @@ public final class SessionModel: Identifiable {
                 self.sshStartupFailed()
             } else {
                 self.setFilesPresented(true)
-                self.showKeyNotice()
             }
         }
     }
@@ -2119,6 +2122,7 @@ public final class SessionModel: Identifiable {
             wantsWindows = false
         }
         if files.isSigningIn { files.signOut() }
+        showPendingFileNotices()
     }
 
     private func sshStartupFailed() {
@@ -2136,16 +2140,32 @@ public final class SessionModel: Identifiable {
 
     static func keyOnItsWayKey(of computer: UUID) -> String { "session.sshKeyOnItsWay.\(computer.uuidString)" }
 
+    @ObservationIgnored private var keyCheck: Task<Void, Never>? {
+        didSet {
+            keyWait?.cancel()
+            keyWait = nil
+            keyHasPriority = keyCheck != nil
+        }
+    }
+    @ObservationIgnored private var keyWait: Task<Void, Never>?
+    private var keyHasPriority = false
+
     /// Once Omarchy's command has run, only keys can sign in. What else this device has saved for the
     /// same account gets the key too, and the user is told of the rest.
     private func sshAnswered(over shell: any SSHSessionHandle) {
+        // Show Windows can finish the sign-in without bringing Files back.
+        let wasStarting = sshStartup != nil
         sshStartup = nil
+        defer { if wasStarting { showPendingFileNotices() } }
         guard !computer.isDemo, let name = keyOnItsWay, let key = dependencies.ladder.ssh?.keys.key(named: name),
               let check = WindowSetup.commandAsking(whetherOnly: key)
         else { return }
-        Task { [weak self] in
-            guard let output = try? await shell.run(check), String(decoding: output, as: UTF8.self).contains(WindowSetup.onlyKeys),
-                  let self, self.keyOnItsWay == name
+        keyCheck = Task { [weak self] in
+            let output = try? await shell.run(check)
+            guard let self, !Task.isCancelled else { return }
+            self.keyCheck = nil
+            guard let output, String(decoding: output, as: UTF8.self).contains(WindowSetup.onlyKeys),
+                  self.keyOnItsWay == name
             else { return }
             self.keyOnItsWay = nil
             self.passOn(keyNamed: name)
@@ -2180,18 +2200,50 @@ public final class SessionModel: Identifiable {
             kind: .information, title: String(localized: "Password Sign-In over SSH Is Off", bundle: #bundle),
             message: String(localized: "In MiniBook, this affects \(left.map { "“\($0)”" }.formatted(.list(type: .and))). Add an SSH key for that account to keep using SSH there.", bundle: #bundle), needsAttention: true
         )
-        showKeyNotice()
+        showPendingFileNotices()
     }
 
-    /// Waits while Files cover the banner, for the connection to be back, and for a notice that comes first.
     @ObservationIgnored private var keyNotice: SessionBanner?
 
-    private func showKeyNotice() {
-        guard let keyNotice, session != nil, phase == .connected, banner?.comesFirst != true,
-              !uiState.isFilesPresented, filesReturn == nil
+    @ObservationIgnored private var waitingForFileNotice = false
+
+    /// Show Windows can still report a failure after sign-in. A picker or question can outlast Files.
+    private var fileNoticeMustWait: Bool {
+        (keyNotice == nil && keyHasPriority) || isOpeningWindows || prompts.pending != nil
+            || controls.hasTitlePanel || uiState.asksBeforeLoginPassword || fileDrags.remoteDrag != nil
+    }
+
+    /// Files can give way to setup or a tool and never reopen. Retry when any of them finishes.
+    func showPendingFileNotices() {
+        guard keyNotice != nil || fileDrags.hasLostDrops,
+              session?.state.isDisconnected == false, phase == .connected, !isInBackground, banner?.comesFirst != true,
+              !uiState.isFilesPresented, uiState.presentedTool == nil, filesReturn == nil,
+              windowSetup == nil, sshStartup == nil
         else { return }
-        self.keyNotice = nil
-        show(keyNotice)
+        // Only the drop's wait expires. A later answer can still warn about other accounts.
+        if keyHasPriority, keyWait == nil, fileDrags.hasLostDrops {
+            keyWait = Task { [weak self, clock = dependencies.clock] in
+                try? await clock.sleep(for: HyprlandDesk.patience)
+                if !Task.isCancelled { self?.keyHasPriority = false }
+            }
+        }
+        if fileNoticeMustWait {
+            guard !waitingForFileNotice else { return }
+            waitingForFileNotice = true
+            _ = withObservationTracking { fileNoticeMustWait } onChange: { [weak self] in
+                Task { @MainActor in
+                    self?.waitingForFileNotice = false
+                    self?.showPendingFileNotices()
+                }
+            }
+            return
+        }
+        if let keyNotice {
+            self.keyNotice = nil
+            show(keyNotice)
+        } else {
+            fileDrags.mentionLostDrops()
+        }
     }
 
     /// Ends the setup with its key chosen for the computer, which serves Files and later sessions too.
@@ -2215,6 +2267,7 @@ public final class SessionModel: Identifiable {
         windowSignIn?.task?.cancel()
         if windowSignIn?.isOwn == true, files.isSigningIn { files.signOut() }
         windowSignIn = nil
+        showPendingFileNotices()
     }
 
     /// Brings back windows the user left showing, when there is a strip to show them. It may have to
@@ -2456,6 +2509,7 @@ public final class SessionModel: Identifiable {
             captureThumbnail()
             tearDownSession()
         }
+        fileDrags.cancelPendingDrops()
         let ssh = takeTunnel()
         phase = .ended(.userInitiated)
         Task {
@@ -2505,6 +2559,7 @@ public final class SessionModel: Identifiable {
         connectTask?.cancel()
         connectTask = nil
         attempt += 1
+        heldReconnect = nil
         guard let session else {
             close()
             return
@@ -2612,6 +2667,7 @@ public final class SessionModel: Identifiable {
     private func close() {
         guard phase != .closed else { return }
         phase = .closed
+        fileDrags.cancelPendingDrops()
         setPasswordEntryPresented(false)
         onPictureInPictureRequest?(false)
         waitingBanner = nil
@@ -2726,6 +2782,7 @@ public final class SessionModel: Identifiable {
             isRemoteScreenAsleep = false
         }
         clipboard.setActive(true)
+        showPendingFileNotices()
         updateDormancy()
         dialHeldReconnect()
         connectIfWantedAfterSleep()
@@ -2899,7 +2956,7 @@ public final class SessionModel: Identifiable {
     public func dismissBanner() {
         bannerTask?.cancel()
         banner = nil
-        showKeyNotice()
+        showPendingFileNotices()
         if banner == nil, let (waiting, until) = waitingBanner {
             waitingBanner = nil
             if dependencies.clock.uptime < until { show(waiting) }
@@ -3314,7 +3371,7 @@ public final class SessionModel: Identifiable {
             cancelDictation()
         }
         uiState.isFilesPresented = presented
-        showKeyNotice()
+        showPendingFileNotices()
     }
 
     /// A session tool needs the keyboard and an unobstructed sheet presentation.
@@ -3333,12 +3390,13 @@ public final class SessionModel: Identifiable {
             releaseAllInput()
         }
         uiState.presentedTool = tool
+        if tool == nil { showPendingFileNotices() }
     }
 
     /// Send only on explicit confirmation and never after this connection has ended.
     public func submitComposedText(_ text: String) {
         guard uiState.isComposingText, acceptsInput, !text.isEmpty else { return }
-        uiState.presentedTool = nil
+        setPresentedTool(nil)
         enter(text)
     }
 
@@ -6466,6 +6524,8 @@ extension SessionModel {
 }
 
 extension SessionModel: FileDragHost {
+    var fileDragSessionState: SessionState? { session?.state }
+
     var pictureTakesFileDrags: Bool { acceptsInput && dropWellSurface == .device }
 
     func remotePlace(under point: ViewPoint) -> (display: DisplayID, position: PixelPoint)? {

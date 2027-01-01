@@ -3,7 +3,9 @@
 
 import Foundation
 import RemoteDesktopCore
+import RemoteDesktopInteraction
 import RemoteDesktopSimulated
+import RemoteDesktopTransport
 import Synchronization
 import Testing
 @testable import MiniBookKit
@@ -22,6 +24,10 @@ private final class StubNetwork: Sendable {
     init(answering: Set<String> = [], refusing: Set<String> = [], down: Set<String> = []) {
         self.down = down
         state = Mutex((answering, refusing, []))
+    }
+
+    func moveAway() {
+        state.withLock { $0.answering = [away]; $0.refusing = [home] }
     }
 
     var asked: [String] { state.withLock { $0.asked } }
@@ -371,6 +377,128 @@ private func unreachable() -> SimulationScenario {
         #expect(connector.logins.map(\.server) == [saved])
         #expect(connector.logins.map(\.address) == [Endpoint(host: host, port: 22)])
         model.disconnect()
+    }
+
+    @Test(arguments: ["before teardown", "same address", "another address", "second return", "held terminal"])
+    func aDropNeedsItsOriginalConnection(_ timing: String) async throws {
+        let network = StubNetwork(answering: [home])
+        var mac = proving()
+        mac.fileTransferCanBrowse = false
+        var fixture = try fixture(network, host: away, awayHost: "", byHost: [home: mac, away: mac])
+        fixture.nearby = Endpoint(host: home, port: 5900)
+        let storage = try await SimulatedBackend(scenario: fastScenario()).connect(
+            ConnectionRequest(transport: SimulatedTransport(), prompts: StaticPromptHandler(username: "demo", password: "demo"))
+        )
+        defer { Task { await storage.disconnect() } }
+        let files = try #require(storage.capabilities.fileTransfer.value)
+        var server = ScriptedSSHConnector.Server()
+        server.files = files
+        server.password = "demo"
+        let connector = ScriptedSSHConnector(server)
+        let hostKeys = InMemoryKnownHostsStore()
+        await hostKeys.remember(server.hostKey, for: Endpoint(host: away, port: 22))
+        fixture.ssh = SSHServices(connector: connector, hostKeys: hostKeys, keys: SSHKeyStore(secrets: fixture.secrets))
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        model.files.signIn()
+        await model.files.waitUntilSettled()
+        try #require(model.files.isSignedIn)
+        let screen = fixture.backend.sessions[0]
+        let display = try #require(screen.layout.displays.first)
+        let folder = try #require(screen.desktopFolderFrame(on: display.id))
+        let point = model.uiState.viewport.viewPoint(for: PixelPoint(x: Double(folder.x + 2), y: Double(folder.y + 2)))
+        let original = try #require(model.transfers.transfer as? SSHFileTransfer)
+        let handle = try #require(connector.handles.first)
+        func checkSSH() throws {
+            try #require(connector.logins.count == 1 && !handle.isClosed)
+            try #require((model.files.transfer as? SSHFileTransfer) === original)
+            try #require((model.transfers.transfer as? SSHFileTransfer) === original)
+        }
+        let before = timing == "before teardown"
+        let repeated = timing == "second return" || timing == "held terminal"
+        if !before {
+            screen.simulateDisconnect(.remoteClosed(detail: nil))
+            try await waitUntil { if case .ended = model.phase { true } else { false } }
+            try #require(model.files.isSignedIn && model.fileDragSessionState == nil)
+            try checkSSH()
+        }
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        func stage(_ name: String) throws -> StagedUpload {
+            let url = directory.appending(path: name)
+            try Data("contents".utf8).write(to: url)
+            return try StagedUpload(copying: url)
+        }
+        let copy = try stage("a.txt")
+        let (copying, gate) = AsyncStream<Void>.makeStream()
+        defer { gate.finish() }
+        try #require(model.fileDrags.drop(names: ["a.txt"], at: point) {
+            for await _ in copying {}
+            return [copy]
+        })
+        if before {
+            try await waitUntil { screen.fileDragEvents.last == .dropped(folder: "/Users/demo/Documents") }
+            let events = try #require(model.arrivedEvents)
+            model.leavesEventsWaiting = true
+            screen.simulateDisconnect(.remoteClosed(detail: nil))
+            try await waitUntil { events.count > 0 }
+            gate.finish()
+            try await waitUntil { !FileManager.default.fileExists(atPath: copy.file.path) }
+            #expect(model.phase == .connected && model.banner == nil)
+            model.leavesEventsWaiting = false
+            model.handleArrivedEvents()
+        }
+        if timing == "another address" { network.moveAway() }
+        model.reconnect()
+        try await waitUntil { fixture.backend.sessions.count == 2 && model.phase == .connected }
+        if timing == "another address" {
+            try #require(!model.files.isSignedIn)
+            model.files.signIn()
+            await model.files.waitUntilSettled()
+            try #require(connector.logins.map(\.address?.host) == [home, away])
+        } else {
+            #expect(connector.logins.count == 1)
+        }
+        try #require(model.files.isSignedIn)
+        if repeated {
+            try checkSSH()
+            let second = fixture.backend.sessions[1]
+            let events = try #require(model.arrivedEvents)
+            model.leavesEventsWaiting = timing == "held terminal"
+            second.simulateDisconnect(.remoteClosed(detail: nil))
+            if model.leavesEventsWaiting {
+                try await waitUntil { events.count > 0 }
+                try #require(second.state.isDisconnected && model.phase == .connected)
+                try checkSSH()
+                gate.finish()
+                try await waitUntil { !FileManager.default.fileExists(atPath: copy.file.path) && !model.transfers.hasActiveTransfers }
+                try #require(model.phase == .connected && model.banner == nil)
+                model.leavesEventsWaiting = false
+                model.handleArrivedEvents()
+            }
+            try await waitUntil { if case .ended = model.phase { true } else { false } }
+            try checkSSH()
+            model.reconnect()
+            try await waitUntil { fixture.backend.sessions.count == 3 && model.phase == .connected }
+            try #require(fixture.backend.hosts == [home, home, home])
+            try checkSSH()
+        }
+        gate.finish()
+        try await waitUntil { !FileManager.default.fileExists(atPath: copy.file.path) && !model.transfers.hasActiveTransfers }
+        let continues = timing == "same address" || repeated
+        if continues { try checkSSH() }
+        #expect(model.transfers.items.map(\.state) == (continues ? [.finished] : []))
+        #expect(try await files.list(directory: "/Users/demo/Documents").allSatisfy { $0.name != "a.txt" })
+        let downloads = try await files.defaultUploadDirectory()
+        #expect(try await files.list(directory: downloads).map(\.name) == (continues ? ["a.txt"] : []))
+        #expect(model.takeBannerAnnouncement() == (continues ? nil : "Not Copied. “a.txt” wasn’t sent because the connection closed. Drop it again."))
+        #expect(model.takeBannerAnnouncement() == nil)
+
+        let fresh = try stage("fresh.txt")
+        try #require(model.fileDrags.drop(names: ["fresh.txt"], at: point) { [fresh] })
+        try await waitUntil { !FileManager.default.fileExists(atPath: fresh.file.path) }
+        #expect(try await files.list(directory: "/Users/demo/Documents").contains { $0.name == "fresh.txt" })
     }
 
     @Test func theNearbyAddressIsNotTriedBeforeTheMacHasProvedItself() async throws {

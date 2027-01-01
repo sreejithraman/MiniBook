@@ -1933,6 +1933,99 @@ import Testing
         try await waitUntil { fixture.backend.attempts == 3 && model.phase == .connected }
     }
 
+    /// The connection for files can outlast the screen's. What was dropped before is not sent over it, and
+    /// the next session says so, but not after Sleep.
+    @Test(arguments: [false, true]) func aDropIsNotSentOverAFilesConnectionThatSurvives(sleeps: Bool) async throws {
+        let scripted = ScriptedMac()
+        let (model, fixture, connector) = try await showingApps { scripted.run($0) }
+        defer { model.disconnect() }
+        let logins = connector.logins.count
+        #expect(model.files.isSignedIn)
+        let source = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).txt")
+        try Data("contents".utf8).write(to: source)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let copy = try StagedUpload(copying: source)
+        let (copying, gate) = AsyncStream<Void>.makeStream()
+        defer { gate.finish() }
+        model.fileDrags.connected(nil)
+        #expect(model.fileDrags.drop(names: ["a.txt"], at: ViewPoint(x: 200, y: 150)) {
+            for await _ in copying {}
+            return [copy]
+        })
+        if sleeps {
+            model.sleepMac()
+            try await waitUntil { model.phase == .ended(.userInitiated) }
+            model.reconnect()
+        } else {
+            fixture.backend.sessions[0].simulateDisconnect(.connectionLost(detail: ""))
+        }
+        try await waitUntil { fixture.backend.sessions.count == 2 && model.phase == .connected }
+        if !sleeps { #expect(model.files.isSignedIn && model.transfers.isAvailable && connector.logins.count == logins) }
+        gate.finish()
+        try await waitUntil { !FileManager.default.fileExists(atPath: copy.file.path) }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(model.transfers.items.isEmpty)
+        #expect(model.banner?.message == (sleeps ? nil : "“a.txt” wasn’t sent because the connection closed. Drop it again."))
+    }
+
+    @Test(arguments: [false, true])
+    func endingFilesCancelsADropBegunAfterTheScreenDisconnected(sleeps: Bool) async throws {
+        let scripted = ScriptedMac(), isHeld = Mutex(true)
+        let (model, fixture, _) = try await showingApps(from: [Self.mac(), fastScenario()]) { command in
+            if command == SSHFileTransfer.command { return Data("found:/Users/demo/Downloads".utf8) }
+            let answer = scripted.run(command)
+            while command.contains("pmset sleepnow"), isHeld.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
+            return answer
+        }
+        defer {
+            isHeld.withLock { $0 = false }
+            model.disconnect()
+        }
+        if sleeps {
+            model.sleepMac()
+            try await waitUntil { scripted.current.isAsleep }
+        }
+        fixture.backend.sessions[0].simulateDisconnect(.remoteClosed(detail: nil))
+        try await waitUntil { if case .ended = model.phase { true } else { false } }
+        try #require(model.files.isSignedIn && model.transfers.isAvailable)
+        let folder = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func staged(_ name: String) throws -> StagedUpload {
+            let url = folder.appending(path: name)
+            try Data("contents".utf8).write(to: url)
+            return try StagedUpload(copying: url)
+        }
+        let copy = try staged("a.txt")
+        let (copying, gate) = AsyncStream<Void>.makeStream()
+        defer { gate.finish() }
+        try #require(model.fileDrags.drop(names: ["a.txt"], at: ViewPoint(x: 200, y: 150)) {
+            for await _ in copying {}
+            return [copy]
+        })
+        if sleeps {
+            isHeld.withLock { $0 = false }
+            try await waitUntil { model.phase == .ended(.userInitiated) }
+        } else {
+            model.disconnect()
+        }
+        model.reconnect()
+        try await waitUntil { model.phase == .connected }
+        gate.finish()
+        try await waitUntil { !FileManager.default.fileExists(atPath: copy.file.path) }
+        #expect(model.transfers.items.map(\.state) == [])
+        #expect(!model.transfers.hasActivity && model.banner == nil)
+        let files = try #require(fixture.backend.sessions[1].capabilities.fileTransfer.value)
+        let downloads = try await files.defaultUploadDirectory()
+        #expect(try await files.list(directory: downloads).isEmpty)
+
+        let fresh = try staged("fresh.txt")
+        let id = model.transfers.upload(fresh, to: model.files.usualDestination)
+        try await waitUntil { model.transfers.items.first { $0.id == id }?.state == .finished }
+        #expect(try await files.list(directory: downloads).map(\.name) == ["fresh.txt"])
+        #expect(!FileManager.default.fileExists(atPath: fresh.file.path))
+    }
+
     /// Siri, a widget or a control: the session that says Disconnected is still the Mac's.
     @Test func askingToConnectAfterSleepConnectsAgain() async throws {
         let fixture = try Self.fixture()

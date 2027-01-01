@@ -10,6 +10,8 @@ import UniformTypeIdentifiers
 /// What drags of files need from the session they belong to.
 @MainActor
 protocol FileDragHost: AnyObject {
+    /// The screen may have disconnected before its last event reaches the app.
+    var fileDragSessionState: SessionState? { get }
     /// Whether a finger over the remote picture steers the remote pointer: the picture is on this
     /// device and the session sends input. Without that, a drag of this device's files has no
     /// place on the remote machine to be let go at.
@@ -27,6 +29,7 @@ protocol FileDragHost: AnyObject {
     /// Where the remote pointer is on that surface.
     var pointerOnDropWellSurface: ViewPoint? { get }
     func showFileDragNotice(_ banner: SessionBanner)
+    func showPendingFileNotices()
 }
 
 /// Drags of files between this device and the remote machine, for one session.
@@ -60,6 +63,13 @@ public final class FileDragModel {
     @ObservationIgnored private var drags: (any FileDragAndDrop)?
     /// The remote machine's drag for a drag from this device that is over the picture now.
     @ObservationIgnored private var outgoing: (any OutgoingFileDrag)?
+    /// Advances when the screen disconnects or the person ends the session, but not when drags come or go.
+    @ObservationIgnored private var endedSessions = 0
+    /// Drops of which nothing was sent before their session ended, until the next one says so.
+    @ObservationIgnored private var lostDrops: (count: Int, unreadable: Int, name: String?)?
+    /// Disconnect and Sleep cancel earlier drops from both the screen and Files.
+    @ObservationIgnored private var firstUncancelledSession = 0
+
     @ObservationIgnored private var watcher: Task<Void, Never>?
     /// The buttons the session was last told are down.
     @ObservationIgnored private var sentButtons: PointerButtons = []
@@ -73,9 +83,9 @@ public final class FileDragModel {
     /// Whether the session has drags of files.
     var isAvailable: Bool { drags != nil }
 
-    /// A session connected, with drags of files or without.
+    /// A session connected, with drags of files or without, or that changed during it.
     func connected(_ drags: (any FileDragAndDrop)?) {
-        disconnected()
+        stop()
         guard let drags else { return }
         self.drags = drags
         watcher = Task { [weak self] in
@@ -87,7 +97,42 @@ public final class FileDragModel {
         }
     }
 
+    /// The session ended. A drop still being prepared is not sent over the next one.
     func disconnected() {
+        endedSessions += 1
+        stop()
+    }
+
+    /// Files over SSH may have accepted more drops since the screen disconnected.
+    func cancelPendingDrops() {
+        endedSessions += 1
+        lostDrops = nil
+        firstUncancelledSession = endedSessions
+    }
+
+    var hasLostDrops: Bool { lostDrops != nil }
+
+    /// Says once what was not sent because its session ended. Waits for a session in which it is seen.
+    func mentionLostDrops() {
+        guard let host, let (count, unreadable, name) = lostDrops else { return }
+        lostDrops = nil
+        guard count > 0 else { return noteUnreadable(unreadable) }
+        let message = if unreadable > 0 {
+            count == 1
+                ? String(localized: "1 other file wasn’t sent because the connection closed. Drop it again.", bundle: #bundle)
+                : String(localized: "\(count) other files weren’t sent because the connection closed. Drop them again.", bundle: #bundle)
+        } else if count > 1 {
+            String(localized: "\(count) files weren’t sent because the connection closed. Drop them again.", bundle: #bundle)
+        } else if let name {
+            String(localized: "“\(DroppedFile.shortened(name))” wasn’t sent because the connection closed. Drop it again.", bundle: #bundle)
+        } else {
+            String(localized: "1 file wasn’t sent because the connection closed. Drop it again.", bundle: #bundle)
+        }
+        let title = unreadable > 0 ? Self.unreadableTitle(unreadable) : String(localized: "Not Copied", bundle: #bundle)
+        host.showFileDragNotice(SessionBanner(kind: .information, title: title, message: message))
+    }
+
+    private func stop() {
         watcher?.cancel()
         watcher = nil
         dragExited()
@@ -153,16 +198,20 @@ public final class FileDragModel {
         // Without a place to aim at, the files are for the usual folder there is now. Signing in or out for files
         // can bring another one, of another account, before they are copied and sent.
         let transfer = transfers.transfer
-        Task { [weak self] in
+        // A drop accepted by Files alone belongs to that SSH connection, even across a screen reconnect.
+        let filesOnly = host?.fileDragSessionState == nil ? transfer as? SSHFileTransfer : nil
+        Task { [weak self, session = endedSessions] in
             async let copies = files()
             var destination = UploadDestination.usual(shown: nil)
             if let outgoing {
                 do {
                     destination = .folder(try await outgoing.drop())
                 } catch {
-                    // Only a drop the machine turned down is news; a session that ended says so itself.
-                    if error as? FileDragError == .notAccepted { self?.noteRefusal() }
-                    for copy in await copies { copy.discard() }
+                    let isRefused = error as? FileDragError == .notAccepted
+                    if isRefused, self?.endedSessions == session { self?.noteRefusal() }
+                    let staged = await copies
+                    for copy in staged { copy.discard() }
+                    if !isRefused { self?.noteLost(names, staged: staged.count, in: session) }
                     return
                 }
             } else if let transfer, (transfer as? SSHFileTransfer)?.isSessionAccount != true {
@@ -170,14 +219,21 @@ public final class FileDragModel {
                 destination = .usual(shown: (try? await transfer.usualFolder(shown: nil)) ?? "Downloads")
             }
             let staged = await copies
-            guard let self else {
+            guard let self, self.canSendDrop(from: session, filesOnly: filesOnly) else {
                 for copy in staged { copy.discard() }
+                self?.noteLost(names, staged: staged.count, in: session)
                 return
             }
             for copy in staged { self.transfers.upload(copy, to: destination) }
             if staged.count < names.count { self.noteUnreadable(names.count - staged.count) }
         }
         return true
+    }
+
+    private func canSendDrop(from session: Int, filesOnly: SSHFileTransfer?) -> Bool {
+        guard session >= firstUncancelledSession else { return false }
+        if let filesOnly { return filesOnly === (transfers.transfer as? SSHFileTransfer) }
+        return session == endedSessions && host?.fileDragSessionState?.isDisconnected != true
     }
 
     private func noteRefusal() {
@@ -189,10 +245,25 @@ public final class FileDragModel {
         ))
     }
 
+    /// Nothing of a drop was handed over before `session` ended.
+    private func noteLost(_ names: [String], staged: Int, in session: Int) {
+        guard session >= firstUncancelledSession else { return }
+        let name = names.count == 1 ? names.first.flatMap { DroppedFile.isUnnamed($0) ? nil : $0 } : nil
+        let count = (lostDrops?.count ?? 0) + staged
+        let unreadable = (lostDrops?.unreadable ?? 0) + max(0, names.count - staged)
+        let candidate = staged == 1 ? name : lostDrops?.name
+        lostDrops = (count, unreadable, count == 1 && unreadable == 0 ? candidate : nil)
+        host?.showPendingFileNotices()
+    }
+
+    private static func unreadableTitle(_ count: Int) -> String {
+        count == 1 ? String(localized: "1 Item Couldn’t Be Read", bundle: #bundle) : String(localized: "\(count) Items Couldn’t Be Read", bundle: #bundle)
+    }
+
     private func noteUnreadable(_ count: Int) {
         host?.showFileDragNotice(SessionBanner(
             kind: .information,
-            title: count == 1 ? String(localized: "1 Item Couldn’t Be Read", bundle: #bundle) : String(localized: "\(count) Items Couldn’t Be Read", bundle: #bundle),
+            title: Self.unreadableTitle(count),
             message: ""
         ))
     }
@@ -285,5 +356,15 @@ public enum DroppedFile {
         let name = suggested.flatMap { $0.isEmpty ? nil : $0 } ?? String(localized: "Untitled", bundle: #bundle)
         guard (name as NSString).pathExtension.isEmpty, let ending = UTType(typeIdentifier)?.preferredFilenameExtension else { return name }
         return "\(name).\(ending)"
+    }
+
+    /// Whether ``name(suggested:typeIdentifier:)`` had nothing to go by.
+    static func isUnnamed(_ name: String) -> Bool {
+        name.isEmpty || (name as NSString).deletingPathExtension == String(localized: "Untitled", bundle: #bundle)
+    }
+
+    /// A name short enough for a notice, with its start and its ending.
+    static func shortened(_ name: String) -> String {
+        name.count > 40 ? "\(name.prefix(24))…\(name.suffix(15))" : name
     }
 }
