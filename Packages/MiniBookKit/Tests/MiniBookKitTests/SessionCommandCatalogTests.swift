@@ -201,7 +201,9 @@ extension SessionCommandCatalog {
     /// Mission Control is pinned, and the connection is on top of More.
     @Test func moreOnAWideToolbar() {
         #expect(Catalog.moreTiles(wide, in: mac) == tiles(.zoom, .fullScreen, .mute) + [.passwords] + tiles(
-            .files, .view, .remoteAction(.lockScreen), .curtain, .quality, .highDynamicRange, .desktopOnly, .pictureInPicture,
+            .files, .view, .remoteAction(.lockScreen), .curtain
+        ) + [.hideApp] + tiles(
+            .quality, .highDynamicRange, .desktopOnly, .pictureInPicture,
             .keyboardShortcuts, .editToolbar, .gestureGuide
         ))
     }
@@ -209,6 +211,7 @@ extension SessionCommandCatalog {
     /// What was a key under a Mac's apps before, unless the toolbar has it.
     @Test func moreHidesAMacsAppAndPutsItToSleep() {
         var mac = mac
+        mac.desktopPage = nil
         #expect(Catalog.moreTiles(wide, in: mac, hasSleep: true).filter { [.hideApp, .sleep].contains($0) } == [.sleep])
         mac.desktopPage = .apps
         let more = Catalog.moreTiles(wide, in: mac, hasSleep: true)
@@ -219,7 +222,9 @@ extension SessionCommandCatalog {
 
     @Test func moreTakesWhatAShortToolbarHasNoRoomFor() {
         #expect(Catalog.moreTiles(shortest, in: mac) == tiles(.zoom, .fullScreen, .mute, .toggleInputMode, .paste) + [.passwords] + tiles(
-            .files, .view, .remoteAction(.lockScreen), .curtain, .quality, .highDynamicRange, .desktopOnly, .pictureInPicture,
+            .files, .view, .remoteAction(.lockScreen), .curtain
+        ) + [.hideApp] + tiles(
+            .quality, .highDynamicRange, .desktopOnly, .pictureInPicture,
             .keyboardShortcuts, .editToolbar, .gestureGuide
         ))
     }

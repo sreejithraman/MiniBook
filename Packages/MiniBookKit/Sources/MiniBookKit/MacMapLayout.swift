@@ -32,9 +32,9 @@ public struct MacMapLayout: Sendable, Hashable {
             let width = max(1, (width - Self.spacing * Double(columns - 1)) / Double(columns))
             return ViewSize(width: min(width, height * 1.8), height: min(height, width / 1.1))
         }
-        let whole = card(count, in: size.width)
-        if count == 1 || whole.width >= Self.minimumCard.width {
-            (columns, self.card, pages, pageWidth) = (count, whole, 1, size.width)
+        // By the room for each: a low row has narrow cards however few there are.
+        if count == 1 || (size.width + Self.spacing) / Double(count) - Self.spacing >= Self.minimumCard.width {
+            (columns, self.card, pages, pageWidth) = (count, card(count, in: size.width), 1, size.width)
             return
         }
         let width = max(1, size.width - Self.peek - Self.spacing)
