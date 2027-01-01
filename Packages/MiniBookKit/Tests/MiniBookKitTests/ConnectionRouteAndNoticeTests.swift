@@ -1004,6 +1004,88 @@ private extension SimulatedSession {
         #expect(model.banner == nil && model.transfers.items.isEmpty)
     }
 
+    private func showWindowsWithLostDrop(_ fixture: Fixture, _ connector: ScriptedSSHConnector, withGuest: Bool) async throws -> SessionModel {
+        if withGuest {
+            var guest = ComputerConfiguration(name: "Guest", host: fixture.computer.host, username: "guest")
+            guest.tunnel.isEnabled = true
+            fixture.repository.save(guest, now: Date())
+        }
+        await fixture.ssh?.hostKeys.remember(connector.server.hostKey, for: fixture.computer.tunnelServer)
+        let model = try await fixture.connectedModel()
+        let (copy, gate) = try startDrop(in: model)
+        defer { gate.finish() }
+        fixture.backend.sessions[0].drop()
+        try await waitUntil { fixture.backend.sessions.count == 2 && model.acceptsInput }
+        model.setFilesPresented(true)
+        model.files.signIn()
+        try await waitUntil { model.canTurnOnSSH }
+        model.turnOnSSHForFiles()
+        model.copyWindowSetupCommand()
+        gate.finish()
+        try await waitUntil { !FileManager.default.fileExists(atPath: copy.file.path) }
+        connector.server.failure = nil
+        model.setShowsWindows(true)
+        return model
+    }
+
+    @Test(arguments: ["failure", "warning", "cancel", "timeout"])
+    func fileNoticesWaitForTheFirstWindowList(_ outcome: String) async throws {
+        let looking = Mutex(false)
+        let (waiting, answer) = AsyncStream<Void>.makeStream()
+        defer { answer.finish() }
+        let reply = Task { for await _ in waiting {} }
+        var (fixture, connector) = try omarchyWithoutSSH { server in
+            let run = server.shell
+            server.shell = { command in
+                if command.contains("PasswordAuthentication") {
+                    if outcome == "timeout" { await reply.value }
+                    return Data(WindowSetup.onlyKeys.utf8)
+                }
+                if command == HyprlandCommand.look.commandLine, !looking.withLock({ $0 }) {
+                    looking.withLock { $0 = true }
+                    await reply.value
+                    return Data()
+                }
+                return try await run?(command) ?? Data()
+            }
+        }
+        let patience = HyprlandDesk.patience
+        let clock = StillClock(runs: true) { $0 == patience ? .held : .usual }
+        fixture.clock = clock
+        let model = try await showWindowsWithLostDrop(fixture, connector, withGuest: outcome == "warning")
+        defer { model.disconnect() }
+        try await waitUntil { looking.withLock { $0 } }
+        if outcome == "timeout" {
+            try await waitUntil { clock.waits(for: patience) == 2 }
+        } else {
+            try await waitUntil { fixture.defaults.string(forKey: SessionModel.keyOnItsWayKey(of: fixture.computer.id)) == nil }
+        }
+        try await settle()
+        try #require(model.isOpeningWindows && model.files.isSignedIn)
+        #expect(model.banner == nil)
+        #expect(model.takeBannerAnnouncement() == nil)
+        if outcome == "cancel" {
+            model.setShowsWindows(false)
+        } else {
+            if outcome == "timeout" { clock.advance(by: patience) } else { answer.finish() }
+            try await waitUntil { !model.isOpeningWindows }
+            #expect(model.banner?.title == "Windows Aren’t Available")
+            #expect(model.takeBannerAnnouncement()?.hasPrefix("Windows Aren’t Available.") == true)
+            #expect(model.takeBannerAnnouncement() == nil)
+            model.dismissBanner()
+            if outcome == "warning" {
+                #expect(model.takeBannerAnnouncement()?.contains("Guest") == true)
+                #expect(model.takeBannerAnnouncement() == nil)
+                model.dismissBanner()
+            }
+        }
+        expectLostDrop(model)
+        answer.finish()
+        model.setShowsWindows(true)
+        try await waitUntil { !model.isOpeningWindows }
+        #expect(model.showsWindows && model.banner == nil && model.takeBannerAnnouncement() == nil)
+    }
+
     @Test(arguments: ["warning", "no warning", "failed", "cancelled", "replaced", "late", "late drag", "late prompt"])
     func showWindowsChecksTheKeyBeforeReportingADrop(_ outcome: String) async throws {
         let checking = Mutex(false)
@@ -1023,25 +1105,8 @@ private extension SimulatedSession {
         }
         let clock = StillClock(runs: true) { [patience = HyprlandDesk.patience] in $0 == patience ? .held : .usual }
         fixture.clock = clock
-        var guest = ComputerConfiguration(name: "Guest", host: fixture.computer.host, username: "guest")
-        guest.tunnel.isEnabled = true
-        fixture.repository.save(guest, now: Date())
-        await fixture.ssh?.hostKeys.remember(connector.server.hostKey, for: fixture.computer.tunnelServer)
-        let model = try await fixture.connectedModel()
+        let model = try await showWindowsWithLostDrop(fixture, connector, withGuest: true)
         defer { model.disconnect() }
-        let (copy, gate) = try startDrop(in: model)
-        defer { gate.finish() }
-        fixture.backend.sessions[0].drop()
-        try await waitUntil { fixture.backend.sessions.count == 2 && model.acceptsInput }
-        model.setFilesPresented(true)
-        model.files.signIn()
-        try await waitUntil { model.canTurnOnSSH }
-        model.turnOnSSHForFiles()
-        model.copyWindowSetupCommand()
-        gate.finish()
-        try await waitUntil { !FileManager.default.fileExists(atPath: copy.file.path) }
-        connector.server.failure = nil
-        model.setShowsWindows(true)
         try await waitUntil { checking.withLock { $0 } && !model.isOpeningWindows }
         #expect(model.banner == nil && model.takeBannerAnnouncement() == nil)
         if outcome.hasPrefix("late") {
@@ -1102,13 +1167,14 @@ private extension SimulatedSession {
         }
     }
 
-    @Test(arguments: ["reply", "cancel", "drag ends", "drag cancelled", "drags disabled"])
+    @Test(arguments: ["reply", "cancel", "drag ends", "drag cancelled", "drags disabled", "send files", "login password"])
     func aCoveredDropKeepsItsNotice(_ outcome: String) async throws {
         var (fixture, connector) = try omarchyWithoutSSH { server in
             server.failure = nil
             server.password = "linux"
         }
         await fixture.ssh?.hostKeys.remember(connector.server.hostKey, for: fixture.computer.tunnelServer)
+        if outcome == "login password" { fixture = try Fixture() }
         let clock = StillClock(runs: true) { [short] in $0 == short ? .held : .usual }
         fixture.clock = clock
         let model = model(fixture, bannerDuration: short)
@@ -1125,6 +1191,12 @@ private extension SimulatedSession {
             model.files.signIn()
             model.setFilesPresented(false)
             try await waitUntil { if case .credentials = model.prompts.pending?.prompt { true } else { false } }
+        } else if outcome == "send files" {
+            model.setLocalPanelOpen(true)
+            try #require(model.controls.isLocalPanelOpen && !model.uiState.isFilesPresented)
+        } else if outcome == "login password" {
+            model.pasteLoginPassword()
+            try await waitUntil { model.uiState.asksBeforeLoginPassword }
         } else {
             screen.simulateRemoteDrag(paths: ["/Users/demo/Readme.txt"])
             try await waitUntil { model.fileDrags.remoteDrag != nil }
@@ -1137,6 +1209,8 @@ private extension SimulatedSession {
         clock.advance(by: short * 3)
         try await settle()
         switch outcome {
+        case "send files": model.setLocalPanelOpen(false)
+        case "login password": model.answerLoginPasswordQuestion(types: false)
         case "reply": model.prompts.reply(.credentials(username: "demo", password: "linux"))
         case "cancel": model.prompts.cancelPending()
         case "drag ends": screen.simulateRemoteDragEnd()
@@ -1145,6 +1219,7 @@ private extension SimulatedSession {
         }
         try await waitUntil { model.prompts.pending == nil && !model.files.isSigningIn && model.fileDrags.remoteDrag == nil }
         try await settle()
+        #expect(model.banner?.title == "Not Copied")
         expectLostDrop(model)
     }
 

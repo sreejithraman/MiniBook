@@ -67,8 +67,8 @@ public final class FileDragModel {
     @ObservationIgnored private var endedSessions = 0
     /// Drops of which nothing was sent before their session ended, until the next one says so.
     @ObservationIgnored private var lostDrops: (count: Int, unreadable: Int, name: String?)?
-    /// What was dropped in the sessions before this one is not mentioned: the person ended them.
-    @ObservationIgnored private var firstSessionToMention = 0
+    /// Disconnect and Sleep cancel earlier drops from both the screen and Files.
+    @ObservationIgnored private var firstUncancelledSession = 0
 
     @ObservationIgnored private var watcher: Task<Void, Never>?
     /// The buttons the session was last told are down.
@@ -107,7 +107,7 @@ public final class FileDragModel {
     func cancelPendingDrops() {
         endedSessions += 1
         lostDrops = nil
-        firstSessionToMention = endedSessions
+        firstUncancelledSession = endedSessions
     }
 
     var hasLostDrops: Bool { lostDrops != nil }
@@ -219,9 +219,7 @@ public final class FileDragModel {
                 destination = .usual(shown: (try? await transfer.usualFolder(shown: nil)) ?? "Downloads")
             }
             let staged = await copies
-            guard let self, self.endedSessions == session, self.host?.fileDragSessionState?.isDisconnected != true,
-                  filesOnly == nil || filesOnly === (self.transfers.transfer as? SSHFileTransfer)
-            else {
+            guard let self, self.canSendDrop(from: session, filesOnly: filesOnly) else {
                 for copy in staged { copy.discard() }
                 self?.noteLost(names, staged: staged.count, in: session)
                 return
@@ -230,6 +228,12 @@ public final class FileDragModel {
             if staged.count < names.count { self.noteUnreadable(names.count - staged.count) }
         }
         return true
+    }
+
+    private func canSendDrop(from session: Int, filesOnly: SSHFileTransfer?) -> Bool {
+        guard session >= firstUncancelledSession else { return false }
+        if let filesOnly { return filesOnly === (transfers.transfer as? SSHFileTransfer) }
+        return session == endedSessions && host?.fileDragSessionState?.isDisconnected != true
     }
 
     private func noteRefusal() {
@@ -243,7 +247,7 @@ public final class FileDragModel {
 
     /// Nothing of a drop was handed over before `session` ended.
     private func noteLost(_ names: [String], staged: Int, in session: Int) {
-        guard session >= firstSessionToMention else { return }
+        guard session >= firstUncancelledSession else { return }
         let name = names.count == 1 ? names.first.flatMap { DroppedFile.isUnnamed($0) ? nil : $0 } : nil
         let count = (lostDrops?.count ?? 0) + staged
         let unreadable = (lostDrops?.unreadable ?? 0) + max(0, names.count - staged)

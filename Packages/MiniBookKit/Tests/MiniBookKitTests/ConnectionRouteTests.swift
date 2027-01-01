@@ -379,7 +379,7 @@ private func unreachable() -> SimulationScenario {
         model.disconnect()
     }
 
-    @Test(arguments: ["before teardown", "same address", "another address"])
+    @Test(arguments: ["before teardown", "same address", "another address", "second return", "held terminal"])
     func aDropNeedsItsOriginalConnection(_ timing: String) async throws {
         let network = StubNetwork(answering: [home])
         var mac = proving()
@@ -407,11 +407,20 @@ private func unreachable() -> SimulationScenario {
         let display = try #require(screen.layout.displays.first)
         let folder = try #require(screen.desktopFolderFrame(on: display.id))
         let point = model.uiState.viewport.viewPoint(for: PixelPoint(x: Double(folder.x + 2), y: Double(folder.y + 2)))
+        let original = try #require(model.transfers.transfer as? SSHFileTransfer)
+        let handle = try #require(connector.handles.first)
+        func checkSSH() throws {
+            try #require(connector.logins.count == 1 && !handle.isClosed)
+            try #require((model.files.transfer as? SSHFileTransfer) === original)
+            try #require((model.transfers.transfer as? SSHFileTransfer) === original)
+        }
         let before = timing == "before teardown"
+        let repeated = timing == "second return" || timing == "held terminal"
         if !before {
             screen.simulateDisconnect(.remoteClosed(detail: nil))
             try await waitUntil { if case .ended = model.phase { true } else { false } }
-            try #require(model.files.isSignedIn)
+            try #require(model.files.isSignedIn && model.fileDragSessionState == nil)
+            try checkSSH()
         }
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -452,9 +461,33 @@ private func unreachable() -> SimulationScenario {
             #expect(connector.logins.count == 1)
         }
         try #require(model.files.isSignedIn)
+        if repeated {
+            try checkSSH()
+            let second = fixture.backend.sessions[1]
+            let events = try #require(model.arrivedEvents)
+            model.leavesEventsWaiting = timing == "held terminal"
+            second.simulateDisconnect(.remoteClosed(detail: nil))
+            if model.leavesEventsWaiting {
+                try await waitUntil { events.count > 0 }
+                try #require(second.state.isDisconnected && model.phase == .connected)
+                try checkSSH()
+                gate.finish()
+                try await waitUntil { !FileManager.default.fileExists(atPath: copy.file.path) && !model.transfers.hasActiveTransfers }
+                try #require(model.phase == .connected && model.banner == nil)
+                model.leavesEventsWaiting = false
+                model.handleArrivedEvents()
+            }
+            try await waitUntil { if case .ended = model.phase { true } else { false } }
+            try checkSSH()
+            model.reconnect()
+            try await waitUntil { fixture.backend.sessions.count == 3 && model.phase == .connected }
+            try #require(fixture.backend.hosts == [home, home, home])
+            try checkSSH()
+        }
         gate.finish()
         try await waitUntil { !FileManager.default.fileExists(atPath: copy.file.path) && !model.transfers.hasActiveTransfers }
-        let continues = timing == "same address"
+        let continues = timing == "same address" || repeated
+        if continues { try checkSSH() }
         #expect(model.transfers.items.map(\.state) == (continues ? [.finished] : []))
         #expect(try await files.list(directory: "/Users/demo/Documents").allSatisfy { $0.name != "a.txt" })
         let downloads = try await files.defaultUploadDirectory()

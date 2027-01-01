@@ -2207,9 +2207,10 @@ public final class SessionModel: Identifiable {
 
     @ObservationIgnored private var waitingForFileNotice = false
 
-    /// A question can outlast Files, and the drop well takes the banner's place.
+    /// Show Windows can still report a failure after sign-in. A picker or question can outlast Files.
     private var fileNoticeMustWait: Bool {
-        (keyNotice == nil && keyHasPriority) || files.isSigningIn || prompts.pending != nil || fileDrags.remoteDrag != nil
+        (keyNotice == nil && keyHasPriority) || isOpeningWindows || prompts.pending != nil
+            || controls.hasTitlePanel || uiState.asksBeforeLoginPassword || fileDrags.remoteDrag != nil
     }
 
     /// Files can give way to setup or a tool and never reopen. Retry when any of them finishes.
@@ -2217,7 +2218,7 @@ public final class SessionModel: Identifiable {
         guard keyNotice != nil || fileDrags.hasLostDrops,
               session?.state.isDisconnected == false, phase == .connected, !isInBackground, banner?.comesFirst != true,
               !uiState.isFilesPresented, uiState.presentedTool == nil, filesReturn == nil,
-              windowSetup == nil, sshStartup == nil, !isSigningInForWindows || files.shell != nil
+              windowSetup == nil, sshStartup == nil
         else { return }
         // Only the drop's wait expires. A later answer can still warn about other accounts.
         if keyHasPriority, keyWait == nil, fileDrags.hasLostDrops {
