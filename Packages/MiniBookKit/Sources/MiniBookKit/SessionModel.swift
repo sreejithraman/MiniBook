@@ -2047,6 +2047,7 @@ public final class SessionModel: Identifiable {
 
     public func cancelWindowSetup() {
         windowSetup = nil
+        fileDrags.mentionLostDrops()
     }
 
     // MARK: Turning SSH on
@@ -2063,9 +2064,9 @@ public final class SessionModel: Identifiable {
     /// Files make way for the offer, which needs the desktop in view, and come back once it has worked.
     public func turnOnSSHForFiles() {
         guard canTurnOnSSH, prompts.pending == nil else { return }
-        setFilesPresented(false)
         sshStartup = nil
         offerToTurnOnSSH(forFiles: true)
+        setFilesPresented(false)
     }
 
     /// The command is in the offer already, for the user to read before anything happens there.
@@ -2119,6 +2120,7 @@ public final class SessionModel: Identifiable {
             wantsWindows = false
         }
         if files.isSigningIn { files.signOut() }
+        fileDrags.mentionLostDrops()
     }
 
     private func sshStartupFailed() {
@@ -2139,7 +2141,11 @@ public final class SessionModel: Identifiable {
     /// Once Omarchy's command has run, only keys can sign in. What else this device has saved for the
     /// same account gets the key too, and the user is told of the rest.
     private func sshAnswered(over shell: any SSHSessionHandle) {
-        sshStartup = nil
+        if sshStartup != nil {
+            sshStartup = nil
+            // Show Windows can finish the sign-in without bringing Files back.
+            fileDrags.mentionLostDrops()
+        }
         guard !computer.isDemo, let name = keyOnItsWay, let key = dependencies.ladder.ssh?.keys.key(named: name),
               let check = WindowSetup.commandAsking(whetherOnly: key)
         else { return }
@@ -3320,6 +3326,7 @@ public final class SessionModel: Identifiable {
         }
         uiState.isFilesPresented = presented
         showKeyNotice()
+        fileDrags.mentionLostDrops()
     }
 
     /// A session tool needs the keyboard and an unobstructed sheet presentation.
@@ -6506,6 +6513,7 @@ extension SessionModel: FileDragHost {
 
     var canShowFileDragNotice: Bool {
         session != nil && phase == .connected && !isInBackground && banner?.comesFirst != true
+            && !uiState.isFilesPresented && filesReturn == nil && windowSetup?.isForFiles != true && sshStartup?.isForFiles != true
     }
 
     /// Only what went wrong with a drag is told this way.
