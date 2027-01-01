@@ -497,6 +497,8 @@ public final class SessionUIState {
     public internal(set) var largeScreen: LargeScreen?
     /// Which rows MiniBook's own keyboard had last.
     public internal(set) var topRow: SessionLayout.TopRow?
+    /// See ``SessionLayout/yieldsToKeyboard``.
+    public internal(set) var yieldedToKeyboard: SessionLayout.Yielded?
     /// See ``SessionPreferences/keyboardChoices``.
     public internal(set) var keyboardChoices: [LargeScreen: KeyboardChoice]
     /// How often the person closed a keyboard that had the switch beside the toolbar.

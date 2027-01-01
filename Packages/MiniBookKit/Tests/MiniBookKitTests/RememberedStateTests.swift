@@ -440,6 +440,25 @@ import Testing
         #expect(next.uiState.areControlsCollapsed)
     }
 
+    /// The toolbar gives way to a high keyboard and goes back, and neither is a place the person chose.
+    @Test(arguments: [nil, ControlStripPosition(edge: .right, fraction: 0.5)]) func givingWayToTheKeyboardSavesNoPlace(position: ControlStripPosition?) async throws {
+        let fixture = try Fixture([fastScenario()])
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        if let position { model.moveControls(to: position, pose: .shutUpright) }
+        let places = model.uiState.toolbarPlaces
+        let screen = SessionLayout.Screen(size: CGSize(width: 466, height: 678), safe: ViewInsets(top: 54, bottom: 34, right: 84),
+                                          column: .init(edge: .right, width: 84, free: 174..<666, centre: 47.8), keyboard: 300)
+        for panel in [SessionLayout.Panel.keyboard, .trackpad] {
+            let layout = SessionLayout(screen, panel: panel, position: places[.shutUpright]?.position, contents: ToolbarContents(keyCount: 22), hasAppRow: true,
+                                       lastYielded: model.uiState.yieldedToKeyboard)
+            #expect(layout.edge == (panel == .keyboard ? .bottom : .right))
+            model.keepYielded(layout.yieldsToKeyboard)
+            #expect(model.uiState.yieldedToKeyboard?.toolbar == (panel == .keyboard ? true : nil))
+            #expect(model.uiState.toolbarPlaces == places && fixture.makeModel().uiState.toolbarPlaces == places)
+        }
+    }
+
     @Test func theTrackpadsWidthIsRemembered() throws {
         let fixture = try Fixture()
         let model = fixture.makeModel()

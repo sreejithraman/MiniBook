@@ -149,6 +149,7 @@ struct InputDeck: View {
             }
             .onChange(of: session.uiState.isKeyboardRequested, initial: true) { _, new in isUnderKeyboard = new }
             .onChange(of: layout.topRow, initial: true) { _, new in session.keepTopRow(new) }
+            .onChange(of: layout.yieldsToKeyboard, initial: true) { _, new in session.keepYielded(new) }
             .onChange(of: frame != nil && layout.panelWidths != nil, initial: true) { _, new in session.setSidePanelResizable(new) }
         }
         .environment(\.hasFlatKeys, true)

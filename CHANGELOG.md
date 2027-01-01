@@ -66,9 +66,15 @@ made from the section for its version, so write entries as plain text for tester
   you switch. Where the toolbar is short, one button stands for all the panels: tap it to open or close the last one,
   or hold it, slide to another and let go. Where the toolbar beside the desktop is too short for your keys while the
   iOS keyboard is up, as on an iPhone Duo on its side, they have a row in the middle above the keyboard.
-- Your Mac's running apps are now in a row at the top of the trackpad and the apps page, and above the iOS keyboard where
-  there's room. Your Omarchy workspaces are too, except on the Workspaces page, whose map shows them all. Tap one to
-  switch. This replaces sliding on the apps button.
+- Your Mac's running apps are now in a row at the top of the trackpad and the apps page, and above the iOS keyboard. Held
+  upright it's there unless the desktop would become too low, and sideways where there's room. Your
+  Omarchy workspaces are too, except on the Workspaces page, whose map shows them all. Tap one to switch. This replaces
+  sliding on the apps button.
+- Held upright, the row of apps or workspaces now stays above the iOS keyboard, even where the desktop gets smaller
+  for it, as with a tall desktop. It stays away only where the desktop would become too low. On a shut iPhone Duo, the row of
+  keys above the keyboard is wider too, and where the toolbar gets short, Paste moves into More. With the title bar showing
+  and a tall keyboard, the toolbar moves to the bottom until you close the keyboard. To try it: hold an iPhone or a shut
+  iPhone Duo upright and open the keyboard.
 - There's one Paste button. Tap it to paste from this device. Hold it for Login Password and Password…. If iOS asks
   each time, a tip shows the setting that stops it. If pasting is off in Settings, MiniBook says so.
 - More is now a panel of large buttons, in the same place as the keyboard and the trackpad. Tap More again to go back to

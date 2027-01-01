@@ -88,11 +88,11 @@ final class CompactPagesTests: XCTestCase {
 
         func places() -> [CGRect] { ["control-strip", "remote-picture"].map { app.element($0).frame } }
         let before = places()
-        for (panel, hasRow) in [("Trackpad", true), ("System Keyboard", nil), ("Desktop", false), ("Trackpad", true), ("Desktop", false)] as [(String, Bool?)] {
+        for (panel, hasRow) in [("Trackpad", true), ("System Keyboard", true), ("Desktop", false), ("Trackpad", true), ("Desktop", false)] as [(String, Bool)] {
             app.showInputPanel(panel)
             XCTAssertTrue(app.wait(5) { places() == before }, "\(panel): \(places()), not \(before)")
-            // Above the keyboard only where it takes nothing from the desktop.
-            if let hasRow { XCTAssertEqual(app.element("workspace-strip").exists, hasRow, panel) }
+            // Above iOS's keyboard the row has another name.
+            XCTAssertEqual(app.element(panel == "System Keyboard" ? "keyboard-apps" : "workspace-strip").waitForExistence(timeout: hasRow ? 5 : 0), hasRow, panel)
             capture("panel-\(panel)", app)
         }
     }

@@ -61,6 +61,8 @@ struct ControlStrip: View {
     @State private var previousTarget: PreviousTarget?
     /// The last time it made room for iOS's keyboard.
     @State private var shift: ToolbarShift?
+    /// Where the toolbar arrives over the row of keys there was.
+    @State private var formerKeys: PreviousTarget?
     private var settings = LaptopKeyboardSettings()
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -101,9 +103,25 @@ struct ControlStrip: View {
                     .position(x: previousTarget.frame.midX, y: previousTarget.frame.midY)
                     .accessibilityHidden(true)
             }
+            // Nor is a tap meant for a key one on the toolbar that arrives there.
+            if let keys = formerKeys?.frame {
+                Color.clear.contentShape(.rect)
+                    .onTapGesture {}
+                    .frame(width: keys.width, height: keys.height)
+                    .position(x: keys.midX, y: keys.midY)
+                    .accessibilityHidden(true)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .modifier(PopoverShield(session: session))
+        .onChange(of: layout.keys) { [bar = layout.bar] old, _ in
+            formerKeys = old.flatMap { $0.intersects(bar) ? PreviousTarget(frame: $0.intersection(bar), bar: bar) : nil }
+        }
+        .task(id: formerKeys) {
+            guard let formerKeys else { return }
+            try? await Task.sleep(until: formerKeys.time + .seconds(Animation.controlsTime) + LastTouch.repeatTime, clock: .continuous)
+            if !Task.isCancelled { self.formerKeys = nil }
+        }
         .task(id: previousTarget) {
             guard let previousTarget else { return }
             try? await Task.sleep(until: previousTarget.time + LastTouch.repeatTime, clock: .continuous)

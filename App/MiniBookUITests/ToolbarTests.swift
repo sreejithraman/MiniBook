@@ -104,8 +104,8 @@ final class ToolbarTests: XCTestCase {
         for (index, panel) in [XCUIApplication.Panel.desktop, .trackpad, .keyboard].enumerated() {
             if !app.isOpen(panel) { app.press(panel) }
             settle()
-            // Above the keyboard only where it takes nothing from the desktop.
-            if panel == .keyboard, !first.exists { continue }
+            // On its side a screen has it above the keyboard only where it takes nothing from the desktop.
+            if panel == .keyboard, app.windowFrame.width > app.windowFrame.height, !first.exists { continue }
             let button = index % 2 == 0 ? first : second
             // On an iPad the toolbar goes up in a second step, once the row is over the keyboard.
             button.waitForFrame("clear of the toolbar, \(panel)") { !$0.isEmpty && !app.element("control-strip").frame.intersects($0) }
