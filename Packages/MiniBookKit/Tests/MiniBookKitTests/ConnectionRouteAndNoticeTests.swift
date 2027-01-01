@@ -1004,6 +1004,150 @@ private extension SimulatedSession {
         #expect(model.banner == nil && model.transfers.items.isEmpty)
     }
 
+    @Test(arguments: ["warning", "no warning", "failed", "cancelled", "replaced", "late", "late drag", "late prompt"])
+    func showWindowsChecksTheKeyBeforeReportingADrop(_ outcome: String) async throws {
+        let checking = Mutex(false)
+        let (waiting, answer) = AsyncStream<Void>.makeStream()
+        // The server can still reply after the task asking it was cancelled.
+        let reply = Task { for await _ in waiting {} }
+        defer { answer.finish() }
+        var (fixture, connector) = try omarchyWithoutSSH { server in
+            let run = server.shell
+            server.shell = { command in
+                guard command.contains("PasswordAuthentication") else { return try await run?(command) ?? Data() }
+                if checking.withLock({ let started = $0; $0 = true; return started }) { return Data() }
+                await reply.value
+                if outcome == "failed" { throw TimedOut() }
+                return outcome == "no warning" ? Data() : Data(WindowSetup.onlyKeys.utf8)
+            }
+        }
+        let clock = StillClock(runs: true) { [patience = HyprlandDesk.patience] in $0 == patience ? .held : .usual }
+        fixture.clock = clock
+        var guest = ComputerConfiguration(name: "Guest", host: fixture.computer.host, username: "guest")
+        guest.tunnel.isEnabled = true
+        fixture.repository.save(guest, now: Date())
+        await fixture.ssh?.hostKeys.remember(connector.server.hostKey, for: fixture.computer.tunnelServer)
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let (copy, gate) = try startDrop(in: model)
+        defer { gate.finish() }
+        fixture.backend.sessions[0].drop()
+        try await waitUntil { fixture.backend.sessions.count == 2 && model.acceptsInput }
+        model.setFilesPresented(true)
+        model.files.signIn()
+        try await waitUntil { model.canTurnOnSSH }
+        model.turnOnSSHForFiles()
+        model.copyWindowSetupCommand()
+        gate.finish()
+        try await waitUntil { !FileManager.default.fileExists(atPath: copy.file.path) }
+        connector.server.failure = nil
+        model.setShowsWindows(true)
+        try await waitUntil { checking.withLock { $0 } && !model.isOpeningWindows }
+        #expect(model.banner == nil && model.takeBannerAnnouncement() == nil)
+        if outcome.hasPrefix("late") {
+            let screen = fixture.backend.sessions[1]
+            if outcome == "late drag" {
+                screen.simulateRemoteDrag(paths: ["/Users/demo/Readme.txt"])
+                try await waitUntil { model.fileDrags.remoteDrag != nil }
+            } else if outcome == "late prompt" {
+                let request = CredentialRequest(context: .fileAccess(host: fixture.computer.host), attempt: 2)
+                Task { await model.prompts.resolve(.credentials(request)) }
+                try await waitUntil { model.prompts.pending != nil }
+            }
+            try await settle()
+            clock.advance(by: HyprlandDesk.patience * 2)
+            try await settle()
+            if outcome != "late" {
+                #expect(model.banner == nil && model.takeBannerAnnouncement() == nil)
+                if outcome == "late drag" { screen.simulateRemoteDragEnd() } else { model.prompts.cancelPending() }
+            }
+            try await waitUntil { model.banner != nil }
+            #expect(model.takeBannerAnnouncement() == "Not Copied. “a.txt” wasn’t sent because the connection closed. Drop it again.")
+            #expect(model.takeBannerAnnouncement() == nil)
+            if outcome == "late" { model.dismissBanner() }
+            answer.finish()
+            try await waitUntil { fixture.defaults.string(forKey: SessionModel.keyOnItsWayKey(of: fixture.computer.id)) == nil }
+            if outcome != "late" {
+                #expect(model.takeBannerAnnouncement() == nil)
+                model.dismissBanner()
+            }
+            #expect(model.takeBannerAnnouncement()?.contains("Guest") == true)
+            #expect(model.takeBannerAnnouncement() == nil)
+            model.dismissBanner()
+            #expect(model.banner == nil)
+            return
+        }
+        if outcome == "cancelled" || outcome == "replaced" {
+            model.files.signOut()
+            if outcome == "replaced" {
+                model.files.signIn()
+                await model.files.waitUntilSettled()
+                try #require(model.files.isSignedIn)
+            }
+        } else {
+            answer.finish()
+        }
+        try await waitUntil { model.banner != nil }
+        if outcome == "warning" {
+            #expect(model.takeBannerAnnouncement()?.contains("Guest") == true)
+            #expect(model.takeBannerAnnouncement() == nil)
+            model.dismissBanner()
+        }
+        expectLostDrop(model)
+        answer.finish()
+        try await settle()
+        #expect(model.banner == nil && model.takeBannerAnnouncement() == nil)
+        if outcome == "cancelled" || outcome == "replaced" {
+            #expect(fixture.defaults.string(forKey: SessionModel.keyOnItsWayKey(of: fixture.computer.id)) != nil)
+        }
+    }
+
+    @Test(arguments: ["reply", "cancel", "drag ends", "drag cancelled", "drags disabled"])
+    func aCoveredDropKeepsItsNotice(_ outcome: String) async throws {
+        var (fixture, connector) = try omarchyWithoutSSH { server in
+            server.failure = nil
+            server.password = "linux"
+        }
+        await fixture.ssh?.hostKeys.remember(connector.server.hostKey, for: fixture.computer.tunnelServer)
+        let clock = StillClock(runs: true) { [short] in $0 == short ? .held : .usual }
+        fixture.clock = clock
+        let model = model(fixture, bannerDuration: short)
+        defer { model.disconnect() }
+        model.start()
+        try await waitUntil { model.acceptsInput }
+        let (copy, gate) = try startDrop(in: model)
+        defer { gate.finish() }
+        fixture.backend.sessions[0].drop()
+        try await waitUntil { fixture.backend.sessions.count == 2 && model.acceptsInput }
+        let screen = fixture.backend.sessions[1]
+        if outcome == "reply" || outcome == "cancel" {
+            model.setFilesPresented(true)
+            model.files.signIn()
+            model.setFilesPresented(false)
+            try await waitUntil { if case .credentials = model.prompts.pending?.prompt { true } else { false } }
+        } else {
+            screen.simulateRemoteDrag(paths: ["/Users/demo/Readme.txt"])
+            try await waitUntil { model.fileDrags.remoteDrag != nil }
+        }
+        gate.finish()
+        try await waitUntil { !FileManager.default.fileExists(atPath: copy.file.path) }
+        try await settle()
+        #expect(model.banner == nil && model.takeBannerAnnouncement() == nil)
+        #expect(clock.waits(for: short) == 0)
+        clock.advance(by: short * 3)
+        try await settle()
+        switch outcome {
+        case "reply": model.prompts.reply(.credentials(username: "demo", password: "linux"))
+        case "cancel": model.prompts.cancelPending()
+        case "drag ends": screen.simulateRemoteDragEnd()
+        case "drag cancelled": model.releaseAllInput()
+        default: screen.simulateCapabilities { $0.fileDrag = .unavailable(.notPermitted) }
+        }
+        try await waitUntil { model.prompts.pending == nil && !model.files.isSigningIn && model.fileDrags.remoteDrag == nil }
+        try await settle()
+        expectLostDrop(model)
+    }
+
     @Test(arguments: [false, true])
     func aLostDropWaitsForFilesToClose(heldNotice: Bool) async throws {
         let (fixture, connector) = try omarchyWithoutSSH(holdingAttempt: 2) { $0.failure = nil }
@@ -1091,6 +1235,7 @@ private extension SimulatedSession {
                 }
             }
         }
+        try await waitUntil { model.prompts.pending == nil && model.banner != nil }
         expectLostDrop(model)
     }
 

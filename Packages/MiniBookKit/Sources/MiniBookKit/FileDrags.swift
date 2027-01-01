@@ -117,6 +117,8 @@ public final class FileDragModel {
         firstSessionToMention = endedSessions
     }
 
+    var hasLostDrops: Bool { !lostDrops.isEmpty }
+
     /// Says once what was not sent because its session ended. Waits for a session in which it is seen.
     func mentionLostDrops() {
         guard let host, !lostDrops.isEmpty else { return }

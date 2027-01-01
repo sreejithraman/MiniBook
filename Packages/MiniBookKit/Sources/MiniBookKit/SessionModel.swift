@@ -654,6 +654,8 @@ public final class SessionModel: Identifiable {
         }
         files.onShellChanged = { [weak self] shell in
             self?.connectDesk()
+            self?.keyCheck?.cancel()
+            self?.keyCheck = nil
             guard let self, let shell else { return }
             self.sshAnswered(over: shell)
             self.learnWakeAddress(over: shell)
@@ -2138,20 +2140,32 @@ public final class SessionModel: Identifiable {
 
     static func keyOnItsWayKey(of computer: UUID) -> String { "session.sshKeyOnItsWay.\(computer.uuidString)" }
 
+    @ObservationIgnored private var keyCheck: Task<Void, Never>? {
+        didSet {
+            keyWait?.cancel()
+            keyWait = nil
+            keyHasPriority = keyCheck != nil
+        }
+    }
+    @ObservationIgnored private var keyWait: Task<Void, Never>?
+    private var keyHasPriority = false
+
     /// Once Omarchy's command has run, only keys can sign in. What else this device has saved for the
     /// same account gets the key too, and the user is told of the rest.
     private func sshAnswered(over shell: any SSHSessionHandle) {
-        if sshStartup != nil {
-            sshStartup = nil
-            // Show Windows can finish the sign-in without bringing Files back.
-            showPendingFileNotices()
-        }
+        // Show Windows can finish the sign-in without bringing Files back.
+        let wasStarting = sshStartup != nil
+        sshStartup = nil
+        defer { if wasStarting { showPendingFileNotices() } }
         guard !computer.isDemo, let name = keyOnItsWay, let key = dependencies.ladder.ssh?.keys.key(named: name),
               let check = WindowSetup.commandAsking(whetherOnly: key)
         else { return }
-        Task { [weak self] in
-            guard let output = try? await shell.run(check), String(decoding: output, as: UTF8.self).contains(WindowSetup.onlyKeys),
-                  let self, self.keyOnItsWay == name
+        keyCheck = Task { [weak self] in
+            let output = try? await shell.run(check)
+            guard let self, !Task.isCancelled else { return }
+            self.keyCheck = nil
+            guard let output, String(decoding: output, as: UTF8.self).contains(WindowSetup.onlyKeys),
+                  self.keyOnItsWay == name
             else { return }
             self.keyOnItsWay = nil
             self.passOn(keyNamed: name)
@@ -2191,12 +2205,38 @@ public final class SessionModel: Identifiable {
 
     @ObservationIgnored private var keyNotice: SessionBanner?
 
+    @ObservationIgnored private var waitingForFileNotice = false
+
+    /// A question can outlast Files, and the drop well takes the banner's place.
+    private var fileNoticeMustWait: Bool {
+        (keyNotice == nil && keyHasPriority) || files.isSigningIn || prompts.pending != nil || fileDrags.remoteDrag != nil
+    }
+
     /// Files can give way to setup or a tool and never reopen. Retry when any of them finishes.
     func showPendingFileNotices() {
-        guard session?.state.isDisconnected == false, phase == .connected, !isInBackground, banner?.comesFirst != true,
+        guard keyNotice != nil || fileDrags.hasLostDrops,
+              session?.state.isDisconnected == false, phase == .connected, !isInBackground, banner?.comesFirst != true,
               !uiState.isFilesPresented, uiState.presentedTool == nil, filesReturn == nil,
               windowSetup == nil, sshStartup == nil, !isSigningInForWindows || files.shell != nil
         else { return }
+        // Only the drop's wait expires. A later answer can still warn about other accounts.
+        if keyHasPriority, keyWait == nil, fileDrags.hasLostDrops {
+            keyWait = Task { [weak self, clock = dependencies.clock] in
+                try? await clock.sleep(for: HyprlandDesk.patience)
+                if !Task.isCancelled { self?.keyHasPriority = false }
+            }
+        }
+        if fileNoticeMustWait {
+            guard !waitingForFileNotice else { return }
+            waitingForFileNotice = true
+            _ = withObservationTracking { fileNoticeMustWait } onChange: { [weak self] in
+                Task { @MainActor in
+                    self?.waitingForFileNotice = false
+                    self?.showPendingFileNotices()
+                }
+            }
+            return
+        }
         if let keyNotice {
             self.keyNotice = nil
             show(keyNotice)
