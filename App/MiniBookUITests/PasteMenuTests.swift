@@ -93,6 +93,19 @@ final class PasteMenuTests: XCTestCase {
     }
 
     @MainActor
+    func testLoginPasswordIsAskedAboutOnAPlainVNCComputerToo() {
+        let app = connect(scenario: "vnc")
+        app.openPaste(.login).tap()
+        let type = app.buttons["login-password-type"].waitToExist()
+        app.buttons["login-password-cancel"].tapAtRest()
+        XCTAssertTrue(type.waitForNonExistence(timeout: 5))
+        app.expectRemoteDisplay(staysAt: "0 passwords")
+        app.openPaste(.login).tap()
+        app.typeLoginPassword()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 passwords"), "\(app.remoteDisplay.value ?? "")")
+    }
+
+    @MainActor
     func testAPasswordEnteredInTheFieldIsSentWithReturnAndTheKeyboardGoesBack() {
         let app = connect()
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))

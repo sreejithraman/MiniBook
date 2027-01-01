@@ -1111,6 +1111,32 @@ import Testing
         offline.disconnect()
     }
 
+    @MainActor @Test(arguments: [false, true])
+    func screenSharingAsksBeforePastingTheLoginPasswordAfterTailRemote(fallback: Bool) async throws {
+        var fixture = try savedMac("studio-mac.tail1234.ts.net")
+        try fixture.secrets.setSecret("demo", for: .remoteDesktopPassword(for: fixture.computer))
+        if fallback {
+            fixture.computer.prefersTailRemote = true
+            fixture.repository.save(fixture.computer, now: fixture.clock.now)
+        } else {
+            let library = macLibrary(fixture)
+            let saved = try await chooseDirect(library, fixture.computer.id)
+            let edit = try #require(library.editor(for: saved.id))
+            try #require(edit.isTailRemote)
+            edit.useDetectedTailRemote = false
+            fixture.computer = try #require(await edit.save())
+        }
+        try await confirmation("Checked TailRemote", expectedCount: fallback ? 1 : 0) { checked in
+            fixture.network.tailRemoteKind = { _, _ in checked(); return nil }
+            let session = try await fixture.connectedModel()
+            defer { session.disconnect() }
+            try #require(session.computer.backendID == BackendID.appleScreenSharing && session.hasLoginPassword)
+            session.pasteLoginPassword()
+            try await settle()
+            #expect(session.uiState.asksBeforeLoginPassword && session.loginPasswordsTyped == 0)
+        }
+    }
+
     @MainActor @Test func discoveryStopsAfterTwoSecondsWithoutAnAnswer() async throws {
         let clock = StillClock()
         let (answers, continuation) = AsyncStream<ComputerKind>.makeStream()
