@@ -49,6 +49,14 @@ private struct Device: Sendable, CustomTestStringConvertible {
         return device
     }
 
+    /// The camera stays where it is.
+    var fromRightToLeft: Device {
+        var device = self
+        device.screen.isLeftToRight = false
+        device.name += ", right to left"
+        return device
+    }
+
     static let large: [Device] = [openDuo, sidewaysDuo, book] + all.filter { $0.name.hasPrefix("iPad") }
 
     static let all: [Device] = [
@@ -920,13 +928,14 @@ private extension CGRect {
                     let before = layout(device, panel, at: position, collapsed: collapsed)
                     let handle = before.edge.isVertical ? CGPoint(x: before.bar.midX, y: before.bar.maxY - 20) : CGPoint(x: before.bar.maxX - 20, y: before.bar.midY)
                     func landing(_ x: CGFloat, _ y: CGFloat) -> ControlStripPosition? {
-                        before.landing(at: CGPoint(x: handle.x + x, y: handle.y + y), travel: CGSize(width: x, height: y), on: device.screen) {
+                        before.landing(at: CGPoint(x: handle.x + x, y: handle.y + y), travel: CGSize(width: x, height: y), lit: before.edge) {
                             layout(device, panel, at: $0, collapsed: collapsed)
-                        }.position
+                        }?.position
                     }
                     for (x, y) in [(0, 0), (9, 0), (-9, -8), (0, 16), (-16, 16), (0, -23)] as [(CGFloat, CGFloat)] { #expect(landing(x, y) == nil) }
                     // A real move is one still.
-                    let middle = CGPoint(x: before.bounds.midX - handle.x, y: before.bounds.minY + 10 - handle.y)
+                    let top = layout(device, panel, at: .init(edge: .top), collapsed: collapsed).slot
+                    let middle = CGPoint(x: top.midX - handle.x, y: top.minY + 10 - handle.y)
                     if hypot(middle.x, middle.y) > 100 { #expect(landing(middle.x, middle.y)?.edge == .top) }
                 }
             }
@@ -953,48 +962,128 @@ private extension CGRect {
         }
     }
 
-    @Test(arguments: Device.all)
-    fileprivate func aFingerNearAnEdgeChoosesIt(_ device: Device) {
-        let bounds = layout(device).bounds, middle = CGPoint(x: bounds.midX, y: bounds.midY)
-        let points: [(CGPoint, DisplayEdge)] = [
-            (CGPoint(x: bounds.minX + 20, y: middle.y), .left), (CGPoint(x: bounds.maxX - 20, y: middle.y), .right),
-            (CGPoint(x: middle.x, y: bounds.minY + 10), .top), (CGPoint(x: middle.x, y: bounds.maxY - 10), .bottom),
-        ]
-        for (point, edge) in points {
-            let target = SessionLayout.target(of: point, on: device.screen, in: bounds)
-            #expect(target.edge == edge && target.nearness > 0.9, "\(edge)")
+    /// A drag of a toolbar.
+    private struct Dragged {
+        let from: SessionLayout
+        let arrange: (ControlStripPosition) -> SessionLayout
+        private(set) var landing: SessionLayout.Landing?
+        let handle: CGPoint
+
+        init(from: SessionLayout, isLeftToRight: Bool, arrange: @escaping (ControlStripPosition) -> SessionLayout) {
+            (self.from, self.arrange) = (from, arrange)
+            handle = from.edge.isVertical ? CGPoint(x: from.bar.midX, y: from.bar.maxY - 20)
+                : CGPoint(x: isLeftToRight ? from.bar.maxX - 20 : from.bar.minX + 20, y: from.bar.midY)
+            landing = .init(edge: from.edge, position: nil)
         }
-        // It grows as the finger comes near and is a pill away from the edges.
-        var last: CGFloat = 0
-        for x in stride(from: bounds.maxX - 200, through: bounds.maxX, by: 5) {
-            let target = SessionLayout.target(of: CGPoint(x: x, y: middle.y), on: device.screen, in: bounds)
-            if target.edge == .right {
-                #expect(target.nearness >= last && target.nearness <= 1)
-                last = target.nearness
-            }
+
+        func travel(to point: CGPoint) -> CGSize { CGSize(width: point.x - handle.x, height: point.y - handle.y) }
+        mutating func move(to point: CGPoint) { landing = from.landing(at: point, travel: travel(to: point), lit: landing?.edge, arrange: arrange) }
+        func moved(to point: CGPoint) -> Dragged {
+            var drag = self
+            drag.move(to: point)
+            return drag
         }
-        #expect(last == 1)
+
+        /// Where it would land at each edge that can have it, and how far away that is.
+        func places(with point: CGPoint) -> [DisplayEdge: (slot: CGRect, distance: CGFloat)] {
+            Dictionary(uniqueKeysWithValues: DisplayEdge.allCases.compactMap { edge in
+                let place = arrange(from.position(at: edge, point: point, travel: travel(to: point), arrange: arrange)), slot = place.slot
+                let distance = hypot(max(slot.minX - point.x, 0, point.x - slot.maxX), max(slot.minY - point.y, 0, point.y - slot.maxY))
+                return place.edge == edge ? (edge, (slot, distance)) : nil
+            })
+        }
     }
 
-    /// It changes its shape as seldom as possible, and never from a row to a column at once.
-    @Test func aDraggedToolbarIsAPillUntilItIsNearAnotherEdge() {
-        var drag = ToolbarDrag(from: .bottom, at: CGPoint(x: 600, y: 900))
-        // Still near the edge it comes from.
-        #expect(!drag.follow(CGPoint(x: 590, y: 890), to: (.bottom, 1), at: 0) && !drag.isGrown)
+    private func drag(_ device: Device, _ panel: SessionLayout.Panel?, at position: ControlStripPosition?, collapsed: Bool = false, apps: Bool = false) -> Dragged {
+        Dragged(from: layout(device, panel, at: position, collapsed: collapsed, apps: apps), isLeftToRight: device.screen.isLeftToRight) {
+            layout(device, panel, at: $0, collapsed: collapsed, apps: apps)
+        }
+    }
+
+    private static let draggedOn: [Device] = (Device.all + Device.large.flatMap { [$0.own, $0.own(.keyboardAndTrackpad), $0.own(.keyboard, hasRow: true)] })
+        .flatMap { [$0, $0.fromRightToLeft] }
+    private static let draggedFrom: [(ControlStripPosition?, Bool)] = [(nil, false), (nil, true), (.init(edge: .left), false), (.init(edge: .top), true)]
+
+    /// Wherever the toolbar comes from and whatever is open, and it lands there.
+    @Test(arguments: draggedOn)
+    fileprivate func aFingerOnALandingPlaceLightsItsOutline(_ device: Device) {
+        for panel in panels {
+            for (position, collapsed) in Self.draggedFrom {
+                let drag = drag(device, panel, at: position, collapsed: collapsed, apps: panel == .page)
+                for edge in DisplayEdge.allCases {
+                    let place = drag.arrange(.init(edge: edge))
+                    guard place.edge == edge else { continue }
+                    for along in [0.3, 0.5, 0.7] {
+                        let slot = place.slot, point = edge.isVertical ? CGPoint(x: slot.midX, y: slot.minY + slot.height * along) : CGPoint(x: slot.minX + slot.width * along, y: slot.midY)
+                        let travel = drag.travel(to: point), others = drag.places(with: point).filter { $0.key != edge && $0.value.distance < SessionLayout.lead }
+                        guard hypot(travel.width, travel.height) >= SessionLayout.leastTravel, others.isEmpty else { continue }
+                        let landing = drag.moved(to: point).landing
+                        #expect(landing?.edge == edge, "\(String(describing: panel)) \(String(describing: position)) \(edge) \(along)")
+                        if let landed = landing?.position.map(drag.arrange) { #expect(landed.edge == edge && landed.slot.insetBy(dx: -1, dy: -1).contains(point)) }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Nothing is lit in open space, and never more than the nearest.
+    @Test(arguments: draggedOn)
+    fileprivate func anOutlineLightsNearItsPlaceAndOnlyThere(_ device: Device) {
+        for panel in panels {
+            for (position, collapsed) in Self.draggedFrom {
+                let drag = drag(device, panel, at: position, collapsed: collapsed)
+                for (x, y) in (0...8).flatMap({ x in (0...10).map { (CGFloat(x) / 8, CGFloat($0) / 10) } }) {
+                    let point = CGPoint(x: device.screen.size.width * x, y: device.screen.size.height * y), travel = drag.travel(to: point)
+                    guard hypot(travel.width, travel.height) >= SessionLayout.leastTravel else { continue }
+                    let places = drag.places(with: point), nearest = places.values.map(\.distance).min() ?? .infinity
+                    let place: Comment = "\(String(describing: panel)) \(String(describing: position)) \(point)"
+                    if let landing = drag.moved(to: point).landing {
+                        let distance = places[landing.edge]?.distance ?? .infinity
+                        #expect(distance < 96 && distance <= nearest + 20 && (distance < 76 || landing.edge == drag.from.edge), place)
+                        #expect(landing.position.map(drag.arrange)?.edge == landing.edge, place)
+                    } else {
+                        #expect(nearest >= 76, place)
+                    }
+                }
+            }
+        }
+    }
+
+    /// The bottom one is in the middle of the screen then, and a side is nearer than the bottom of the screen.
+    @Test(arguments: [nil, ControlStripPosition(edge: .left), .init(edge: .top)])
+    func aboveAnOpenTrackpadItIsTheBottom(_ position: ControlStripPosition?) {
+        for device in [Device.shutDuo, .phone, .openDuo] {
+            let drag = drag(device, .trackpad, at: position), slot = layout(device, .trackpad, at: .init(edge: .bottom)).slot
+            #expect(slot.maxY < device.screen.size.height - 200)
+            #expect(drag.moved(to: CGPoint(x: slot.midX, y: slot.midY)).landing?.edge == .bottom, "\(device.name)")
+            #expect(drag.moved(to: CGPoint(x: slot.midX, y: slot.maxY + 110)).landing == nil, "\(device.name)")
+        }
+        #expect(drag(.shutDuo, .trackpad, at: position).moved(to: CGPoint(x: 226, y: 530)).landing == nil)
+    }
+
+    /// A finger is never quite still.
+    @Test func atTheBorderAnOutlineStaysAsItIs() {
+        func edges(_ points: [CGPoint]) -> [DisplayEdge?] {
+            var drag = drag(.phone, nil, at: .init(edge: .bottom)), edges: [DisplayEdge?] = []
+            for point in points {
+                for shake in [CGFloat(0), -8, 8, 0] {
+                    drag.move(to: CGPoint(x: point.x + shake, y: point.y))
+                    if edges.last.map({ $0 == drag.landing?.edge }) != true { edges.append(drag.landing?.edge) }
+                }
+            }
+            return edges
+        }
+        // Across the middle of the screen, and along the top from the left outline to the top one.
+        #expect(edges(stride(from: 30, through: 372, by: 1).map { CGPoint(x: $0, y: 440) }) == [.left, nil, .right])
+        #expect(edges(stride(from: 30, through: 372, by: 1).map { CGPoint(x: $0, y: 230) }) == [.left, .top, .right])
+    }
+
+    @Test func aDraggedToolbarGoesWithTheFinger() {
+        var drag = ToolbarDrag(at: CGPoint(x: 600, y: 900))
+        drag.follow(CGPoint(x: 590, y: 890))
         #expect(drag.start == CGPoint(x: 600, y: 900) && drag.travel == CGSize(width: -10, height: -10))
-        #expect(!drag.follow(CGPoint(x: 400, y: 600), to: (.bottom, 0), at: 0.1) && !drag.isGrown)
-        #expect(!drag.follow(CGPoint(x: 100, y: 500), to: (.left, 0.3), at: 0.2) && !drag.isGrown)
-        #expect(drag.follow(CGPoint(x: 60, y: 480), to: (.left, 0.7), at: 0.3) && drag.isGrown && drag.travel == .zero)
-        // Not back and forth on the line between the two.
-        #expect(!drag.follow(CGPoint(x: 80, y: 480), to: (.left, 0.25), at: 0.4) && drag.isGrown)
-        // In a corner.
-        #expect(drag.follow(CGPoint(x: 60, y: 60), to: (.top, 0.9), at: 0.5) && !drag.isGrown && drag.start == CGPoint(x: 60, y: 60))
-        #expect(!drag.follow(CGPoint(x: 62, y: 60), to: (.top, 0.9), at: 0.6) && !drag.isGrown)
-        #expect(drag.follow(CGPoint(x: 90, y: 60), to: (.top, 0.9), at: 0.8) && drag.isGrown && drag.edge == .top)
-        #expect(drag.follow(CGPoint(x: 300, y: 300), to: (.top, 0), at: 0.9) && !drag.isGrown && drag.start == CGPoint(x: 300, y: 300))
-        // And back to where it was.
-        #expect(!drag.follow(CGPoint(x: 600, y: 900), to: (.bottom, 1), at: 1) && !drag.isGrown)
-        #expect(drag.follow(CGPoint(x: 600, y: 901), to: (.bottom, 1), at: 1.1) && drag.isGrown)
+        drag.follow(CGPoint(x: 10, y: 400))
+        #expect(drag.start == CGPoint(x: 600, y: 900) && drag.travel == CGSize(width: -590, height: -500))
     }
 
     /// Half way from a row to a column it was a blob as wide as it was high.
@@ -1015,12 +1104,6 @@ private extension CGRect {
             #expect(abs(shown.width - last.width) < 20 && abs(shown.height - last.height) < 20)
             last = shown
         }
-    }
-
-    @Test func withReduceMotionItStaysAPill() {
-        var drag = ToolbarDrag(from: .bottom, at: .zero)
-        _ = drag.follow(CGPoint(x: 5, y: 5), to: (.top, 0), at: 0, mayGrow: false)
-        #expect(!drag.follow(CGPoint(x: 5, y: 0), to: (.top, 1), at: 1, mayGrow: false) && !drag.isGrown)
     }
 
     /// The button that opened the keyboard is still under the finger.

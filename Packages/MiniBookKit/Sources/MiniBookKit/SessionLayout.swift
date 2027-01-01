@@ -480,29 +480,40 @@ public struct SessionLayout: Sendable, Hashable {
 
     // MARK: Dragging
 
-    /// The edge nearest to a finger, and how near it is: 0 in the middle of the screen, 1 at the edge.
-    public static func target(of point: CGPoint, on screen: Screen, in bounds: CGRect) -> (edge: DisplayEdge, nearness: CGFloat) {
-        let inset = screen.column.map { $0.edge == .right ? (left: CGFloat(0), right: $0.width / 2) : (left: $0.width / 2, right: 0) } ?? (0, 0)
-        let distances: [DisplayEdge: CGFloat] = [
-            .left: point.x - bounds.minX - inset.left, .right: bounds.maxX - inset.right - point.x,
-            .top: point.y - bounds.minY, .bottom: bounds.maxY - point.y,
-        ]
-        // The bottom before the others where it is a tie, as in a corner.
-        let nearest = [DisplayEdge.bottom, .right, .left, .top].min { distances[$0, default: 0] < distances[$1, default: 0] } ?? .bottom
-        return (nearest, min(max((130 - distances[nearest, default: 0]) / 95, 0), 1))
+    /// What a toolbar that is let go of would do.
+    public struct Landing: Sendable, Hashable {
+        /// Whose outline is lit.
+        public let edge: DisplayEdge
+        /// `nil`: it stays where it is.
+        public let position: ControlStripPosition?
     }
+
+    /// How near to a landing place its outline lights.
+    static let nearness: CGFloat = 76
+    /// How much nearer than the lit one another has to be, and how much further the lit one stays. At the border it would
+    /// change with every move.
+    static let lead: CGFloat = 20
 
     /// A finger that ends this near to where it came down has moved nothing: a hold can slip, and a person can think better
     /// of it. With a panel open the handle is nearer to a side of an upright screen than to its bottom, and a slip would
     /// take the toolbar there.
     public static let leastTravel: CGFloat = 24
 
-    /// What a finger at `point` on the handle would do with the toolbar. `position` is `nil` for one that leaves it where it is.
-    public func landing(at point: CGPoint, travel: CGSize, on screen: Screen, arrange: (ControlStripPosition) -> SessionLayout)
-        -> (target: (edge: DisplayEdge, nearness: CGFloat), position: ControlStripPosition?) {
-        guard hypot(travel.width, travel.height) >= Self.leastTravel else { return ((edge, 1), nil) }
-        let target = Self.target(of: point, on: screen, in: bounds)
-        return (target, position(at: target.edge, point: point, travel: travel, arrange: arrange))
+    /// Where a finger at `point` on the handle would put the toolbar. `nil`: it is near no landing place, and the toolbar goes
+    /// back to where it was. An edge that can't have the toolbar has none.
+    /// - Parameter lit: The edge whose outline is lit, and at first its own.
+    public func landing(at point: CGPoint, travel: CGSize, lit: DisplayEdge?, arrange: (ControlStripPosition) -> SessionLayout) -> Landing? {
+        guard hypot(travel.width, travel.height) >= Self.leastTravel else { return Landing(edge: edge, position: nil) }
+        var (nearest, least): (Landing?, CGFloat) = (nil, Self.nearness)
+        // The bottom before the others where it is a tie, as in a corner.
+        for edge in [DisplayEdge.bottom, .right, .left, .top] {
+            let position = position(at: edge, point: point, travel: travel, arrange: arrange), place = arrange(position)
+            guard place.edge == edge else { continue }
+            let slot = place.slot
+            let distance = hypot(max(slot.minX - point.x, 0, point.x - slot.maxX), max(slot.minY - point.y, 0, point.y - slot.maxY)) - (edge == lit ? Self.lead : 0)
+            if distance < least { (nearest, least) = (Landing(edge: edge, position: position), distance) }
+        }
+        return nearest
     }
 
     /// Where a toolbar dragged to `edge` and let go of at `point` is along it. On the edge it came from it has moved as far
@@ -541,44 +552,15 @@ public struct SessionLayout: Sendable, Hashable {
     }
 }
 
-/// The toolbar while a finger drags it: a pill under the finger, and all of it in its place once the finger is near an
-/// edge. Nothing is in between, so that it changes its shape in one move and not with each move of the finger.
+/// The toolbar while a finger drags it: a pill under the finger. It has all its buttons again once it is let go of.
 public struct ToolbarDrag: Sendable, Hashable {
-    public private(set) var edge: DisplayEdge
-    /// In its place on ``edge``, with all it has there.
-    public private(set) var isGrown = false
-    /// Where the finger was as the toolbar last became a pill, and how far it has gone since.
-    public private(set) var start: CGPoint
+    /// Where the finger was as the toolbar became a pill, and how far it has gone since.
+    public let start: CGPoint
     public private(set) var travel = CGSize.zero
-    /// It has yet to leave the edge it was on.
-    private var isLeaving = true
-    private var mayGrowAt: TimeInterval = 0
 
-    public init(from edge: DisplayEdge, at point: CGPoint) {
-        self.edge = edge
-        start = point
-    }
+    public init(at point: CGPoint) { start = point }
 
-    /// `target`: of ``SessionLayout/target(of:on:in:)``. `mayGrow` is false with Reduce Motion.
-    /// - Returns: Whether it changes its shape, which takes time. It follows the finger at once.
-    public mutating func follow(_ point: CGPoint, to target: (edge: DisplayEdge, nearness: CGFloat), at time: TimeInterval, mayGrow: Bool = true) -> Bool {
-        let old = self
-        if target.edge != edge {
-            // Between a column and a row it is a pill for a moment.
-            if isGrown { mayGrowAt = time + 0.25 }
-            isLeaving = false
-            isGrown = false
-        } else if target.nearness < 0.15 {
-            isLeaving = false
-            isGrown = false
-        } else if mayGrow, !isLeaving, target.nearness > 0.35, time >= mayGrowAt {
-            isGrown = true
-        }
-        edge = target.edge
-        if old.isGrown, !isGrown { start = point }
-        travel = isGrown ? .zero : CGSize(width: point.x - start.x, height: point.y - start.y)
-        return isGrown != old.isGrown
-    }
+    public mutating func follow(_ point: CGPoint) { travel = CGSize(width: point.x - start.x, height: point.y - start.y) }
 
     /// What there is to see of a toolbar whose frame is changing from a row to a column or back. It is as thick as ever, and
     /// goes in to the handle's end and out again.

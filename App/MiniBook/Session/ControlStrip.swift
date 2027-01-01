@@ -20,10 +20,12 @@ struct ControlStrip: View {
     /// The toolbar on its way to another edge.
     private struct Drag: Equatable {
         var toolbar: ToolbarDrag
+        /// `nil`: it would go back to where it was.
+        var landing: SessionLayout.Landing?
         /// With the toolbar where it would go.
         var layout: SessionLayout
-        /// When it last changed its shape.
-        var turned: TimeInterval
+        /// When it became a pill.
+        let began: TimeInterval
     }
 
     /// One set of buttons. A row, a column and a pill are not the same buttons, so none makes its own way from one to another.
@@ -83,7 +85,7 @@ struct ControlStrip: View {
     var body: some View {
         let layout = layout, contents = arrangement.contents
         ZStack {
-            if isPickedUp || drag != nil { landings(of: drag) }
+            if isPickedUp || drag != nil { landing(of: drag) }
             if let keys = layout.keys, !layout.isCollapsed, drag == nil {
                 ToolbarKeys(session: session, vertical: false, length: keys.width - ToolbarPlan.padding, isMoving: isMoving, firstKey: $firstKey)
                     .padding(ToolbarPlan.padding / 2)
@@ -166,7 +168,7 @@ struct ControlStrip: View {
 
     private var bar: some View {
         let layout = drag?.layout ?? self.layout
-        let held = drag.flatMap { $0.toolbar.isGrown ? nil : $0.toolbar }
+        let held = drag?.toolbar
         let face = face(of: drag), vertical = face.vertical
         let frame = held.map { CGRect(x: $0.start.x - arrangement.contents.pillLength / 2, y: $0.start.y - SessionLayout.thickness / 2,
                                       width: arrangement.contents.pillLength, height: SessionLayout.thickness) } ?? layout.bar
@@ -218,7 +220,7 @@ struct ControlStrip: View {
         .overlay { Capsule().strokeBorder(.white, lineWidth: 1.5).allowsHitTesting(false).animation(.easeOut(duration: 0.15)) { $0.opacity(isPickedUp ? 0.9 : 0) } }
         .animation(.easeOut(duration: 0.15)) { $0.scaleEffect(isPickedUp && !reduceMotion ? 1.04 : 1) }
         .sensoryFeedback(.impact(weight: .medium), trigger: isPickedUp) { _, isPickedUp in settings.haptics && isPickedUp }
-        .sensoryFeedback(.selection, trigger: drag?.layout.edge) { old, new in settings.haptics && old != nil && new != nil }
+        .sensoryFeedback(.selection, trigger: drag.map { $0.landing?.edge }) { old, new in settings.haptics && old != nil && new?.flatMap(\.self) != nil }
         .sensoryFeedback(.impact(weight: .light), trigger: landings) { _, _ in settings.haptics }
         .sensoryFeedback(.impact(weight: .light), trigger: collapses) { _, _ in settings.haptics }
         .position(x: frame.midX, y: frame.midY)
@@ -226,9 +228,7 @@ struct ControlStrip: View {
 
     private func face(of drag: Drag?) -> Face {
         guard let drag else { return Face(isPill: layout.isCollapsed, vertical: layout.edge.isVertical, plan: layout.plan) }
-        // Away from the edges it lies along the screen.
-        let isHeld = !drag.toolbar.isGrown
-        return Face(isPill: isHeld || drag.layout.isCollapsed, vertical: !isHeld && drag.layout.edge.isVertical, plan: drag.layout.plan)
+        return Face(isPill: true, vertical: false, plan: drag.layout.plan)
     }
 
     /// Before the toolbar takes another shape. The paste button is over it and could not fade with it.
@@ -325,8 +325,8 @@ struct ControlStrip: View {
             // A finger held still is never quite still.
             if drag != nil || hypot(travel.width, travel.height) > PressAndSlideRecognizer.slop { follow(point, travel: travel) }
         case .lifted:
-            guard isPickedUp, drag != nil,
-                  let place = layout.landing(at: point, travel: travel, on: arrangement.screen, arrange: arrangement.layout).position else { return putBack() }
+            // Where the lit outline is, and not once more by the finger.
+            guard isPickedUp, let place = drag?.landing?.position else { return putBack() }
             isPickedUp = false
             landings += 1
             move(to: place)
@@ -343,19 +343,20 @@ struct ControlStrip: View {
     }
 
     private func follow(_ point: CGPoint, travel: CGSize) {
-        if drag == nil { session.cancelToolbarKeys() }
-        let (target, place) = layout.landing(at: point, travel: travel, on: arrangement.screen, arrange: arrangement.layout)
-        var toolbar = drag?.toolbar ?? ToolbarDrag(from: layout.edge, at: point)
-        let now = ProcessInfo.processInfo.systemUptime
-        // With Reduce Motion it stays small, and the outline alone says where it goes.
-        let turns = toolbar.follow(point, to: target, at: now, mayGrow: !reduceMotion) || drag == nil
-        let goal = place.map(arrangement.layout) ?? layout
-        if turns { leaveFace() }
-        let turned = turns ? now : drag?.turned ?? now
+        if drag == nil {
+            session.cancelToolbarKeys()
+            leaveFace()
+        }
+        let now = ProcessInfo.processInfo.systemUptime, began = drag?.began ?? now
+        let landing = layout.landing(at: point, travel: travel, lit: drag.map { $0.landing?.edge } ?? layout.edge, arrange: arrangement.layout)
+        var toolbar = drag?.toolbar ?? ToolbarDrag(at: point)
+        toolbar.follow(point)
         // It catches up with the finger as it becomes small, and then stays with it. A change without an animation would end the
         // one before, which may have begun a few frames late.
-        let left = toolbar.isGrown ? Animation.controlsTime : turned + Animation.controlsTime - now
-        withAnimation(left > -0.05 ? motion(for: max(left, 0.03)) : nil) { drag = Drag(toolbar: toolbar, layout: goal, turned: turned) }
+        let left = began + Animation.controlsTime - now
+        withAnimation(left > -0.05 ? motion(for: max(left, 0.03)) : nil) {
+            drag = Drag(toolbar: toolbar, landing: landing, layout: landing?.position.map(arrangement.layout) ?? layout, began: began)
+        }
     }
 
     private func settle(_ changes: () -> Void) {
@@ -376,18 +377,14 @@ struct ControlStrip: View {
         }
     }
 
-    /// Every edge it can go to, and the one it would go to now filled. Not that one once the toolbar itself is there.
-    private func landings(of drag: Drag?) -> some View {
-        let target = drag?.layout ?? layout, isThere = drag.map(\.toolbar.isGrown) ?? true
-        return ZStack {
-            ForEach(DisplayEdge.allCases, id: \.self) { edge in
-                // Its own place for the one, and for the others where it would be in the middle.
-                let place = edge == target.edge ? target : arrangement.layout(at: ControlStripPosition(edge: edge))
-                // Too short for any toolbar, that edge has it at the bottom.
-                if place.edge == edge, !(edge == target.edge && isThere) { Landing(frame: place.bar, isTarget: edge == target.edge) }
+    /// The place it would go to, once the finger is near one. Nothing else, or there would be lines all over the desktop.
+    private func landing(of drag: Drag?) -> some View {
+        ZStack {
+            if let drag, let edge = drag.landing?.edge {
+                LandingOutline(frame: drag.layout.slot).id(edge).transition(.opacity.animation(.easeOut(duration: 0.18)))
             }
             // Until the toolbar moves. It would cover this under the finger.
-            Text("Drag to any side. It lands on the filled outline.")
+            Text("Drag to any side. Let go on the outline.")
                 .font(.subheadline.weight(.medium))
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.white)
@@ -734,19 +731,17 @@ struct HandleEnd: View {
     }
 }
 
-/// An edge the toolbar can go to.
-private struct Landing: View {
+/// Where the toolbar lands.
+private struct LandingOutline: View {
     let frame: CGRect
-    let isTarget: Bool
 
     var body: some View {
         Capsule()
-            .strokeBorder(Self.line.opacity(isTarget ? 1 : 0.85), style: StrokeStyle(lineWidth: 2, dash: isTarget ? [] : [7, 6]))
-            .background(isTarget ? Self.line.opacity(0.4) : .black.opacity(0.15), in: .capsule)
+            .strokeBorder(Self.line, lineWidth: 2)
+            .background(Self.line.opacity(0.4), in: .capsule)
             .frame(width: frame.width, height: frame.height)
             .position(x: frame.midX, y: frame.midY)
             .animation(nil, value: frame)
-            .animation(.easeOut(duration: 0.15), value: isTarget)
     }
 
     private static let line = Color(red: 0.61, green: 0.78, blue: 0.94)

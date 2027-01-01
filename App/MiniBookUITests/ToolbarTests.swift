@@ -493,6 +493,31 @@ final class ToolbarTests: XCTestCase {
         app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
     }
 
+    /// With a panel open the bottom is in the middle of an upright screen, and a side can be nearer to the finger than the screen's own bottom.
+    @MainActor
+    func testTheToolbarLandsNearAPlaceAndGoesBackFromAnywhereElse() throws {
+        let app = connect()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        app.press(.trackpad)
+        let pad = app.element("deck-trackpad").waitToExist(), strip = app.element("control-strip")
+        settle()
+        try XCTSkipUnless(pad.frame.minY > app.remoteDisplay.frame.midY, "needs the trackpad below the desktop")
+        app.moveToolbar(to: .right)
+        settle()
+        let place = strip.frame, outline = CGPoint(x: pad.frame.midX, y: pad.frame.minY - 34)
+        func drag(to point: CGPoint) {
+            app.buttons["collapse-controls"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .press(forDuration: XCUIApplication.toolbarHold, thenDragTo: app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: point.x, dy: point.y)),
+                       withVelocity: .default, thenHoldForDuration: 0.2)
+        }
+        drag(to: CGPoint(x: outline.x + 10, y: outline.y + 140))
+        settle()
+        XCTAssertEqual(strip.frame, place)
+        drag(to: outline)
+        strip.waitForFrame("on the outline") { $0.width > $0.height && abs($0.midY - outline.y) < 20 }
+        app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
+    }
+
     /// A control that moves the toolbar takes the next touch where it was, for 400 milliseconds.
     private func settle() { Thread.sleep(forTimeInterval: 0.8) }
 
