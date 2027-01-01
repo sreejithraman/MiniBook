@@ -27,8 +27,7 @@ protocol FileDragHost: AnyObject {
     /// Where the remote pointer is on that surface.
     var pointerOnDropWellSurface: ViewPoint? { get }
     func showFileDragNotice(_ banner: SessionBanner)
-    /// Whether the person would see a notice now.
-    var canShowFileDragNotice: Bool { get }
+    func showPendingFileNotices()
 }
 
 /// Drags of files between this device and the remote machine, for one session.
@@ -119,7 +118,7 @@ public final class FileDragModel {
 
     /// Says once what was not sent because its session ended. Waits for a session in which it is seen.
     func mentionLostDrops() {
-        guard let host, host.canShowFileDragNotice else { return }
+        guard let host else { return }
         // The session that is ending may still look connected.
         let lost = lostDrops.filter { $0.session < endedSessions }
         guard !lost.isEmpty else { return }
@@ -251,7 +250,7 @@ public final class FileDragModel {
         guard session >= firstSessionToMention else { return }
         let name = names.count == 1 ? names.first.flatMap { DroppedFile.isUnnamed($0) ? nil : $0 } : nil
         lostDrops.append(LostDrop(session: session, count: staged, unreadable: max(0, names.count - staged), name: name))
-        mentionLostDrops()
+        host?.showPendingFileNotices()
     }
 
     private static func unreadableTitle(_ count: Int) -> String {

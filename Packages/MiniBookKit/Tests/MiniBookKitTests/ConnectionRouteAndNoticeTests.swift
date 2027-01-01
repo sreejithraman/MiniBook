@@ -1094,6 +1094,107 @@ private extension SimulatedSession {
         expectLostDrop(model)
     }
 
+    @Test(arguments: ["dismiss", "submit", "late drop", "key notice"])
+    func composeKeepsFileNoticesUntilItCloses(_ outcome: String) async throws {
+        let (fixture, connector) = try omarchyWithoutSSH { server in
+            let run = server.shell
+            server.shell = { $0.contains("PasswordAuthentication") ? Data(WindowSetup.onlyKeys.utf8) : try await run?($0) ?? Data() }
+        }
+        if outcome == "key notice" {
+            var guest = ComputerConfiguration(name: "Guest", host: fixture.computer.host, username: "guest")
+            guest.tunnel.isEnabled = true
+            fixture.repository.save(guest, now: Date())
+        }
+        await fixture.ssh?.hostKeys.remember(connector.server.hostKey, for: fixture.computer.tunnelServer)
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let (copy, gate) = try startDrop(in: model)
+        defer { gate.finish() }
+        fixture.backend.sessions[0].drop()
+        try await waitUntil { fixture.backend.sessions.count == 2 && model.acceptsInput }
+        model.setFilesPresented(true)
+        model.files.signIn()
+        try await waitUntil { model.canTurnOnSSH }
+        if outcome != "late drop" {
+            gate.finish()
+            try await waitUntil { !FileManager.default.fileExists(atPath: copy.file.path) }
+        }
+        model.turnOnSSHForFiles()
+        model.copyWindowSetupCommand()
+        connector.server.failure = nil
+        model.connectAfterSSHStartup()
+        model.setPresentedTool(.composeText)
+        try #require(model.uiState.isComposingText && model.files.isSigningIn)
+        try await waitUntil { model.files.isSignedIn && fixture.defaults.string(forKey: SessionModel.keyOnItsWayKey(of: fixture.computer.id)) == nil }
+        try await settle()
+        if outcome == "late drop" {
+            gate.finish()
+            try await waitUntil { !FileManager.default.fileExists(atPath: copy.file.path) }
+        }
+        #expect(!model.uiState.isFilesPresented && model.uiState.isComposingText)
+        #expect(model.banner == nil && model.takeBannerAnnouncement() == nil)
+        if outcome == "submit" { model.submitComposedText("Hello") } else { model.setPresentedTool(nil) }
+        #expect(model.uiState.presentedTool == nil)
+        if outcome == "key notice" {
+            #expect(model.takeBannerAnnouncement()?.contains("Guest") == true)
+            model.dismissBanner()
+        }
+        expectLostDrop(model)
+    }
+
+    @Test(arguments: ["finish", "cancel", "late drop", "unreachable", "retry"])
+    func aLostDropWaitsForWindowsSetupAfterFiles(_ outcome: String) async throws {
+        let (fixture, connector) = try omarchyWithoutSSH { _ in }
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        let (copy, gate) = try startDrop(in: model)
+        defer { gate.finish() }
+        fixture.backend.sessions[0].drop()
+        try await waitUntil { fixture.backend.sessions.count == 2 && model.acceptsInput }
+        model.setFilesPresented(true)
+        model.files.signIn()
+        try await waitUntil { model.canTurnOnSSH }
+        model.turnOnSSHForFiles()
+        model.copyWindowSetupCommand()
+        if outcome != "late drop" && outcome != "retry" {
+            gate.finish()
+            try await waitUntil { !FileManager.default.fileExists(atPath: copy.file.path) }
+        }
+        let refused = outcome != "unreachable" && outcome != "retry"
+        if refused { connector.server.failure = .authenticationFailed }
+        model.setShowsWindows(true)
+        try await waitUntil { !model.isOpeningWindows }
+        if refused {
+            try #require(model.windowSetup?.need == .key && model.windowSetup?.isForFiles == false)
+        } else {
+            try #require(model.sshStartup?.isForFiles == false && model.sshStartup?.problem != nil)
+        }
+        if outcome == "late drop" || outcome == "retry" {
+            gate.finish()
+            try await waitUntil { !FileManager.default.fileExists(atPath: copy.file.path) }
+        }
+        #expect(model.banner == nil && model.takeBannerAnnouncement() == nil)
+        if outcome == "finish" || outcome == "retry" {
+            connector.server.failure = nil
+            if refused {
+                model.beginWindowSetup()
+                try await waitUntil { model.windowSetup?.isTerminalOpening == false }
+                model.finishWindowSetup()
+            } else {
+                model.connectAfterSSHStartup()
+            }
+            try await waitUntil { model.prompts.pending != nil }
+            #expect(model.banner == nil)
+            model.prompts.reply(.trustHostKey(remember: true))
+            try await waitUntil { model.files.isSignedIn && !model.isOpeningWindows }
+        } else if refused {
+            model.cancelWindowSetup()
+        } else {
+            model.cancelSSHStartup()
+        }
+        expectLostDrop(model)
+    }
+
     /// SSH was just turned on for Files, whose sheet made way, at a desktop that asks for a password.
     @Test(arguments: [false, true]) func theQuestionSaysWhetherItIsForFilesOrWindows(forFiles: Bool) async throws {
         let (fixture, connector) = try omarchyWithoutSSH { $0.password = "linux" }

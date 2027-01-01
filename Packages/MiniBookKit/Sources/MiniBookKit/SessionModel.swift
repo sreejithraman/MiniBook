@@ -1303,7 +1303,7 @@ public final class SessionModel: Identifiable {
         startCapabilityConsumers(for: session)
         watchForSleepingScreen()
         watchForLockedScreen()
-        if case .disconnected(let reason) = session.state { sessionEnded(reason) } else { fileDrags.mentionLostDrops() }
+        if case .disconnected(let reason) = session.state { sessionEnded(reason) } else { showPendingFileNotices() }
     }
 
     /// The remote machine's pointer moved without this client (someone at its own mouse, or the
@@ -1478,7 +1478,7 @@ public final class SessionModel: Identifiable {
         isAwaitingPicture = false
         settleConnectionFeedback(.ready)
         endResuming()
-        showKeyNotice()
+        showPendingFileNotices()
     }
 
     private func sessionEnded(_ reason: DisconnectReason) {
@@ -1918,6 +1918,7 @@ public final class SessionModel: Identifiable {
             let works = await self.shownDesk.look()
             guard self.attempt == token, !Task.isCancelled else { return }
             self.windowSignIn = nil
+            defer { self.showPendingFileNotices() }
             if works {
                 self.savedDefaults?.set(true, forKey: self.wantsWindowsKey)
                 return
@@ -2047,7 +2048,7 @@ public final class SessionModel: Identifiable {
 
     public func cancelWindowSetup() {
         windowSetup = nil
-        fileDrags.mentionLostDrops()
+        showPendingFileNotices()
     }
 
     // MARK: Turning SSH on
@@ -2105,7 +2106,6 @@ public final class SessionModel: Identifiable {
                 self.sshStartupFailed()
             } else {
                 self.setFilesPresented(true)
-                self.showKeyNotice()
             }
         }
     }
@@ -2120,7 +2120,7 @@ public final class SessionModel: Identifiable {
             wantsWindows = false
         }
         if files.isSigningIn { files.signOut() }
-        fileDrags.mentionLostDrops()
+        showPendingFileNotices()
     }
 
     private func sshStartupFailed() {
@@ -2144,7 +2144,7 @@ public final class SessionModel: Identifiable {
         if sshStartup != nil {
             sshStartup = nil
             // Show Windows can finish the sign-in without bringing Files back.
-            fileDrags.mentionLostDrops()
+            showPendingFileNotices()
         }
         guard !computer.isDemo, let name = keyOnItsWay, let key = dependencies.ladder.ssh?.keys.key(named: name),
               let check = WindowSetup.commandAsking(whetherOnly: key)
@@ -2186,18 +2186,23 @@ public final class SessionModel: Identifiable {
             kind: .information, title: String(localized: "Password Sign-In over SSH Is Off", bundle: #bundle),
             message: String(localized: "In MiniBook, this affects \(left.map { "“\($0)”" }.formatted(.list(type: .and))). Add an SSH key for that account to keep using SSH there.", bundle: #bundle), needsAttention: true
         )
-        showKeyNotice()
+        showPendingFileNotices()
     }
 
-    /// Waits while Files cover the banner, for the connection to be back, and for a notice that comes first.
     @ObservationIgnored private var keyNotice: SessionBanner?
 
-    private func showKeyNotice() {
-        guard let keyNotice, session != nil, phase == .connected, banner?.comesFirst != true,
-              !uiState.isFilesPresented, filesReturn == nil
+    /// Files can give way to setup or a tool and never reopen. Retry when any of them finishes.
+    func showPendingFileNotices() {
+        guard session != nil, phase == .connected, !isInBackground, banner?.comesFirst != true,
+              !uiState.isFilesPresented, uiState.presentedTool == nil, filesReturn == nil,
+              windowSetup == nil, sshStartup == nil, !isSigningInForWindows || files.shell != nil
         else { return }
-        self.keyNotice = nil
-        show(keyNotice)
+        if let keyNotice {
+            self.keyNotice = nil
+            show(keyNotice)
+        } else {
+            fileDrags.mentionLostDrops()
+        }
     }
 
     /// Ends the setup with its key chosen for the computer, which serves Files and later sessions too.
@@ -2221,6 +2226,7 @@ public final class SessionModel: Identifiable {
         windowSignIn?.task?.cancel()
         if windowSignIn?.isOwn == true, files.isSigningIn { files.signOut() }
         windowSignIn = nil
+        showPendingFileNotices()
     }
 
     /// Brings back windows the user left showing, when there is a strip to show them. It may have to
@@ -2735,7 +2741,7 @@ public final class SessionModel: Identifiable {
             isRemoteScreenAsleep = false
         }
         clipboard.setActive(true)
-        fileDrags.mentionLostDrops()
+        showPendingFileNotices()
         updateDormancy()
         dialHeldReconnect()
         connectIfWantedAfterSleep()
@@ -2909,8 +2915,7 @@ public final class SessionModel: Identifiable {
     public func dismissBanner() {
         bannerTask?.cancel()
         banner = nil
-        showKeyNotice()
-        fileDrags.mentionLostDrops()
+        showPendingFileNotices()
         if banner == nil, let (waiting, until) = waitingBanner {
             waitingBanner = nil
             if dependencies.clock.uptime < until { show(waiting) }
@@ -3325,8 +3330,7 @@ public final class SessionModel: Identifiable {
             cancelDictation()
         }
         uiState.isFilesPresented = presented
-        showKeyNotice()
-        fileDrags.mentionLostDrops()
+        showPendingFileNotices()
     }
 
     /// A session tool needs the keyboard and an unobstructed sheet presentation.
@@ -3345,12 +3349,13 @@ public final class SessionModel: Identifiable {
             releaseAllInput()
         }
         uiState.presentedTool = tool
+        if tool == nil { showPendingFileNotices() }
     }
 
     /// Send only on explicit confirmation and never after this connection has ended.
     public func submitComposedText(_ text: String) {
         guard uiState.isComposingText, acceptsInput, !text.isEmpty else { return }
-        uiState.presentedTool = nil
+        setPresentedTool(nil)
         enter(text)
     }
 
@@ -6509,11 +6514,6 @@ extension SessionModel: FileDragHost {
 
     var pointerOnDropWellSurface: ViewPoint? {
         pointerDisplay.flatMap { dropWellSurfacePoint(for: uiState.pointer, on: $0.id) }
-    }
-
-    var canShowFileDragNotice: Bool {
-        session != nil && phase == .connected && !isInBackground && banner?.comesFirst != true
-            && !uiState.isFilesPresented && filesReturn == nil && windowSetup?.isForFiles != true && sshStartup?.isForFiles != true
     }
 
     /// Only what went wrong with a drag is told this way.
