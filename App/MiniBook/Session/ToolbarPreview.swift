@@ -162,6 +162,8 @@ private struct PlanPicture: View {
         }
     }
 
+    private var row: ToolbarKeyRow { ToolbarKeyRow(length: plan.keysLength, count: keys.count) }
+
     /// Each section's faces.
     private var sections: [[ToolbarButton]] {
         let panels: [ToolbarButton] = switch plan.panels {
@@ -170,7 +172,7 @@ private struct PlanPicture: View {
         case .absent: []
         }
         let shownKeys: [ToolbarButton] = switch plan.keys {
-        case .shown: keys.prefix(Int(plan.visibleKeys.rounded(.up))).map(ToolbarButton.pinned)
+        case .shown: keys.prefix(row.shown).map(ToolbarButton.pinned)
         case .folded: [.keys]
         case .absent: []
         }
@@ -179,7 +181,7 @@ private struct PlanPicture: View {
     }
 
     private func picture(_ length: CGFloat) -> some View {
-        let vertical = toolbar.isVertical, sections = sections
+        let vertical = toolbar.isVertical, sections = sections, key = ToolbarKeyShape.Key(step: row.step, vertical: vertical)
         return ToolbarStack(vertical: vertical) {
             ForEach(sections.indices, id: \.self) { index in
                 if index > 0 { Color.clear.frame(width: ToolbarPlan.divider, height: ToolbarPlan.divider) }
@@ -190,7 +192,9 @@ private struct PlanPicture: View {
                             if case .pinned(.modifier(let modifier)) = button { ToolbarModifierFace(session: session, modifier: modifier) }
                             else { ToolbarFace(session: session, button: button) }
                         }
-                        .frame(width: ToolbarPlan.button, height: ToolbarPlan.button)
+                        .controlStripTarget()
+                        .environment(\.toolbarKey, isKeys ? key : nil)
+                        .background { if isKeys { ToolbarKeyShape(key: key) } }
                     }
                 }
                 .frame(width: isKeys && !vertical ? plan.keysLength : nil, height: isKeys && vertical ? plan.keysLength : nil, alignment: vertical ? .top : .leading)
