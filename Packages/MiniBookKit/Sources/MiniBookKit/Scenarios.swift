@@ -414,8 +414,9 @@ public enum ScenarioCatalog {
                 desk.focused = "0xa3"
                 desk.clients = [
                     .init(address: "0xa1", app: "foot", title: "Terminal", workspace: 1),
-                    .init(address: "0xa2", app: "obsidian", title: "Notes", workspace: 1, floatingFrame: (600, 400, 120, 120)),
-                    .init(address: "0xa3", app: "signal", title: "Signal", workspace: 1, floatingFrame: (580, 380, 600, 600)),
+                    .init(address: "0xa2", app: "obsidian", title: "Notes", workspace: 1, floatingFrame: (600, 400, 200, 120)),
+                    .init(address: "0xa3", app: "signal", title: "Signal", workspace: 1, floatingFrame: (690, 380, 600, 600)),
+                    .init(address: "0xa4", app: "spotify", title: "Music", workspace: 1, floatingFrame: (100, 380, 610, 600)),
                     .init(address: "0xb1", app: "chromium", title: "Dashboard", workspace: 2, floatingFrame: (740, 300, 1000, 710)),
                     .init(address: "0xb2", app: "dev.zed.Zed", title: "Deck.swift", workspace: 2, floatingFrame: (130, 110, 1000, 710)),
                 ]

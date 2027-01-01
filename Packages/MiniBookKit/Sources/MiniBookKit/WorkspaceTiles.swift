@@ -50,8 +50,6 @@ public struct WorkspaceTiles: Sendable, Hashable {
     static let target = 44.0, leastTarget = 24.0
     /// Less of a window than this share of the screen is out of view.
     private static let leastInView = 0.01
-    /// Allow a narrow gap between a maximized window and each edge.
-    private static let edgeGap = 0.01
 
     /// - Parameters:
     ///   - headerReserve: What the card's header has at its end.
@@ -71,15 +69,16 @@ public struct WorkspaceTiles: Sendable, Hashable {
             }
         }
         let screen = ViewRect(x: 0, y: 0, width: 1, height: 1)
-        let cover = shown.filter { item in
-            guard item.place.isFullScreen, let seen = item.place.frame.overlap(with: screen) else { return false }
-            return seen.minX <= Self.edgeGap && seen.minY <= Self.edgeGap && seen.maxX >= 1 - Self.edgeGap && seen.maxY >= 1 - Self.edgeGap
-        }.max { $0.place.level < $1.place.level }?.window.id
+        let cover = shown.filter { $0.place.coversMonitor }.max { $0.place.level < $1.place.level }?.window.id
         func isInView(_ place: HyprlandState.Place) -> Bool { place.frame.overlap(with: screen).map { min($0.width, $0.height) >= Self.leastInView } ?? false }
         let tiled = shown.filter { $0.window.id == cover || (cover == nil || $0.place.isOverFullScreen) && isInView($0.place) }
         if cover == nil { for item in shown where !item.place.isFloating && !isInView(item.place) { continues.formUnion(Self.edges(past: item.place)) } }
         let area = WorkspaceMapLayout.tileArea(in: card)
+        let floating = tiled.map(\.place).filter(\.isFloating)
         for (window, place, tabs) in tiled {
+            // Tile spacing can show a gap where the actual windows overlap.
+            let higher = floating.filter { $0.level > place.level }
+            if !higher.isEmpty, let visible = place.frame.overlap(with: screen), visible.isCovered(by: higher.map(\.frame)) { continue }
             if window.id == cover {
                 tiles.append(Tile(window: window, frame: area, target: area, level: place.level, tabs: tabs))
                 continue
@@ -121,10 +120,10 @@ public struct WorkspaceTiles: Sendable, Hashable {
             return a.isFloating || cover != nil ? a.level < b.level : a.frame.area > b.frame.area
         }
         for (level, index) in order.enumerated() { tiles[index].level = level }
-        let frames = tiles
-        for index in tiles.indices {
-            tiles[index].target = Self.target(of: frames[index], among: frames, in: card)
-            if !tiles[index].canBeTapped { tiles[index].target = frames[index].frame }
+        // Account for the targets in front before allocating any more space.
+        for index in order.reversed() where tiles[index].frame.isSmall {
+            let target = Self.target(of: tiles[index], among: tiles, in: card)
+            if min(target.width, target.height) >= Self.leastTarget { tiles[index].target = target }
         }
     }
 
@@ -188,11 +187,35 @@ public struct WorkspaceTiles: Sendable, Hashable {
             return (low - first, high + min(after, missing - first))
         }
         let beside = others.filter { $0.minY < frame.maxY && $0.maxY > frame.minY }
-        let (left, right) = grown(frame.minX, frame.maxX, within: x, past: beside.map { ($0.minX, $0.maxX, $0.isSmall) })
-        // Also those that it has just become wide enough to meet.
-        let above = others.filter { $0.minX < right && $0.maxX > left && !($0.minY < frame.maxY && $0.maxY > frame.minY) }
-        let (top, bottom) = grown(frame.minY, frame.maxY, within: y, past: above.map { ($0.minY, $0.maxY, $0.isSmall) })
-        return ViewRect(x: left, y: top, width: right - left, height: bottom - top)
+        func expanded(x: (Double, Double), y: (Double, Double)) -> ViewRect {
+            let (left, right) = grown(frame.minX, frame.maxX, within: x, past: beside.map { ($0.minX, $0.maxX, $0.isSmall) })
+            // Also those that it has just become wide enough to meet.
+            let above = others.filter { $0.minX < right && $0.maxX > left && !($0.minY < frame.maxY && $0.maxY > frame.minY) }
+            let (top, bottom) = grown(frame.minY, frame.maxY, within: y, past: above.map { ($0.minY, $0.maxY, $0.isSmall) })
+            return ViewRect(x: left, y: top, width: right - left, height: bottom - top)
+        }
+        func keepsNeighboursReachable(_ candidate: ViewRect) -> Bool {
+            for other in tiles where other.level < tile.level && !other.frame.isSmall && candidate.overlap(with: other.frame) != nil {
+                let above = tiles.filter { $0.level > other.level && $0.id != tile.id }.map(\.target)
+                if !other.frame.hasRoomForTouch(under: above + [candidate]) && other.frame.hasRoomForTouch(under: above + [frame]) {
+                    return false
+                }
+            }
+            return true
+        }
+        let centered = expanded(x: x, y: y)
+        if keepsNeighboursReachable(centered) { return centered }
+        // Grow away from the last usable part of a window underneath.
+        var best = frame
+        for vertical in [y, (frame.minY, y.1), (y.0, frame.maxY)] {
+            for horizontal in [x, (frame.minX, x.1), (x.0, frame.maxX)] {
+                let candidate = expanded(x: horizontal, y: vertical)
+                guard min(candidate.width, candidate.height) >= leastTarget, keepsNeighboursReachable(candidate) else { continue }
+                if candidate.width >= target - 0.01 && candidate.height >= target - 0.01 { return candidate }
+                if candidate.area > best.area { best = candidate }
+            }
+        }
+        return best
     }
 }
 
@@ -200,6 +223,21 @@ private extension ViewRect {
     var area: Double { width * height }
     /// For a finger, one way or the other: it has nothing to spare.
     var isSmall: Bool { min(width, height) < WorkspaceTiles.target }
+
+    /// A free square can slide left until it meets the edge of the window or a covering target.
+    func hasRoomForTouch(under targets: [ViewRect]) -> Bool {
+        let side = WorkspaceTiles.leastTarget
+        let covers = targets.compactMap { overlap(with: $0) }.sorted { $0.minY < $1.minY }
+        for left in [minX] + covers.map(\.maxX) where left + side <= maxX {
+            var top = minY
+            for cover in covers where cover.minX < left + side && cover.maxX > left {
+                if cover.minY >= top + side { return true }
+                top = max(top, cover.maxY)
+            }
+            if top + side <= maxY { return true }
+        }
+        return false
+    }
 
     /// Between consecutive vertical edges the same windows are on top. Together they must cover each strip from top to bottom.
     func isCovered(by frames: [ViewRect]) -> Bool {

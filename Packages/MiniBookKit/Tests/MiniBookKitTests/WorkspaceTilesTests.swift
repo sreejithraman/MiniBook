@@ -592,4 +592,62 @@ import Testing
         let narrower = tiles(missing, in: ViewSize(width: 23, height: 80))
         #expect(narrower.more == nil && narrower.rest.map(\.id) == ["0xa"])
     }
+
+    @Test(arguments: [10, 20]) func theGapBetweenTilesDoesNotRevealACoveredWindow(overlap: Int) throws {
+        let map = tiles(try state([
+            client("0xa", (10, 36), (1900, 1034)), client("0xb", (600, 400), (200, 120), floating: true),
+            client("0xc", (700 - overlap / 2, 380), (600, 600), floating: true),
+            client("0xd", (100, 380), (600 + overlap / 2, 600), floating: true),
+        ]))
+        #expect(map.tiles.map(\.id) == ["0xa", "0xd", "0xc"])
+        #expect(map.rest.map(\.id) == ["0xb"] && map.more != nil)
+        for point in [ViewPoint(x: 55, y: 60), ViewPoint(x: 74, y: 55)] {
+            #expect(map.window(at: point)?.id == "0xa")
+        }
+    }
+
+    @Test(arguments: [(1.5, 0, 1280, 694), (1.25, 3, 864, 1510), (2, 2, 960, 514)])
+    func maximizationKeepsTheSameLogicalGaps(scale: Double, transform: Int, width: Int, height: Int) throws {
+        let monitor = Self.monitor.replacing(#""scale":1.0,"transform":0"#, with: #""scale":\#(scale),"transform":\#(transform)"#)
+        let map = tiles(try state([
+            client("0xb", (10, 36), (width / 2 - 20, height - 20)),
+            client("0xa", (10, 36), (width - 20, height - 20), #","fullscreen":1"#),
+            client("0xc", (100, 100), (400, 300), floating: true, #","allowedOverFullscreen":false"#),
+        ], monitors: [monitor]))
+        #expect(map.tiles.map(\.id) == ["0xa"] && map.rest.map(\.id) == ["0xb", "0xc"])
+        #expect(map.window(at: ViewPoint(x: 60, y: 65))?.id == "0xa")
+        #expect(try share("0xa", map) == [0, 0, 1, 1])
+    }
+
+    @Test(arguments: [false, true]) func aLargeNeighbourKeepsItsLastTouchableArea(mirrored: Bool) throws {
+        let map = tiles(try state([client("0xa", (640, 243), (640, 620), floating: true),
+                                   client("0xb", (mirrored ? 800 : 1000, 493), (120, 120), floating: true)]))
+        let lower = try #require(map.tiles.first { $0.id == "0xa" })
+        let upper = try #require(map.tiles.first { $0.id == "0xb" })
+        #expect(map.window(at: ViewPoint(x: 100, y: 82.5))?.id == "0xa")
+        #expect(map.window(at: upper.frame.center)?.id == "0xb")
+        #expect(upper.target.width >= 43.99 && upper.target.height >= 43.99)
+        let free = mirrored ? lower.frame.maxX - upper.target.maxX : upper.target.minX - lower.frame.minX
+        #expect(free >= 24)
+    }
+
+    @Test func aShortFullViewKeepsRowsThatFitAlongsideTheCurrentEmptyCard() throws {
+        let occupied = [1, 4, 7, 8, 9, 10]
+        var state = try state(occupied.flatMap { workspace in
+            (0..<3).map { column in
+                client("0xa\(workspace)\(column)", (10 + column * 640, 36), (620, 1034), workspace: workspace)
+            }
+        })
+        state.currentWorkspace = 6
+        let layout = WorkspaceMapLayout(workspaces: state.shownWorkspaces, current: 6, empty: [2, 3, 5, 6], in: ViewSize(width: 304, height: 420))
+        #expect(layout.cards.map(\.workspace) == Array(1...10))
+        for card in layout.cards {
+            #expect(card.frame.maxY <= 420 && layout.dropTarget(at: card.frame.center) == card.workspace)
+            if occupied.contains(card.workspace) {
+                #expect(card.frame.width >= 122 && card.frame.height >= 79)
+                let map = tiles(state, workspace: card.workspace, in: card.frame.size)
+                #expect(map.tiles.count == 3 && map.tiles.allSatisfy(\.canBeTapped))
+            }
+        }
+    }
 }

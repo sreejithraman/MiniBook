@@ -39,6 +39,8 @@ public struct HyprlandState: Sendable, Hashable {
         public var isFloating = false
         /// Full screen or maximized.
         public var isFullScreen = false
+        /// A scrolling layout can carry a maximized or full-screen window past the monitor edge.
+        var coversMonitor = false
         /// Stays in view over a full-screen window.
         public var isOverFullScreen = false
         /// Not drawn at all, as a terminal whose place the app started from it has taken.
@@ -369,11 +371,16 @@ enum HyprlandCommand {
                       let area = monitor.usableFrame
                 else { continue }
                 let isFloating = client.floating == true, isPinned = isFloating && client.pinned?.value == true
+                let mode = client.fullscreen?.value ?? 0
+                // Maximized windows can leave gaps in logical units, independent of display scale.
+                let gap = mode == 1 ? 10.0 : 0
+                let frame = CGRect(x: Double(at[0]), y: Double(at[1]), width: Double(size[0]), height: Double(size[1]))
+                let interior = area.insetBy(dx: max(gap, area.width * 0.01), dy: max(gap, area.height * 0.01))
                 places[client.address] = HyprlandState.Place(
-                    frame: ViewRect(x: (Double(at[0]) - area.minX) / area.width, y: (Double(at[1]) - area.minY) / area.height,
-                                    width: Double(size[0]) / area.width, height: Double(size[1]) / area.height),
+                    frame: ViewRect(x: (frame.minX - area.minX) / area.width, y: (frame.minY - area.minY) / area.height,
+                                    width: frame.width / area.width, height: frame.height / area.height),
                     level: index + (isPinned ? 2 : isFloating ? 1 : 0) * clients.count, isFloating: isFloating,
-                    isFullScreen: (client.fullscreen?.value ?? 0) > 0,
+                    isFullScreen: mode > 0, coversMonitor: mode > 0 && frame.contains(interior),
                     isOverFullScreen: isPinned || isFloating && client.allowedOverFullscreen?.value == true,
                     // Some versions say so of the tabs behind the one in view, too.
                     isConcealed: client.hidden?.value == true && client.group == nil

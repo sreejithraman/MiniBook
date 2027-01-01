@@ -64,6 +64,7 @@ APPS_AND_WINDOWS = [
     "SessionFlowTests/testAHeldWorkspaceListsItsWindows",
     "SessionFlowTests/testAFingerHoldsAWorkspaceAndSlidesToAWindow",
     "SessionFlowTests/testWindowsAreOnTheMapWhereTheyAreOnTheDesktop",
+    "SessionFlowTests/testACoveredWindowCannotTakeATapOrDrag",
     "SessionFlowTests/testATileTooSmallToTapIsReachedFromTheList",
     "SessionFlowTests/testFullViewHasTheWorkspacesInRows",
     "SessionFlowTests/testWindowsOffEveryScreenAreBroughtBackOrClosedFromTheMap",
@@ -110,6 +111,7 @@ AREAS = [
     (KIT + "FileDrags.swift", STRAY),
     (KIT + "UnlockOffer.swift", PASSWORDS),
     (KIT + "*Zoom*.swift", STRAY),
+    (KIT + "WorkspaceTiles.swift", APPS_AND_WINDOWS),
     # The package tests cover the rest.
     ("Packages/*.swift", []),
     ("App/MiniBookWidgets/*", []),

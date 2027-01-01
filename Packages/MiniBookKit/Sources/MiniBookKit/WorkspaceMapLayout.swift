@@ -143,28 +143,36 @@ public struct WorkspaceMapLayout: Sendable, Hashable {
             }
             return full <= most && small <= 1 && (room - emptySide * Double(small)) / Double(full) >= minimumTile.width + 2 * padding ? (1, small, 1) : nil
         }
+        var fallback: [ArraySlice<Int>]?
         for most in (count < 4 ? 1 : 2)...max(2, count) {
-            var best: [(cost: Cost, start: Int)?] = [((0, 0, 0), 0)]
+            // Keep the best arrangement at each height. A preferred prefix with separate empty rows
+            // can leave too little room for the last workspaces.
+            typealias Plan = (cost: Cost, rows: [ArraySlice<Int>])
+            var best: [[Double: Plan]] = [[0: ((0, 0, 0), [])]]
             for end in 1...workspaces.count {
-                var choice: (cost: Cost, start: Int)?
+                var choices: [Double: Plan] = [:]
                 for start in 0..<end {
-                    guard let before = best[start]?.cost, let row = cost(of: workspaces[start..<end], most: most) else { continue }
-                    let sum = (before.full + row.full, before.beside + row.beside, before.rows + row.rows)
-                    if choice.map({ sum <= $0.cost }) ?? true { choice = (sum, start) }
+                    let numbers = workspaces[start..<end]
+                    guard let row = cost(of: numbers, most: most) else { continue }
+                    let height = row.full == 0 ? emptySide : headerHeight + 44 + padding
+                    for (used, before) in best[start] {
+                        let total = used + (start == 0 ? 0 : spacing) + height
+                        let sum = (before.cost.full + row.full, before.cost.beside + row.beside, before.cost.rows + 1)
+                        if let existing = choices[total], existing.cost < sum { continue }
+                        choices[total] = (sum, before.rows + [numbers])
+                    }
                 }
-                best.append(choice)
+                best.append(choices)
             }
-            guard let all = best[workspaces.count]?.cost else { continue }
-            let room = size.height - spacing * Double(all.rows - 1) - emptySide * Double(all.rows - all.full)
-            guard room / Double(all.full) >= headerHeight + 44 + padding else { continue }
-            var rows: [ArraySlice<Int>] = [], end = workspaces.count
-            while end > 0, let start = best[end]?.start {
-                rows.insert(workspaces[start..<end], at: 0)
-                end = start
+            let plans = best[workspaces.count]
+            guard let preferred = plans.min(by: { $0.value.cost < $1.value.cost }) else { continue }
+            if preferred.key <= size.height { return preferred.value.rows }
+            // Preserve the usual rows whenever they fit, even if that means trying more cards across.
+            if fallback == nil {
+                fallback = plans.filter { $0.key <= size.height }.values.min { $0.cost < $1.cost }?.rows
             }
-            return rows
         }
-        return nil
+        return fallback
     }
 
     private static func cards(in rows: [ArraySlice<Int>], widest: Int?, small: Set<Int>, of size: ViewSize) -> [Card] {
