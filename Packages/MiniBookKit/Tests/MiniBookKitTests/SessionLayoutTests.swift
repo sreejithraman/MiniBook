@@ -557,6 +557,26 @@ private extension CGRect {
         }
     }
 
+    @Test func aPickupProtectsOnlyAnActualRowOfKeys() throws {
+        func intercepts(_ point: CGPoint, in layout: SessionLayout, pickedUp: Bool) -> Bool {
+            let row = layout.keyGuard(pickedUp: pickedUp)
+            var travel = ToolbarTravel()
+            travel.note(row.target, to: row.target, isSent: true, at: 1)
+            let handle = ToolbarShape(of: layout.bar, edge: layout.edge)
+            return travel.intercepts(point, at: 1.1, handle: handle, pickedUp: row.pickedUp)
+        }
+        let pad = try #require(Device.all.first { $0.name == "iPad 13-inch" })
+        let top = layout(pad, at: .init(edge: .top)), desktop = CGPoint(x: 516, y: 1102)
+        #expect(top.keys == nil && top.desktop.contains(desktop))
+        #expect(top.keyGuard(pickedUp: true).target.contains(desktop))
+        #expect(!intercepts(desktop, in: top, pickedUp: true))
+
+        let split = layout(.shutDuo, .keyboard), keys = try #require(split.keys)
+        let key = CGPoint(x: keys.midX, y: keys.midY)
+        #expect(intercepts(key, in: split, pickedUp: true))
+        #expect(!intercepts(key, in: split, pickedUp: false))
+    }
+
     /// Upright the keys have the whole width where the toolbar at a side can end above them, and else all of it up to the toolbar.
     /// Neither the camera nor the clock is ever below it.
     @Test(arguments: [false, true], [DisplayEdge.left, .right]) func uprightTheRowOfKeysIsAsWideAsItCanBe(apps: Bool, camera: DisplayEdge) throws {
@@ -1162,6 +1182,44 @@ private extension CGRect {
         #expect(drag.start == CGPoint(x: 600, y: 900) && drag.travel == CGSize(width: -10, height: -10))
         drag.follow(CGPoint(x: 10, y: 400))
         #expect(drag.start == CGPoint(x: 600, y: 900) && drag.travel == CGSize(width: -590, height: -500) && drag.point == CGPoint(x: 10, y: 400))
+    }
+
+    @Test func aDragCountsFromTheGripEvenWhenAPanelOpens() throws {
+        let pad = try #require(Device.all.first { $0.name == "iPad 13-inch" })
+        let origin = ControlStripPosition(edge: .top), top = layout(pad, at: origin)
+        let grip = ToolbarShape(of: top.bar, edge: .top).handle
+        var drag = ToolbarDrag(at: grip)
+        func along(_ distance: CGFloat) -> CGPoint { CGPoint(x: grip.x + distance, y: grip.y) }
+        func landing(_ drag: ToolbarDrag, _ panel: SessionLayout.Panel? = nil) -> SessionLayout.Landing? {
+            layout(pad, panel, at: origin).landing(at: drag.point, travel: drag.travel, lit: .top) { layout(pad, panel, at: $0) }
+        }
+        drag.follow(along(6))
+        #expect(!drag.hasMoved(beyond: 6))
+        drag.follow(along(8))
+        let first = try #require(landing(drag))
+        #expect(drag.hasMoved(beyond: 6) && first.edge == .top && first.position == nil)
+        drag.follow(along(25))
+        let moved = try #require(landing(drag))
+        #expect(moved.edge == .top && abs(moved.layout.slot.minX - top.slot.minX - 25) < 0.01)
+        drag.follow(drag.point)
+        #expect(landing(drag, .trackpad)?.position == moved.position)
+        drag.follow(along(23))
+        let back = try #require(landing(drag, .trackpad))
+        #expect(back.edge == .top && back.position == nil)
+
+        var direct = ToolbarDrag(at: grip)
+        direct.follow(along(24))
+        #expect(landing(direct)?.position != nil)
+    }
+
+    @Test func aStillFingerJustInsideTheOutlineStaysInside() {
+        let bottom = layout(.phone, at: .init(edge: .bottom)), top = layout(.phone, at: .init(edge: .top))
+        let point = CGPoint(x: top.slot.midX, y: (top.slot.maxY + SessionLayout.nearness).nextDown)
+        var drag = ToolbarDrag(at: ToolbarShape(of: bottom.bar, edge: .bottom).handle)
+        drag.follow(point)
+        #expect(drag.point == point)
+        let outline = bottom.landing(at: drag.point, travel: drag.travel, lit: nil) { layout(.phone, at: $0) }
+        #expect(outline?.edge == .top)
     }
 
     private static let row = CGRect(x: 12, y: 60, width: 645, height: SessionLayout.thickness)

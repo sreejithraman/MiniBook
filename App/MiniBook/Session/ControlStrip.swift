@@ -42,14 +42,13 @@ struct ControlStrip: View {
     @State private var isMoving = false
     /// What it had since then. They fade where they are laid out: a view that is removed would not follow the toolbar.
     @State private var formerFaces: [Face] = []
-    /// The handle has been held for long enough, and the toolbar goes where the finger goes.
-    @State private var isPickedUp = false
+    /// Where the finger came down. A hold picks up the handle before a move makes the toolbar a pill.
+    @State private var grabbed: CGPoint?
+    private var isPickedUp: Bool { grabbed != nil }
     #if DEBUG
     @State private var lostLeftOutline = false
     #endif
     @State private var isHandlePressed = false
-    /// Where the finger came down on the handle.
-    @State private var grabbed = CGPoint.zero
     @State private var collapses = 0
     @State private var landings = 0
     /// Only the last of several quick moves ends them.
@@ -90,10 +89,10 @@ struct ControlStrip: View {
     }
 
     var body: some View {
-        let layout = layout, contents = arrangement.contents
+        let layout = layout, contents = arrangement.contents, keys = layout.keys
         ZStack {
             if isPickedUp || drag != nil { landing(of: drag) }
-            if let keys = layout.keys, !layout.isCollapsed, drag == nil {
+            if let keys, drag == nil {
                 ToolbarKeys(session: session, vertical: false, length: keys.width - ToolbarPlan.padding, isMoving: isMoving, firstKey: $firstKey)
                     .padding(ToolbarPlan.padding / 2)
                     .toolbarGlass()
@@ -126,15 +125,15 @@ struct ControlStrip: View {
             let isSent = isMoving || isPickedUp || drag != nil || session.uiState.isSidePanelDragged
             TravelGuard(layout.bar, shape: restingShape, pickedUp: isPickedUp, isSent: isSent, move: panelMove)
                 .animation(.controls(), value: layout.bar)
-            // Always there, and below the screen without them: a view that fades in takes no touches at first.
-            let keys = layout.isCollapsed ? nil : layout.keys
-            TravelGuard(keys ?? layout.bar.offsetBy(dx: 0, dy: 1000), shape: restingShape, pickedUp: isPickedUp, isSent: isSent || keys == nil, move: panelMove)
+            // A drag hides the keys, but their place still needs protection.
+            let row = layout.keyGuard(pickedUp: isPickedUp)
+            TravelGuard(row.target, shape: restingShape, pickedUp: row.pickedUp, isSent: isSent || keys == nil, move: panelMove)
                 .animation(.controls(), value: keys)
                 .animation(.controls(), value: layout.bar)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .modifier(PopoverShield(session: session))
-        .onChange(of: layout.keys) { [bar = layout.bar] old, _ in
+        .onChange(of: keys) { [bar = layout.bar] old, _ in
             formerKeys = old.flatMap { $0.intersects(bar) ? PreviousTarget(frame: $0.intersection(bar), bar: bar) : nil }
         }
         .task(id: formerKeys) {
@@ -162,8 +161,7 @@ struct ControlStrip: View {
         // Switching panels can move a side slot without changing the layout at the current edge.
         .onChange(of: arrangement) { old, new in
             guard old.screen.size == new.screen.size else { return cancelDrag() }
-            guard isPickedUp, let point = drag?.toolbar.point else { return }
-            follow(point, travel: CGSize(width: point.x - grabbed.x, height: point.y - grabbed.y))
+            if let point = drag?.toolbar.point { follow(point) }
         }
         .onChange(of: Place(screen: arrangement.screen.size, bar: layout.bar, handle: restingShape.handleFrame)) { old, new in
             // Not where the person put it, nor as the screen or the panel beside it takes another size.
@@ -385,7 +383,6 @@ struct ControlStrip: View {
     }
 
     private func handle(_ phase: PressAndSlide.Phase, at point: CGPoint) {
-        let travel = CGSize(width: point.x - grabbed.x, height: point.y - grabbed.y)
         switch phase {
         case .tapped:
             if shift?.refuses(point, at: ProcessInfo.processInfo.systemUptime) == true { return }
@@ -398,16 +395,11 @@ struct ControlStrip: View {
             #endif
             grabbed = point
             HandleTip().invalidate(reason: .actionPerformed)
-            isPickedUp = true
-        case .moved:
-            // Put back meanwhile, as the screen turned, was folded or changed its size: no place on the new one was chosen.
-            guard isPickedUp else { return }
-            // A finger held still is never quite still.
-            if drag != nil || hypot(travel.width, travel.height) > PressAndSlideRecognizer.slop { follow(point, travel: travel) }
+        case .moved: follow(point)
         case .lifted:
             // Where the lit outline is, and not once more by the finger.
             guard isPickedUp, let place = drag?.landing?.position else { return putBack() }
-            isPickedUp = false
+            grabbed = nil
             landings += 1
             move(to: place)
         case .cancelled: cancelDrag()
@@ -423,14 +415,19 @@ struct ControlStrip: View {
 
     /// Without a move.
     private func putBack() {
-        isPickedUp = false
+        grabbed = nil
         guard drag != nil else { return }
         leaveFace()
         settle { drag = nil }
     }
 
-    private func follow(_ point: CGPoint, travel: CGSize) {
+    private func follow(_ point: CGPoint) {
+        // A turn, fold or resize may already have put the toolbar back.
+        guard let grabbed else { return }
+        var toolbar = drag?.toolbar ?? ToolbarDrag(at: grabbed)
+        toolbar.follow(point)
         if drag == nil {
+            guard toolbar.hasMoved(beyond: PressAndSlideRecognizer.slop) else { return }
             session.cancelToolbarKeys()
             leaveFace()
             #if DEBUG
@@ -438,9 +435,7 @@ struct ControlStrip: View {
             #endif
         }
         let now = ProcessInfo.processInfo.systemUptime, began = drag?.began ?? now
-        let landing = layout.landing(at: point, travel: travel, lit: drag.map { $0.landing?.edge } ?? layout.edge, arrange: arrangement.layout)
-        var toolbar = drag?.toolbar ?? ToolbarDrag(at: point)
-        toolbar.follow(point)
+        let landing = layout.landing(at: point, travel: toolbar.travel, lit: drag.map { $0.landing?.edge } ?? layout.edge, arrange: arrangement.layout)
         // It catches up with the finger as it becomes small, and then stays with it. A change without an animation would end the
         // one before, which may have begun a few frames late.
         let left = began + Animation.controlsTime - now

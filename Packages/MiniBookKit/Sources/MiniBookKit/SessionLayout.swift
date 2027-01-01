@@ -477,6 +477,11 @@ public struct SessionLayout: Sendable, Hashable {
 
     // MARK: Dragging
 
+    /// The keys' guard stays mounted to animate in. Its starting frame can be on a tall screen.
+    public func keyGuard(pickedUp: Bool) -> (target: CGRect, pickedUp: Bool) {
+        (keys ?? bar.offsetBy(dx: 0, dy: 1000), pickedUp && keys != nil)
+    }
+
     /// What a toolbar that is let go of would do.
     public struct Landing: Sendable, Hashable {
         /// Whose outline is lit.
@@ -554,17 +559,16 @@ public struct SessionLayout: Sendable, Hashable {
     }
 }
 
-/// The toolbar while a finger drags it: a pill under the finger. It has all its buttons again once it is let go of.
+/// The finger's travel from the original grip, including the movement before the toolbar became a pill.
 public struct ToolbarDrag: Sendable, Hashable {
-    /// Where the finger was as the toolbar became a pill, and how far it has gone since.
     public let start: CGPoint
-    public private(set) var travel = CGSize.zero
-    /// Where the finger is, also while it is still.
-    public var point: CGPoint { CGPoint(x: start.x + travel.width, y: start.y + travel.height) }
+    public private(set) var point: CGPoint
+    public var travel: CGSize { CGSize(width: point.x - start.x, height: point.y - start.y) }
 
-    public init(at point: CGPoint) { start = point }
+    public init(at point: CGPoint) { (start, self.point) = (point, point) }
 
-    public mutating func follow(_ point: CGPoint) { travel = CGSize(width: point.x - start.x, height: point.y - start.y) }
+    public mutating func follow(_ point: CGPoint) { self.point = point }
+    public func hasMoved(beyond slop: CGFloat) -> Bool { hypot(travel.width, travel.height) > slop }
 }
 
 /// What there is to see of the toolbar at one moment: one shape that goes out from the handle. Becoming smaller, turning and
