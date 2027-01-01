@@ -33,6 +33,9 @@ public struct SessionLayout: Sendable, Hashable {
             let margin = min(width, SessionLayout.thickness + 8) / 2
             return min(max(centre ?? width / 2, margin), width - margin)
         }
+
+        /// The camera, the clock and the signal are all above or below this.
+        func isFree(from top: CGFloat, to bottom: CGFloat) -> Bool { free.lowerBound <= top && bottom <= free.upperBound }
     }
 
     /// Whether the row of apps has the place of Escape and the function keys of MiniBook's own keyboard, and starts with Escape,
@@ -129,19 +132,24 @@ public struct SessionLayout: Sendable, Hashable {
         var barMargin: CGFloat { max(safe.bottom, 8) }
     }
 
-    /// What nothing to press may be in, of a panel that goes on to the bottom of the screen: beside the camera, and above the
-    /// home indicator. In the reading order, as the panel is laid out.
+    /// What nothing to press may be in, of a panel that goes on to the bottom of the screen: beside the camera where the panel is as
+    /// high up or as low down, and above the home indicator. In the reading order, as the panel is laid out.
     public struct PanelMargins: Sendable, Hashable {
         public let leading, trailing, bottom: CGFloat
         public static let zero = PanelMargins(leading: 0, trailing: 0, bottom: 0)
+        /// With the usual room around a panel's contents, what the round corner of a shut Duo's screen takes of them.
+        static let corner: CGFloat = 1
 
         private init(leading: CGFloat, trailing: CGFloat, bottom: CGFloat) {
             (self.leading, self.trailing, self.bottom) = (leading, trailing, bottom)
         }
 
         public init(of frame: CGRect, on screen: Screen) {
-            let left = max(0, screen.safe.left - frame.minX), right = max(0, frame.maxX - (screen.size.width - screen.safe.right))
-            self.init(leading: screen.isLeftToRight ? left : right, trailing: screen.isLeftToRight ? right : left, bottom: DeckLayout.bottomMargin(screen.safe.bottom))
+            let bottom = DeckLayout.bottomMargin(screen.safe.bottom)
+            let column = screen.column.flatMap { $0.isFree(from: frame.minY, to: frame.maxY - bottom) ? $0.edge : nil }
+            let left = max(0, (column == .left ? Self.corner : screen.safe.left) - frame.minX)
+            let right = max(0, frame.maxX - (screen.size.width - (column == .right ? Self.corner : screen.safe.right)))
+            self.init(leading: screen.isLeftToRight ? left : right, trailing: screen.isLeftToRight ? right : left, bottom: bottom)
         }
     }
 
@@ -439,7 +447,10 @@ public struct SessionLayout: Sendable, Hashable {
                 let left = edge == .left ? free.left : 0, right = edge == .right ? free.right : width
                 panelFrame = CGRect(x: left, y: top, width: max(0, right - left), height: height - top)
             } else {
-                panelFrame = CGRect(x: free.left + Self.gap, y: top, width: max(0, free.right - free.left - 2 * Self.gap), height: free.bottom - top)
+                // Across from the toolbar it goes on into the column, below the camera.
+                let column = isInColumn ? nil : screen.column.flatMap { $0.isFree(from: top, to: free.bottom) ? $0.edge : nil }
+                let left = column == .left ? 0 : free.left, right = column == .right ? width : free.right
+                panelFrame = CGRect(x: left + Self.gap, y: top, width: max(0, right - left - 2 * Self.gap), height: free.bottom - top)
             }
             picture.bottom = min(picture.bottom, top - Self.gap)
         }

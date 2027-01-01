@@ -170,7 +170,7 @@ struct RemoteDisplayStage: View {
                             barEdge: barEdge
                         )
                     } else if !isDocked, session.uiState.isKeyboardRequested, layout.showsAppRow, let panel = layout.panel {
-                        KeyboardAppRow(session: session, insets: safe).position(x: panel.midX, y: panel.minY + KeyboardAppRow.height / 2)
+                        KeyboardAppRow(session: session, margins: .init(of: panel, on: stage.screen)).position(x: panel.midX, y: panel.minY + KeyboardAppRow.height / 2)
                             .environment(\.layoutDirection, .leftToRight)
                             .transition(.opacity)
                     }
@@ -272,6 +272,8 @@ private struct StageMeasurement {
     let size: CGSize
     let insets: EdgeInsets
     let safe: ViewInsets
+    /// As laid out from left to right in every language.
+    let screen: SessionLayout.Screen
     let layout: SessionLayout
     let panel: SessionModel.StagePanel
     let panes: (size: CGSize, alternatives: [CGSize])?
@@ -283,6 +285,9 @@ private struct StageMeasurement {
         safe = ViewInsets(margins, layoutDirection: direction)
         size = CGSize(width: proxy.size.width + safe.left + safe.right, height: proxy.size.height + safe.top + safe.bottom)
         let arrangement = ScreenArrangement(of: session, size: size, safe: safe, fold: fold, isLeftToRight: direction == .leftToRight)
+        var screen = arrangement.screen
+        screen.isLeftToRight = true
+        self.screen = screen
         layout = arrangement.layout
         panel = session.stagePanel
         panes = fold.pose == .docked ? nil : arrangement.displayPanes(titleTop: titleTop)
