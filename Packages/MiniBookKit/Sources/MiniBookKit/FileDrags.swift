@@ -62,7 +62,7 @@ public final class FileDragModel {
     @ObservationIgnored private var drags: (any FileDragAndDrop)?
     /// The remote machine's drag for a drag from this device that is over the picture now.
     @ObservationIgnored private var outgoing: (any OutgoingFileDrag)?
-    /// Counts ended sessions. Drags that come or go during one leave it alone.
+    /// Advances when the screen disconnects or the person ends the session, but not when drags come or go.
     @ObservationIgnored private var endedSessions = 0
     /// Drops of which nothing was sent before their session ended, until the next one says so.
     @ObservationIgnored private var lostDrops: [LostDrop] = []
@@ -110,8 +110,9 @@ public final class FileDragModel {
         stop()
     }
 
-    /// The person ended the session, and knows that nothing more is sent.
-    func forgetLostDrops() {
+    /// Files over SSH may have accepted more drops since the screen disconnected.
+    func cancelPendingDrops() {
+        endedSessions += 1
         lostDrops = []
         firstSessionToMention = endedSessions
     }
@@ -125,7 +126,11 @@ public final class FileDragModel {
         lostDrops.removeAll { $0.session < endedSessions }
         let count = lost.reduce(0) { $0 + $1.count }, unreadable = lost.reduce(0) { $0 + $1.unreadable }
         guard count > 0 else { return noteUnreadable(unreadable) }
-        let message = if count > 1 {
+        let message = if unreadable > 0 {
+            count == 1
+                ? String(localized: "1 other file wasn’t sent because the connection closed. Drop it again.", bundle: #bundle)
+                : String(localized: "\(count) other files weren’t sent because the connection closed. Drop them again.", bundle: #bundle)
+        } else if count > 1 {
             String(localized: "\(count) files weren’t sent because the connection closed. Drop them again.", bundle: #bundle)
         } else if let name = lost.first(where: { $0.count == 1 })?.name {
             String(localized: "“\(DroppedFile.shortened(name))” wasn’t sent because the connection closed. Drop it again.", bundle: #bundle)

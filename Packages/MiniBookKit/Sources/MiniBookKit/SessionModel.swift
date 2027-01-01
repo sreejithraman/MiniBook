@@ -2456,7 +2456,7 @@ public final class SessionModel: Identifiable {
             captureThumbnail()
             tearDownSession()
         }
-        fileDrags.forgetLostDrops()
+        fileDrags.cancelPendingDrops()
         let ssh = takeTunnel()
         phase = .ended(.userInitiated)
         Task {
@@ -2614,7 +2614,7 @@ public final class SessionModel: Identifiable {
     private func close() {
         guard phase != .closed else { return }
         phase = .closed
-        fileDrags.forgetLostDrops()
+        fileDrags.cancelPendingDrops()
         setPasswordEntryPresented(false)
         onPictureInPictureRequest?(false)
         waitingBanner = nil
@@ -2904,6 +2904,7 @@ public final class SessionModel: Identifiable {
         bannerTask?.cancel()
         banner = nil
         showKeyNotice()
+        fileDrags.mentionLostDrops()
         if banner == nil, let (waiting, until) = waitingBanner {
             waitingBanner = nil
             if dependencies.clock.uptime < until { show(waiting) }
@@ -6503,7 +6504,9 @@ extension SessionModel: FileDragHost {
         pointerDisplay.flatMap { dropWellSurfacePoint(for: uiState.pointer, on: $0.id) }
     }
 
-    var canShowFileDragNotice: Bool { phase == .connected && !isInBackground }
+    var canShowFileDragNotice: Bool {
+        session != nil && phase == .connected && !isInBackground && banner?.comesFirst != true
+    }
 
     /// Only what went wrong with a drag is told this way.
     func showFileDragNotice(_ banner: SessionBanner) {
