@@ -65,7 +65,7 @@ final class FileDragTests: XCTestCase {
         // The drag began with a primary press. Each tap beside the handle adds one more.
         let before = app.remoteDisplay.value as? String ?? ""
         XCTAssertTrue(before.contains(" 1 clicks"), before)
-        progress.coordinate(withNormalizedOffset: centre).withOffset(CGVector(dx: -40, dy: 0)).tap()
+        strip.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: -12, dy: 0)).tap()
         XCTAssertTrue(progress.exists)
         XCTAssertTrue(app.waitForRemoteDisplay(containing: " 2 clicks"), "\(app.remoteDisplay.value ?? "")")
         XCTAssertTrue(progress.waitForNonExistence(timeout: 20))

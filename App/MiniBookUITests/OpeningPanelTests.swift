@@ -32,7 +32,7 @@ final class OpeningPanelTests: XCTestCase {
         let app = XCUIApplication.minibook(autoConnect: true, extra: ["-MiniBookKeyboardIsTaken"])
         app.remoteDisplay.waitToExist(30)
         let studio = app.buttons["computer-Studio Mac"]
-        app.press(.keyboard)
+        if !app.chooseKeyboard("iOS Keyboard") { app.press(.keyboard) }
         // It can be gone again before the first look.
         _ = app.wait(5) { app.isOpen(.keyboard) }
         XCTAssertTrue(app.wait(15) { !app.isOpen(.keyboard) }, "it was not taken")

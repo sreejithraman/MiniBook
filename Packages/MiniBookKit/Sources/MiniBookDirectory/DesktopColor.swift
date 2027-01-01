@@ -64,6 +64,9 @@ public struct DesktopColor: Sendable, Hashable {
     public var accentGlyph: DesktopColor { toned(lightness: 0.89, saturation: 1, limit: 0.12) }
     public var accentSolid: DesktopColor { toned(lightness: 0.7, saturation: 1, limit: 0.2) }
 
+    /// What is read on ``accentSolid``, whatever its hue.
+    public static let onAccentSolid = DesktopColor(red: 0.07, green: 0.07, blue: 0.08)
+
     /// The pale tile behind ``ink``, in light appearance.
     public var wash: DesktopColor { toned(lightness: 0.94, saturation: 0.3, limit: 0.035) }
     /// A symbol on ``wash`` or on white.

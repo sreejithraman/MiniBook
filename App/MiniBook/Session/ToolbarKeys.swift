@@ -123,10 +123,13 @@ struct PinnedKeyFace: View {
 private struct PinnedZoneButton<Label: View>: View {
     let session: SessionModel
     let isEnabled: Bool
+    /// Asked as the finger lands.
+    var mayPress: () -> Bool = { true }
     let action: () -> Void
     @ViewBuilder let label: Label
 
     @State private var isPressed = false
+    @State private var isRefused = false
     @State private var holds = 0
     @Environment(\.dynamicTypeSize) private var textSize
 
@@ -135,9 +138,12 @@ private struct PinnedZoneButton<Label: View>: View {
             .opacity(isEnabled ? (isPressed ? 0.6 : 1) : 0.35)
             // The largest text sizes show a control's name large while it is held. More has the editor.
             .pressAndSlide(PressAndSlide(space: ControlStrip.stage, opensOnHold: !textSize.isAccessibilitySize, opensOnSlide: false,
-                                         isPressed: $isPressed) { phase, _ in
+                                         isPressed: Binding { isPressed } set: { isDown in
+                                             isPressed = isDown
+                                             if isDown { isRefused = !mayPress() }
+                                         }) { phase, _ in
                 switch phase {
-                case .tapped: if isEnabled { action() }
+                case .tapped: if isEnabled, !isRefused { action() }
                 case .opened: if session.run(.editToolbar) == .done { holds += 1 }
                 case .moved, .lifted, .cancelled: break
                 }
@@ -170,7 +176,7 @@ struct PinnedKeyButton: View {
     var body: some View {
         let isOn = session.isOn(command), isEnabled = SessionCommandCatalog.isEnabled(command, in: session.commandContext)
         let title = session.title(of: command)
-        PinnedZoneButton(session: session, isEnabled: isEnabled) { session.press(command, shownOn: isOn) } label: {
+        PinnedZoneButton(session: session, isEnabled: isEnabled, mayPress: { session.mayPress(command) }) { session.press(command, shownOn: isOn) } label: {
             PinnedKeyFace(command: command, isOn: isOn)
                 .foregroundStyle(.primary)
                 .controlStripTarget()
@@ -341,10 +347,11 @@ struct PinnedKeysButton: View {
 
 /// Has a button press a key for as long as a finger is on it, as the keys above the keyboard do.
 /// Without a key the button is left as it is.
-private struct HeldKey: ViewModifier {
+struct HeldKey: ViewModifier {
     let session: SessionModel
     let key: KeyCode?
     let isEnabled: Bool
+    var onLanding: () -> Void = {}
     /// Presses the key without a finger on it, as VoiceOver does.
     let press: () -> Void
 
@@ -352,6 +359,7 @@ private struct HeldKey: ViewModifier {
         if let key {
             content
                 .gesture(KeyTouch { phase in
+                    if isEnabled, phase == .began { onLanding() }
                     if isEnabled || phase != .began { session.touchAccessoryKey(key, phase) }
                 })
                 .accessibilityAction { press() }
@@ -384,20 +392,16 @@ private extension SessionCommand {
 struct ToolbarModifierButton: View {
     let session: SessionModel
     let modifier: ModifierLatch.Modifier
-    @State private var isPressed = false
 
     var body: some View {
         let state = session.uiState.modifiers.state(of: modifier, side: .left)
         let name = session.title(of: .modifier(modifier))
         let key = modifier.key ?? .function
         ToolbarModifierFace(session: session, modifier: modifier, state: state)
-            .opacity(isPressed ? 0.6 : 1)
+            .opacity(session.isToolbarKeyPressed(key) ? 0.6 : 1)
             .controlStripTarget()
             .keepsItsTouches()
-            .gesture(KeyTouch { phase in
-                isPressed = phase == .began
-                session.touchAccessoryKey(key, phase)
-            })
+            .gesture(KeyTouch { session.touchAccessoryKey(key, $0) })
             .onDisappear { session.touchAccessoryKey(key, .cancelled) }
             .sensoryFeedback(.selection, trigger: state)
             .accessibilityElement(children: .ignore)

@@ -752,6 +752,11 @@ private final class HeldFiles: FileTransfer {
         last.disconnect()
     }
 
+    private func useField(of model: SessionModel) {
+        model.setPasswordEntryPresented(true)
+        model.setPasswordEntryPresented(false)
+    }
+
     private func swipe(_ model: SessionModel, _ dx: Double, _ dy: Double, on surface: SessionModel.TouchSurface = .deck) {
         model.setDeckLayout(DeckLayout(in: ViewSize(width: 657, height: 420)), showsKeys: false)
         for (phase, moved, time) in [(TouchSample.Phase.began, 0.0, 1.0), (.moved, 1, 1.1), (.ended, 1, 1.2)] {
@@ -800,6 +805,69 @@ private final class HeldFiles: FileTransfer {
             .leftShift, .leftCommand, .tab, .leftCommand, .tab, .leftCommand, .graveAccent, .leftCommand, .space,
         ])
         model.disconnect()
+    }
+
+    /// A swipe goes the same way as other shortcuts.
+    @Test(arguments: ["Mac", "Omarchy", "Omarchy with SSH"]) func aSwipeFollowsTheOnScreenKeys(on desktop: String) async throws {
+        let withSSH = desktop == "Omarchy with SSH", clock = StillClock(runs: true) { _ in .usual }
+        let scripted = ScriptedHyprland()
+        var fixture = switch desktop {
+        case "Mac": try Fixture()
+        case "Omarchy": try Fixture([Self.omarchy()])
+        default: try Self.withSSH { $0.shell = { scripted.run($0) } }.0
+        }
+        fixture.clock = clock
+        let model = try await docked(fixture)
+        defer { model.disconnect() }
+        if withSSH {
+            model.setShowsWindows(true)
+            try await trust(model)
+        }
+        clock.stop()
+        let session = fixture.backend.sessions[0], start = model.desk.state?.currentWorkspace
+        useField(of: model)
+        // Not there and back, which would be where it began.
+        for (dx, dy) in [(60.0, 0.0), (60, 0), (0, -60), (0, 60)] { swipe(model, dx, dy) }
+        #expect(model.holdsKeysBack && keys(session).isEmpty)
+        if withSSH {
+            #expect(await model.desk.look())
+            #expect(model.desk.state?.currentWorkspace == start)
+        }
+        clock.advance(by: .milliseconds(501))
+        swipe(model, 60, 0)
+        if withSSH {
+            #expect(await model.desk.look())
+            #expect(model.desk.state?.currentWorkspace == start.map { $0 + 1 } && keys(session).isEmpty)
+        } else {
+            #expect(!keys(session).isEmpty)
+        }
+    }
+
+    /// The workspaces' and windows' own buttons, with and without the windows.
+    @Test(arguments: [false, true]) func aWorkspaceFollowsTheOnScreenKeys(withWindows: Bool) async throws {
+        var (fixture, _) = try Self.withSSH()
+        let clock = StillClock(runs: true) { _ in .usual }
+        fixture.clock = clock
+        let model = try await docked(fixture)
+        defer { model.disconnect() }
+        if withWindows {
+            model.setShowsWindows(true)
+            try await trust(model)
+        }
+        let session = fixture.backend.sessions[0], start = model.desk.state, window = start?.windows[2]?.last
+        clock.stop()
+        useField(of: model)
+        clock.advance(by: .milliseconds(499))
+        model.goToWorkspace(3)
+        if let window { model.focusWindow(window) }
+        #expect(model.desk.state == start && keys(session).isEmpty)
+        clock.advance(by: .milliseconds(2))
+        model.goToWorkspace(3)
+        #expect(withWindows ? model.desk.state?.currentWorkspace == 3 : keys(session) == [.leftCommand, .digit3])
+        if let window {
+            model.focusWindow(window)
+            #expect(model.desk.state?.focusedWindow == window.id)
+        }
     }
 
     @Test func withSSHSwipesGoToTheWorkspaceNextDoor() async throws {
@@ -1313,6 +1381,24 @@ private final class HeldFiles: FileTransfer {
 
     private func typed(_ session: SimulatedSession) -> String {
         session.receivedInput.map { if case .text(let text) = $0 { text } else { "" } }.joined()
+    }
+
+    /// There is no terminal to go on in until its shortcut has gone there.
+    @Test func theSetupGoesOnOnceTheTerminalWasAskedFor() async throws {
+        let (fixture, _) = try Self.withSSH { $0.acceptsOnlyKeys = true }
+        let model = try await docked(fixture)
+        defer { model.disconnect() }
+        try await offeredSetup(model)
+        let session = fixture.backend.sessions[0]
+        model.setPasswordEntryPresented(true)
+        model.setPasswordEntryPresented(false)
+        model.beginWindowSetup()
+        #expect(model.windowSetup?.command != nil && model.windowSetup?.hasTerminal == false && model.windowSetup?.isTerminalOpening == false)
+        model.finishWindowSetup()
+        #expect(keys(session).isEmpty && typed(session).isEmpty)
+        try await waitUntil { !model.holdsKeysBack }
+        model.beginWindowSetup()
+        #expect(model.windowSetup?.hasTerminal == true && keys(session) == [.leftCommand, .returnOrEnter])
     }
 
     @Test func aDesktopThatTurnsThisDeviceDownIsSetUpFromTheSession() async throws {

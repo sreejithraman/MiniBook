@@ -144,6 +144,64 @@ import Testing
         try await waitUntil { !model.holdsKeysBack }
     }
 
+    /// Every on-screen key goes the same way, wherever it is.
+    @Test(arguments: ["sent", "cancelled", "answered yes", "answered no", "answered by the Mac"])
+    func onScreenKeysGoTheSameWay(_ end: String) async throws {
+        let isQuestion = end.hasPrefix("answered")
+        let rig = try await rig(ssh: false, asks: isQuestion ? nil : .remoteSecureInput(true)), model = rig.model
+        defer { model.disconnect() }
+        let letter = MacKeyboardLayout.Key(id: "a", key: .a, role: .character, label: "a", accessibilityName: "A")
+        let command = MacKeyboardLayout.Key(id: "command", key: .leftCommand, role: .modifier(.command), label: "command", accessibilityName: "Command")
+        let suggestion = try #require(ModifierSuggestion.suggestions(for: .leftCommand, on: .mac).first)
+        let action = try #require(model.features.remoteActions.first)
+        let presses: [(String, () -> Void)] = [
+            ("deck", { model.pressDeckKey(letter); model.keyUp(.a) }),
+            ("deck modifier", { model.pressDeckKey(command) }),
+            ("bar", { model.touchAccessoryKey(.tab, .began); model.touchAccessoryKey(.tab, .ended) }),
+            ("bar modifier", { model.touchAccessoryKey(.leftShift, .began); model.touchAccessoryKey(.leftShift, .ended) }),
+            ("toolbar modifier", { model.tapModifier(.option) }),
+            ("toolbar key", { model.run(.key(.escape)) }),
+            ("shortcut", { model.run(.shortcut(Shortcut(id: "test", title: "", category: .editing, modifiers: .leftCommand, key: .z))) }),
+            ("Mac shortcut", { model.perform(MacShortcut.spotlight) }),
+            ("suggestion", { model.perform(suggestion) }),
+            ("text", { model.insertText("x") }),
+            ("delete", { model.deleteBackward() }),
+            ("key down", { model.keyDown(.b); model.keyUp(.b) }),
+        ]
+        func expectNothing(_ moment: String) {
+            for (name, press) in presses {
+                let count = rig.session.receivedInput.count
+                press()
+                #expect(rig.session.receivedInput.count == count, "\(name), \(moment)")
+                #expect(model.uiState.modifiers.isEmpty && !model.hasHeldKeys, "\(name), \(moment)")
+            }
+            #expect(!model.perform(action), "\(moment)")
+        }
+        // A key that is down comes up.
+        model.pressDeckKey(letter)
+        if isQuestion { try await asked(rig) } else { try await open(rig) }
+        #expect(!model.hasHeldKeys)
+        expectNothing("first")
+        switch end {
+        case "sent": model.submitPasswordEntry("another")
+        case "cancelled": model.setPasswordEntryPresented(false)
+        case "answered by the Mac":
+            rig.session.simulateNotice(.remoteSecureInput(true))
+            try await waitUntil { !model.uiState.asksBeforeLoginPassword }
+        default: model.answerLoginPasswordQuestion(types: end == "answered yes")
+        }
+        expectNothing("second")
+        #expect(model.isReturnAwaited == (end == "sent") && model.holdsKeysBack)
+        try await waitUntil { !model.holdsKeysBack && !model.isAnsweringUnlockOffer }
+        #expect(rig.typed == ["sent": "another", "answered yes": "demo"][end, default: ""])
+        for (name, press) in presses {
+            let count = rig.session.receivedInput.count
+            press()
+            #expect(rig.session.receivedInput.count > count, "\(name), third")
+        }
+        #expect(model.perform(action))
+    }
+
     @Test(arguments: [false, true]) func cancellingOffersBothAgain(ssh: Bool) async throws {
         let rig = try await rig(ssh: ssh)
         defer { rig.model.disconnect() }
@@ -730,6 +788,7 @@ import Testing
         try await Task.sleep(for: .milliseconds(200))
         #expect(!mac.current.asked.contains(hide) && model.uiState.asksBeforeLoginPassword)
         model.answerLoginPasswordQuestion(types: false)
+        try await waitUntil { !model.holdsKeysBack }
         #expect(model.run(.remoteAction(.missionControl)) == .done)
     }
 

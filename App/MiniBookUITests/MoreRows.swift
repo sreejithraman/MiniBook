@@ -17,10 +17,19 @@ extension XCUIApplication {
             if buttons["more-back"].exists { buttons["more-back"].tap() }
         } else {
             if !wait(5, until: { self.lookAtToolbar().has("more-menu") }) { showControls() }
-            buttons["more-menu"].waitToExist(file: file, line: line).tap()
+            waitForToolbarAboveKeyboard(file: file, line: line)
+            buttons["more-menu"].tapAtRest(file: file, line: line)
         }
         buttons["disconnect"].waitToExist(file: file, line: line)
         _ = settledTiles(file: file, line: line)
+    }
+
+    /// The toolbar follows iOS's keyboard a moment after that is in sight, and until then stands as still as at the end.
+    private func waitForToolbarAboveKeyboard(file: StaticString, line: UInt) {
+        let keyboard = keyboards.firstMatch
+        guard keyboard.exists, keyboard.frame.width >= windowFrame.width - 1 else { return }
+        let top = keyboard.frame.minY
+        element("control-strip").waitForFrame("above the keyboard", file: file, line: line) { $0.maxY <= top + 1 }
     }
 
     /// Scrolls all of a tile into view.

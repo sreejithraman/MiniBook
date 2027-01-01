@@ -118,7 +118,7 @@ public enum ScenarioCatalog {
         "fallback", "unreliable-network", "fit-to-device", "busy", "tunnel-failed", "local-network-denied", "drop",
         "drop-files", "drop-displays", "slow-files", "reconnect-fails",
         "remote-closed", "files-send-only", "file-drag", "remote-drag", "omarchy", "omarchy-crowded", "omarchy-hidden", "omarchy-new", "omarchy-no-ssh", "omarchy-asleep", "omarchy-theme",
-        "omarchy-locked", "showcase", "saved-nearby",
+        "omarchy-ten", "omarchy-locked", "showcase", "saved-nearby",
         "mac-apps", "mac-spaces-one", "mac-spaces-eight", "mac-spaces-displays", "mac-spaces-backup", "mac-spaces-off", "mac-accent",
         "locked", "locked-asleep", "locked-apps", "password-field", "password-field-only", "password-field-closes", "password-field-drops",
     ]
@@ -360,13 +360,13 @@ public enum ScenarioCatalog {
                 scenario.fileDrags?.automaticDrag = (.seconds(1), [movie, "/Users/demo/Documents/Readme.txt"])
             }
             return ScenarioSetup(scenario)
-        case "omarchy", "omarchy-crowded", "omarchy-hidden", "omarchy-new", "omarchy-no-ssh", "omarchy-asleep", "omarchy-theme", "omarchy-locked":
+        case "omarchy", "omarchy-crowded", "omarchy-hidden", "omarchy-new", "omarchy-no-ssh", "omarchy-asleep", "omarchy-theme", "omarchy-ten", "omarchy-locked":
             // A Linux desktop shared by WayShare: workspaces and windows on the laptop deck. "omarchy-new"
             // does not know this device's SSH key yet, and "omarchy-no-ssh" has SSH off until the third try.
             // "omarchy-asleep" is locked: its screen goes black.
             // "omarchy-crowded" has more windows on its workspaces than their cards have room for.
             // "omarchy-hidden" has windows minimized and in the scratchpad.
-            // "omarchy-theme" has a theme with a colour of its own. "omarchy-locked" locks a moment after
+            // "omarchy-theme" has a theme with a colour of its own, and so does "omarchy-ten", with ten workspaces. "omarchy-locked" locks a moment after
             // connecting, and unlocks for its user's password, "linux", and Return.
             if name == "omarchy-asleep" { scenario.displaysSleepAfter = .seconds(8) }
             scenario.desktopEnvironment = .hyprland
@@ -400,7 +400,12 @@ public enum ScenarioCatalog {
                     .init(address: "0xe3", app: "foot", title: "~/notes — nvim Ideas for the spring release.md", workspace: 1, hidden: .scratchpad),
                 ]
             }
-            if name == "omarchy-theme" { desk.accent = "#7aa2f7" }
+            if name == "omarchy-theme" || name == "omarchy-ten" { desk.accent = "#7aa2f7" }
+            if name == "omarchy-ten" {
+                desk.clients += zip(4...10, ["foot", "obsidian", "chromium", "org.gnome.Nautilus", "foot", "dev.zed.Zed", "spotify"]).map { number, app in
+                    .init(address: "0xf\(String(number, radix: 16))", app: app, title: "Workspace \(number)", workspace: number)
+                }
+            }
             if name == "omarchy-locked" { desk.password = "linux" }
             let hyprland = ScriptedHyprland(desk)
             setup.hyprland = hyprland

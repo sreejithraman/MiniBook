@@ -59,6 +59,8 @@ struct ControlStrip: View {
     @State private var panelList: PanelList?
     @State private var panelFrame: CGRect?
     @State private var previousTarget: PreviousTarget?
+    /// The last time it made room for iOS's keyboard.
+    @State private var shift: ToolbarShift?
     private var settings = LaptopKeyboardSettings()
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -76,7 +78,7 @@ struct ControlStrip: View {
     var body: some View {
         let layout = layout, contents = arrangement.contents
         ZStack {
-            if let drag, !drag.toolbar.isGrown { landing(drag) }
+            if isPickedUp || drag != nil { landings(of: drag) }
             if let keys = layout.keys, !layout.isCollapsed, drag == nil {
                 ToolbarKeys(session: session, vertical: false, length: keys.width - ToolbarPlan.padding, firstKey: $firstKey)
                     .padding(ToolbarPlan.padding / 2)
@@ -88,6 +90,7 @@ struct ControlStrip: View {
                     .transition(.opacity)
             }
             bar
+            keyboardSwitch
             tips
             if let panelList { PanelChoices(session: session, list: panelList).transition(.opacity) }
             // A second tap can reach a key or the desktop even after the toolbar has gone.
@@ -102,18 +105,30 @@ struct ControlStrip: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .modifier(PopoverShield(session: session))
         .task(id: previousTarget) {
-            guard previousTarget != nil else { return }
-            try? await Task.sleep(for: .milliseconds(400))
-            if !Task.isCancelled { previousTarget = nil }
+            guard let previousTarget else { return }
+            try? await Task.sleep(until: previousTarget.time + LastTouch.repeatTime, clock: .continuous)
+            if !Task.isCancelled { self.previousTarget = nil }
         }
         .coordinateSpace(Self.stage)
         // The position and drag use physical screen edges. The buttons keep the reading order.
         .environment(\.layoutDirection, .leftToRight)
         .environment(\.colorScheme, .dark)
         .leadsToMore(session, plan: layout.isCollapsed ? .collapsed : layout.plan)
+        .onChange(of: arrangement.screen.size) { putBack() }
+        .onChange(of: Place(screen: arrangement.screen.size, bar: layout.bar, handle: handleFrame)) { old, new in
+            // Not where the person put it, nor as the screen or the panel beside it takes another size.
+            guard session.uiState.usesSystemKeyboard, old.screen == new.screen, !isMoving, drag == nil, !session.uiState.isSidePanelDragged
+            else { return shift = nil }
+            shift = ToolbarShift(from: old.bar, handle: old.handle, to: new.bar, after: shift, wait: LastTouch.handleTime,
+                                 at: ProcessInfo.processInfo.systemUptime)
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: session.showsKeyboardSwitch)
         .onChange(of: SessionControls.Toolbar(length: layout.edge.isVertical ? layout.slot.height : layout.slot.width, isVertical: layout.edge.isVertical,
                                               plan: layout.plan, contents: contents), initial: true) { _, toolbar in session.controls.toolbar = toolbar }
-        .animation(motion, value: layout)
+        .transaction(value: layout.bar) { [bar = layout.bar] in
+            $0.addAnimationCompletion { shift?.rest(at: bar, at: ProcessInfo.processInfo.systemUptime) }
+        }
+        .animation(session.uiState.isSidePanelDragged ? nil : motion, value: layout)
     }
 
     private var motion: Animation? { motion(for: Animation.controlsTime) }
@@ -149,6 +164,7 @@ struct ControlStrip: View {
                 }
             }
             .frame(width: frame.width, height: frame.height)
+            .background(alignment: vertical ? .bottom : .trailing) { HandleEnd(vertical: vertical, isHeld: isPickedUp) }
             .clipShape(.capsule)
             ZStack { handle(vertical: vertical) }
                 // By itself in the toolbar's, its element would become the toolbar's and stay as large as that.
@@ -157,6 +173,7 @@ struct ControlStrip: View {
         .frame(width: frame.width, height: frame.height)
         .toolbarGlass()
         .pasteButton(of: session, isShown: !isMoving)
+        .keyboardButton(of: session, isShown: !isMoving && !face.isPill && face.plan.panels == .shown, choose: choose)
         .overlay {
             if let zoomSlider {
                 let slot = layout.slot
@@ -202,8 +219,7 @@ struct ControlStrip: View {
             keys(plan, vertical: vertical)
             if plan.panels != .absent || plan.keys != .absent { ToolbarDivider(vertical: vertical) }
             ToolbarActions(session: session, plan: plan) { pasteFrame = $0 } zoom: { zoomControl(vertical: vertical) }
-            ToolbarDivider(vertical: vertical)
-            HandleMark(vertical: vertical)
+            handlePlace(vertical: vertical)
         }
         .padding(vertical ? .vertical : .horizontal, ToolbarPlan.padding / 2)
         .fixedSize()
@@ -222,7 +238,7 @@ struct ControlStrip: View {
         ToolbarStack(vertical: vertical) {
             keptControl(vertical: vertical)
             if arrangement.contents.isTransferring { StripTransferIndicator(session: session) }
-            HandleMark(vertical: vertical)
+            handlePlace(vertical: vertical)
         }
         .padding(vertical ? .vertical : .horizontal, ToolbarPlan.padding / 2)
         .fixedSize()
@@ -230,12 +246,16 @@ struct ControlStrip: View {
 
     // MARK: Handle
 
-    /// One view, whatever the toolbar becomes under the finger. ``HandleMark`` is what is seen of it.
+    /// The handle is over it.
+    private func handlePlace(vertical: Bool) -> some View {
+        Color.clear.frame(width: vertical ? ToolbarPlan.button : ToolbarPlan.handle, height: vertical ? ToolbarPlan.handle : ToolbarPlan.button)
+    }
+
+    /// One view, whatever the toolbar becomes under the finger. ``HandleEnd`` is behind it.
     private func handle(vertical: Bool) -> some View {
         let isCollapsed = layout.isCollapsed
-        let length = ToolbarPlan.handle + ToolbarPlan.padding / 2
-        return Color.clear
-            .frame(width: vertical ? SessionLayout.thickness : length, height: vertical ? length : SessionLayout.thickness)
+        return HandleMark(vertical: vertical, isHeld: isPickedUp)
+            .frame(width: vertical ? SessionLayout.thickness : HandleEnd.length, height: vertical ? HandleEnd.length : SessionLayout.thickness)
             .contentShape(.rect)
             .pressAndSlide(PressAndSlide(space: Self.stage, opensOnSlide: false, hidesLargeContent: true, isPressed: $isHandlePressed, onChange: handle))
             .accessibilityElement()
@@ -263,35 +283,45 @@ struct ControlStrip: View {
         let travel = CGSize(width: point.x - grabbed.x, height: point.y - grabbed.y)
         switch phase {
         case .tapped:
+            if shift?.refuses(point, at: ProcessInfo.processInfo.systemUptime) == true { return }
+            HandleTip().invalidate(reason: .actionPerformed)
             // The second of two quick taps can land before the toolbar has moved, and would undo the first.
             if previousTarget == nil || previousTarget?.page != nil { collapse() }
         case .opened:
             grabbed = point
+            HandleTip().invalidate(reason: .actionPerformed)
             isPickedUp = true
         case .moved:
+            // Put back meanwhile, as the screen turned, was folded or changed its size: no place on the new one was chosen.
+            guard isPickedUp else { return }
             // A finger held still is never quite still.
             if drag != nil || hypot(travel.width, travel.height) > PressAndSlideRecognizer.slop { follow(point, travel: travel) }
         case .lifted:
+            guard isPickedUp, drag != nil,
+                  let place = layout.landing(at: point, travel: travel, on: arrangement.screen, arrange: arrangement.layout).position else { return putBack() }
             isPickedUp = false
-            guard drag != nil else { return }
             landings += 1
-            drop(at: point, travel: travel)
-        case .cancelled:
-            isPickedUp = false
-            guard drag != nil else { return }
-            leaveFace()
-            settle { drag = nil }
+            move(to: place)
+        case .cancelled: putBack()
         }
+    }
+
+    /// Without a move.
+    private func putBack() {
+        isPickedUp = false
+        guard drag != nil else { return }
+        leaveFace()
+        settle { drag = nil }
     }
 
     private func follow(_ point: CGPoint, travel: CGSize) {
         if drag == nil { session.cancelToolbarKeys() }
-        let target = SessionLayout.target(of: point, on: arrangement.screen, in: layout.bounds)
+        let (target, place) = layout.landing(at: point, travel: travel, on: arrangement.screen, arrange: arrangement.layout)
         var toolbar = drag?.toolbar ?? ToolbarDrag(from: layout.edge, at: point)
         let now = ProcessInfo.processInfo.systemUptime
         // With Reduce Motion it stays small, and the outline alone says where it goes.
         let turns = toolbar.follow(point, to: target, at: now, mayGrow: !reduceMotion) || drag == nil
-        let goal = arrangement.layout(at: layout.position(at: target.edge, point: point, travel: travel, arrange: arrangement.layout))
+        let goal = place.map(arrangement.layout) ?? layout
         if turns { leaveFace() }
         let turned = turns ? now : drag?.turned ?? now
         // It catches up with the finger as it becomes small, and then stays with it. A change without an animation would end the
@@ -310,31 +340,41 @@ struct ControlStrip: View {
         }
     }
 
-    private func drop(at point: CGPoint, travel: CGSize) {
-        let (edge, _) = SessionLayout.target(of: point, on: arrangement.screen, in: layout.bounds)
-        move(to: layout.position(at: edge, point: point, travel: travel, arrange: arrangement.layout))
-    }
-
     private func move(to position: ControlStripPosition) {
         leaveFace()
         settle {
             drag = nil
-            session.moveControls(to: position, columnEdge: arrangement.screen.column?.edge, isShut: arrangement.isShut)
+            session.moveControls(to: position, columnEdge: arrangement.screen.column?.edge, pose: arrangement.screen.pose)
         }
     }
 
-    /// Where it would go. It fades from one edge to the next.
-    private func landing(_ drag: Drag) -> some View {
-        Capsule()
-            .strokeBorder(.white.opacity(0.8), style: StrokeStyle(lineWidth: 2, dash: [7, 5]))
-            .background(.black.opacity(0.15), in: .capsule)
-            .frame(width: drag.layout.bar.width, height: drag.layout.bar.height)
-            .position(x: drag.layout.bar.midX, y: drag.layout.bar.midY)
-            .animation(nil, value: drag.layout.bar)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-            .id(drag.layout.edge)
-            .transition(.opacity.animation(motion))
+    /// Every edge it can go to, and the one it would go to now filled. Not that one once the toolbar itself is there.
+    private func landings(of drag: Drag?) -> some View {
+        let target = drag?.layout ?? layout, isThere = drag.map(\.toolbar.isGrown) ?? true
+        return ZStack {
+            ForEach(DisplayEdge.allCases, id: \.self) { edge in
+                // Its own place for the one, and for the others where it would be in the middle.
+                let place = edge == target.edge ? target : arrangement.layout(at: ControlStripPosition(edge: edge))
+                // Too short for any toolbar, that edge has it at the bottom.
+                if place.edge == edge, !(edge == target.edge && isThere) { Landing(frame: place.bar, isTarget: edge == target.edge) }
+            }
+            // Until the toolbar moves. It would cover this under the finger.
+            Text("Drag to any side. It lands on the filled outline.")
+                .font(.subheadline.weight(.medium))
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(.black.opacity(0.6), in: .rect(cornerRadius: 14))
+                .frame(maxWidth: min(420, max(0, layout.desktop.width - 32)))
+                .environment(\.layoutDirection, layoutDirection)
+                .position(x: layout.desktop.midX, y: layout.desktop.midY)
+                .opacity(drag == nil ? 1 : 0)
+                .animation(.easeOut(duration: 0.12), value: drag == nil)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .transition(.opacity.animation(.easeOut(duration: 0.15)))
     }
 
     // MARK: Panels
@@ -382,6 +422,24 @@ struct ControlStrip: View {
         }
     }
 
+    // MARK: Keyboard switch
+
+    /// Beside the toolbar and over the desktop, which keeps its size and place.
+    @ViewBuilder private var keyboardSwitch: some View {
+        let isShown = session.showsKeyboardSwitch && drag == nil && !isPickedUp && panelList == nil && zoomSlider == nil
+            && !session.controls.isMoreOpen && !session.controls.isShortcutsOpen && !session.uiState.isPasswordEntryPresented
+        if isShown {
+            // Beside a toolbar at the side it is at the lower end of the desktop, and so stays there as the keyboards change.
+            let bar = layout.bar, anchor = layout.edge.isVertical ? CGRect(x: bar.minX, y: layout.desktop.maxY, width: bar.width, height: 0) : bar
+            Placed(width: max(0, layout.desktop.width - 16), centre: { layout.centre(beside: anchor, size: $0) }) {
+                KeyboardSwitch(session: session)
+                    .geometryGroup()
+                    .environment(\.layoutDirection, layoutDirection)
+            }
+            .transition(.opacity)
+        }
+    }
+
     // MARK: Tips
 
     /// On the stage, beside the toolbar: the bar takes no touches outside its own shape. One at a time.
@@ -390,15 +448,24 @@ struct ControlStrip: View {
         let hasZoom = isCollapsed ? kept == .zoom : layout.plan.showsZoom
         let hasFolded = isCollapsed ? kept == .panels : layout.plan.panels == .folded
         let hasPaste = isCollapsed ? kept == .pasteMenu : layout.plan.showsPaste
-        if drag == nil, panelList == nil, !session.controls.isShortcutsOpen, !session.controls.isMoreOpen {
+        if drag == nil, panelList == nil, !session.showsKeyboardSwitch, !session.controls.isShortcutsOpen, !session.controls.isMoreOpen {
             if hasPaste, let pasteFrame, PasteSettingTip().shouldDisplay {
                 tip(PasteSettingTip(), beside: pasteFrame)
             } else if hasFolded, let panelFrame, PanelHoldTip().shouldDisplay {
                 tip(PanelHoldTip(), beside: panelFrame)
+                // With a panel open it would be over the middle of the desktop.
+            } else if !isPickedUp, !isCollapsed, session.shownPage == nil, HandleTip().shouldDisplay {
+                tip(HandleTip(), beside: handleFrame)
             } else if hasZoom, let zoomFrame {
                 tip(ZoomTip(), beside: zoomFrame)
             }
         }
+    }
+
+    private var handleFrame: CGRect {
+        let bar = layout.bar, length = HandleEnd.length
+        if layout.edge.isVertical { return CGRect(x: bar.minX, y: bar.maxY - length, width: bar.width, height: length) }
+        return CGRect(x: layoutDirection == .leftToRight ? bar.maxX - length : bar.minX, y: bar.minY, width: length, height: bar.height)
     }
 
     private func tip(_ tip: some Tip, beside frame: CGRect) -> some View {
@@ -419,14 +486,16 @@ struct ControlStrip: View {
     /// Puts its content where its size at that moment says. A size that is kept can be of another moment, such as the middle
     /// of a turn, and then a tip lies over the button it is about and takes its taps.
     private struct Placed: Layout {
+        /// The most it may take of the width, for what can do with less.
+        var width: CGFloat?
         let centre: (CGSize) -> CGPoint
 
         func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { proposal.replacingUnspecifiedDimensions() }
 
         func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
             for view in subviews {
-                let centre = centre(view.sizeThatFits(.unspecified))
-                view.place(at: CGPoint(x: bounds.minX + centre.x, y: bounds.minY + centre.y), anchor: .center, proposal: .unspecified)
+                let proposal = ProposedViewSize(width: width, height: nil), centre = centre(view.sizeThatFits(proposal))
+                view.place(at: CGPoint(x: bounds.minX + centre.x, y: bounds.minY + centre.y), anchor: .center, proposal: proposal)
             }
         }
     }
@@ -558,7 +627,7 @@ private struct ToolbarDivider: View {
 }
 
 extension Animation {
-    static let controlsTime = 0.35
+    static let controlsTime = 0.28
     /// The toolbar's, the panels' and the desktop's, which move as one. Not a spring: what is left of an earlier one is added
     /// to it, and both end on time.
     static func controls(for time: TimeInterval = controlsTime) -> Animation { .timingCurve(0.22, 1, 0.36, 1, duration: time) }
@@ -587,17 +656,79 @@ private struct Moving<Content: View>: View, Animatable {
     }
 }
 
-/// What is seen of the handle. It belongs to the buttons beside it, and fades with them.
-private struct HandleMark: View {
+/// Six dots to take the toolbar by. Held, the ways it can go.
+struct HandleMark: View {
     let vertical: Bool
+    var isHeld = false
+
+    var body: some View {
+        ZStack {
+            Path { path in
+                for along in [-7.5, 0, 7.5] {
+                    for across in [-3.75, 3.75] {
+                        let centre = vertical ? CGPoint(x: 12 + along, y: 12 + across) : CGPoint(x: 12 + across, y: 12 + along)
+                        path.addEllipse(in: CGRect(x: centre.x - 2.25, y: centre.y - 2.25, width: 4.5, height: 4.5))
+                    }
+                }
+            }
+            .fill(.white)
+            .frame(width: 24, height: 24)
+            .opacity(isHeld ? 0 : 1)
+            Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(.black)
+                .opacity(isHeld ? 1 : 0)
+        }
+        .animation(.easeOut(duration: 0.12), value: isHeld)
+        // The end is round, and the middle of what is seen of it is a little further in.
+        .offset(x: vertical ? 0 : -1, y: vertical ? -1 : 0)
+    }
+}
+
+/// The end of the toolbar that is the handle's stands out from the rest.
+struct HandleEnd: View {
+    static let length = ToolbarPlan.handle + ToolbarPlan.padding / 2
+    let vertical: Bool
+    var isHeld = false
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        Rectangle()
+            .fill(.white.opacity(isHeld ? 1 : contrast == .increased ? 0.32 : 0.17))
+            .frame(width: vertical ? SessionLayout.thickness : Self.length, height: vertical ? Self.length : SessionLayout.thickness)
+            .animation(.easeOut(duration: 0.12), value: isHeld)
+    }
+}
+
+/// An edge the toolbar can go to.
+private struct Landing: View {
+    let frame: CGRect
+    let isTarget: Bool
 
     var body: some View {
         Capsule()
-            .fill(.white.opacity(0.85))
-            .frame(width: vertical ? 22 : 5, height: vertical ? 5 : 22)
-            .frame(width: vertical ? ToolbarPlan.button : ToolbarPlan.handle, height: vertical ? ToolbarPlan.handle : ToolbarPlan.button)
-            .accessibilityHidden(true)
+            .strokeBorder(Self.line.opacity(isTarget ? 1 : 0.85), style: StrokeStyle(lineWidth: 2, dash: isTarget ? [] : [7, 6]))
+            .background(isTarget ? Self.line.opacity(0.4) : .black.opacity(0.15), in: .capsule)
+            .frame(width: frame.width, height: frame.height)
+            .position(x: frame.midX, y: frame.midY)
+            .animation(nil, value: frame)
+            .animation(.easeOut(duration: 0.15), value: isTarget)
     }
+
+    private static let line = Color(red: 0.61, green: 0.78, blue: 0.94)
+}
+
+/// Said once: neither can be seen of the handle.
+struct HandleTip: Tip {
+    var title: Text { Text("Tap to shrink. Hold to move.") }
+    var options: [any TipOption] { MaxDisplayCount(1) }
+}
+
+/// Where the toolbar and its handle are.
+private struct Place: Equatable {
+    var screen: CGSize
+    var bar: CGRect
+    var handle: CGRect
 }
 
 /// Where a control was before it changed what is under the finger.
@@ -606,6 +737,7 @@ private struct PreviousTarget: Equatable {
     /// The toolbar's place then: one that stays where it is takes the next touch as it comes.
     var bar: CGRect
     var page: DeckPage?
+    var time = ContinuousClock.now
 }
 
 private extension DisplayEdge {
@@ -654,7 +786,7 @@ private struct FadesWhileTyping: ViewModifier {
             .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in wake() }, including: isFaded ? .all : .subviews)
             .onChange(of: pressed) { old, new in
                 // The toolbar's own keys are no typing.
-                guard new.subtracting(old).contains(where: { !$0.hasPrefix(SessionModel.toolbarKeyPrefix) }) else { return }
+                guard new.subtracting(old).contains(where: { !SessionModel.isToolbarKey($0) }) else { return }
                 presses += 1
                 if presses >= Self.typing { isFaded = true }
             }

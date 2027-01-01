@@ -366,7 +366,7 @@ final class SessionFlowTests: XCTestCase {
     @MainActor
     func testTheZoomControlSlidesAndATapGoesThereAndBackWithoutClicking() throws {
         // Along a side even an iPhone's toolbar is long enough for Zoom.
-        let app = XCUIApplication.minibook(autoConnect: true, extra: ["-session.controlsEdge", "left"])
+        let app = XCUIApplication.minibook(autoConnect: true, extra: ["-session.upright.controlsEdge", "left"])
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         let zoom = app.element("zoom").waitToExist()
         let fitted = try zoomValue(app)
@@ -1627,7 +1627,7 @@ final class SessionFlowTests: XCTestCase {
     @MainActor
     func testDesktopOnlyClearsTheInputDeckAndRestoresControlsOnDemand() {
         let app = openSessionForControls()
-        app.press(.keyboard)
+        app.showInputPanel("System Keyboard")
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
         app.buttons["more-menu"].tap()
         app.menuItem("Fit & Hide Controls").tap()

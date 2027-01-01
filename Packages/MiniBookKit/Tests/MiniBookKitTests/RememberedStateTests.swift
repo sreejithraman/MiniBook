@@ -421,22 +421,22 @@ import Testing
     @Test func anEdgeWithoutAFractionCentresTheToolbar() throws {
         let fixture = try Fixture()
         fixture.defaults.set(DisplayEdge.top.rawValue, forKey: "session.controlsEdge")
-        #expect(fixture.makeModel().uiState.toolbarPlace.position == ControlStripPosition(edge: .top))
+        for pose in ToolbarPose.allCases { #expect(fixture.makeModel().uiState.toolbarPlaces[pose]?.position == ControlStripPosition(edge: .top)) }
     }
 
     @Test func movingTheHandleSurvivesFoldingAndReconnecting() throws {
         let fixture = try Fixture()
         let model = fixture.makeModel()
-        #expect(model.uiState.toolbarPlace.position == nil)
+        #expect(model.uiState.toolbarPlaces.isEmpty)
         model.setControlsCollapsed(true)
         let position = ControlStripPosition(edge: .left, fraction: 0.7)
         model.moveControls(to: position)
         model.setDeckDocked(true)
         model.moveControls(to: ControlStripPosition(edge: .top))
         model.setDeckDocked(false)
-        #expect(model.uiState.toolbarPlace.position == position)
+        #expect(model.uiState.toolbarPlaces[.upright]?.position == position)
         let next = fixture.makeModel()
-        #expect(next.uiState.toolbarPlace.position == position)
+        #expect(next.uiState.toolbarPlaces[.upright]?.position == position)
         #expect(next.uiState.areControlsCollapsed)
     }
 
@@ -467,40 +467,141 @@ import Testing
     @Test func theToolbarsColumnIsRemembered() throws {
         let fixture = try Fixture()
         let model = fixture.makeModel()
-        var next: ToolbarPlace { fixture.makeModel().uiState.toolbarPlace }
-        #expect(model.uiState.toolbarPlace == ToolbarPlace())
+        var next: ToolbarPlace? { fixture.makeModel().uiState.toolbarPlaces[.sideways] }
+        #expect(model.uiState.toolbarPlaces[.sideways] == nil)
 
         // Out of the column, back in, and moved while there is none.
         let left = ControlStripPosition(edge: .left)
-        model.moveControls(to: left, columnEdge: .right)
+        model.moveControls(to: left, columnEdge: .right, pose: .sideways)
         #expect(next == ToolbarPlace(position: left, isInColumn: false))
-        model.moveControls(to: ControlStripPosition(edge: .right), columnEdge: .right)
+        model.moveControls(to: ControlStripPosition(edge: .right), columnEdge: .right, pose: .sideways)
         #expect(next == ToolbarPlace(position: left), "its place without the column is kept")
-        model.moveControls(to: ControlStripPosition(edge: .top))
-        #expect(next.isInColumn && next.position?.edge == .top)
+        model.moveControls(to: ControlStripPosition(edge: .top), pose: .sideways)
+        #expect(next?.isInColumn == true && next?.position?.edge == .top)
     }
 
-    /// An iPhone Duo is held in another way while it is shut.
-    @Test func aShutDuoHasAPlaceOfItsOwn() throws {
+    /// Upright and sideways, open and shut.
+    @Test func eachWayOfHoldingHasAPlaceOfItsOwn() throws {
         let fixture = try Fixture()
         let model = fixture.makeModel()
-        let left = ControlStripPosition(edge: .left, fraction: 0.2), top = ControlStripPosition(edge: .top)
-        model.moveControls(to: left, columnEdge: .right, isShut: true)
-        #expect(model.uiState.shutToolbarPlace == ToolbarPlace(position: left, isInColumn: false) && model.uiState.toolbarPlace == ToolbarPlace())
-        model.moveControls(to: top)
-        let next = fixture.makeModel().uiState
-        #expect(next.shutToolbarPlace == ToolbarPlace(position: left, isInColumn: false) && next.toolbarPlace == ToolbarPlace(position: top))
+        let edges: [(ToolbarPose, DisplayEdge)] = [(.upright, .top), (.sideways, .left), (.shutUpright, .bottom), (.shutSideways, .right)]
+        for (index, (pose, edge)) in edges.enumerated() {
+            model.moveControls(to: ControlStripPosition(edge: edge, fraction: 0.2), columnEdge: pose == .shutUpright ? .right : nil, pose: pose)
+            for uiState in [model.uiState, fixture.makeModel().uiState] {
+                #expect(uiState.toolbarPlaces.count == index + 1)
+                #expect(uiState.toolbarPlaces[pose] == ToolbarPlace(position: ControlStripPosition(edge: edge, fraction: 0.2), isInColumn: pose != .shutUpright))
+            }
+        }
     }
 
-    /// Before there were two the one place was for both.
-    @Test func anEarlierPlaceIsForTheShutDuoToo() throws {
+    /// Put at the left of an open iPhone Duo held sideways, the toolbar was at the left of an upright one too.
+    @Test func aPlaceForSidewaysIsNotForUpright() throws {
         let fixture = try Fixture()
-        #expect(fixture.makeModel().uiState.shutToolbarPlace == ToolbarPlace())
-        fixture.defaults.set(DisplayEdge.left.rawValue, forKey: "session.controlsEdge")
+        let model = fixture.makeModel()
+        model.moveControls(to: ControlStripPosition(edge: .left), columnEdge: .right, pose: .sideways)
+        let upright = SessionLayout.Screen(size: CGSize(width: 669, height: 951), safe: ViewInsets(top: 82, bottom: 34), keyboard: 311)
+        let place = fixture.makeModel().uiState.toolbarPlaces[upright.pose] ?? ToolbarPlace()
+        #expect(place.position(on: upright) == nil)
+        #expect(SessionLayout(upright, panel: .trackpad, position: place.position(on: upright), contents: ToolbarContents()).edge == .bottom)
+    }
+
+    /// New, or with any place at a side that an earlier version saved, an open iPhone Duo held upright starts with the toolbar
+    /// at the bottom and just above what is open.
+    @Test func anOpenUprightDuoStartsAtTheBottomAfterAnyEarlierSide() throws {
+        var earlier: [[String: Any]] = [[:], ["session.toolbarInColumn": true], ["session.toolbarInColumn": false]]
+        for edge in ["left", "right"] {
+            for fraction in [nil, 0, 0.25, 0.5, 1] as [Double?] {
+                for column in [nil, true, false] as [Bool?] {
+                    var saved: [String: Any] = ["session.controlsEdge": edge]
+                    saved["session.controlsFraction"] = fraction
+                    saved["session.toolbarInColumn"] = column
+                    earlier += [saved, saved.merging(["session.shut.controlsEdge": edge, "session.shut.toolbarInColumn": false]) { $1 }]
+                }
+            }
+        }
+        for saved in earlier {
+            for collapsed in [false, true] {
+                let fixture = try Fixture()
+                for (key, value) in saved { fixture.defaults.set(value, forKey: key) }
+                fixture.defaults.set(collapsed, forKey: "session.controlsCollapsed")
+                // The second one begins after the first has saved everything its own way.
+                fixture.makeModel().setInputMode(.trackpad)
+                for model in [fixture.makeModel(), fixture.makeModel()] {
+                    #expect(model.uiState.areControlsCollapsed == collapsed)
+                    for hasOwnKeyboard in [false, true] {
+                        let screen = SessionLayout.Screen(size: CGSize(width: 669, height: 951), safe: ViewInsets(top: 82, bottom: 34),
+                                                          column: .init(edge: .right, width: 84, free: 124..<939), keyboard: 329, hasOwnKeyboard: hasOwnKeyboard)
+                        let place = model.uiState.toolbarPlaces[screen.pose] ?? ToolbarPlace()
+                        for panel in [nil, .keyboard, .trackpad, .page, .more] as [SessionLayout.Panel?] {
+                            let layout = SessionLayout(screen, panel: panel, position: place.position(on: screen), collapsed: collapsed, contents: ToolbarContents())
+                            #expect(layout.edge == .bottom && !layout.isInColumn, "\(saved)")
+                            let below = layout.panel?.minY ?? (panel == .keyboard ? 951 - 329 : 951 - 34)
+                            #expect(abs(layout.bar.maxY + 8 - below) <= 8, "\(String(describing: panel)): \(layout.bar) above \(below)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Until now there was one place for upright and sideways. At a side it only stays there sideways.
+    @Test(arguments: [DisplayEdge.left, .right, .top, .bottom]) func anEarlierPlaceIsCarriedOver(_ edge: DisplayEdge) throws {
+        let fixture = try Fixture()
+        fixture.defaults.set(edge.rawValue, forKey: "session.controlsEdge")
         fixture.defaults.set(0.25, forKey: "session.controlsFraction")
-        let model = fixture.makeModel()
-        #expect(model.uiState.toolbarPlace.position == ControlStripPosition(edge: .left, fraction: 0.25))
-        #expect(model.uiState.shutToolbarPlace.position == ControlStripPosition(edge: .left, fraction: 0.25))
+        fixture.defaults.set(false, forKey: "session.toolbarInColumn")
+        fixture.defaults.set("top", forKey: "session.shut.controlsEdge")
+        fixture.defaults.set(false, forKey: "session.shut.toolbarInColumn")
+        let place = ControlStripPosition(edge: edge, fraction: 0.25), places = fixture.makeModel().uiState.toolbarPlaces
+        #expect(places[.sideways] == ToolbarPlace(position: place, isInColumn: false))
+        #expect(places[.upright]?.position == (edge.isVertical ? nil : place))
+        for pose in [ToolbarPose.shutUpright, .shutSideways] { #expect(places[pose] == ToolbarPlace(position: ControlStripPosition(edge: .top), isInColumn: false)) }
+
+        // A move from then on is for one of them, and the earlier place does not come back.
+        fixture.makeModel().moveControls(to: ControlStripPosition(edge: .bottom), pose: .sideways)
+        let next = fixture.makeModel().uiState.toolbarPlaces
+        #expect(next[.sideways]?.position?.edge == .bottom && next[.upright]?.position == places[.upright]?.position)
+    }
+
+    /// Before there were two the one place was for a shut Duo too.
+    @Test func thePlaceOfAnOlderVersionIsForTheShutDuoToo() throws {
+        let fixture = try Fixture()
+        fixture.defaults.set("left", forKey: "session.controlsEdge")
+        fixture.defaults.set(0.25, forKey: "session.controlsFraction")
+        let left = ToolbarPlace(position: ControlStripPosition(edge: .left, fraction: 0.25), isInColumn: false)
+        #expect(fixture.makeModel().uiState.toolbarPlaces[.shutUpright] == left && fixture.makeModel().uiState.toolbarPlaces[.shutSideways] == left)
+    }
+
+    /// Updated with a toolbar at a side: that place is for sideways, and one chosen upright lasts through turns and launches.
+    @Test(arguments: ["iPhone", "iPad", "open iPhone Duo"], [DisplayEdge.left, .right]) func aSideChosenUprightLasts(on device: String, _ edge: DisplayEdge) throws {
+        let fixture = try Fixture()
+        fixture.defaults.set(edge.rawValue, forKey: "session.controlsEdge")
+        fixture.defaults.set(0.25, forKey: "session.controlsFraction")
+        // Saved with every place on a Duo, whose toolbar is otherwise beside the camera.
+        if device == "open iPhone Duo" { fixture.defaults.set(edge == .right, forKey: "session.toolbarInColumn") }
+        let (upright, sideways): (SessionLayout.Screen, SessionLayout.Screen) = switch device {
+        case "iPhone": (.init(size: CGSize(width: 402, height: 874), safe: ViewInsets(top: 62, bottom: 34)),
+                        .init(size: CGSize(width: 874, height: 402), safe: ViewInsets(left: 62, bottom: 20, right: 62)))
+        case "iPad": (.init(size: CGSize(width: 834, height: 1210), safe: ViewInsets(top: 24, bottom: 20), grip: SessionLayout.grip),
+                      .init(size: CGSize(width: 1210, height: 834), safe: ViewInsets(top: 24, bottom: 20), grip: SessionLayout.grip))
+        default: (.init(size: CGSize(width: 669, height: 951), safe: ViewInsets(top: 82, bottom: 34)),
+                  .init(size: CGSize(width: 951, height: 669), safe: ViewInsets(top: 82, bottom: 34, right: 84), column: .init(edge: .right, width: 84, free: 124..<657)))
+        }
+        func edges(_ model: SessionModel) -> [DisplayEdge] {
+            // Turned and back.
+            [upright, sideways, upright, sideways].map { screen in
+                let place = model.uiState.toolbarPlaces[screen.pose] ?? ToolbarPlace()
+                return SessionLayout(screen, panel: nil, position: place.position(on: screen), contents: ToolbarContents()).edge
+            }
+        }
+        let first = fixture.makeModel()
+        #expect(edges(first) == [.bottom, edge, .bottom, edge])
+        first.moveControls(to: ControlStripPosition(edge: edge, fraction: 0.75), pose: upright.pose)
+        for model in [first, fixture.makeModel(), fixture.makeModel()] {
+            #expect(edges(model) == [edge, edge, edge, edge])
+            #expect(model.uiState.toolbarPlaces[.upright]?.position?.fraction == 0.75 && model.uiState.toolbarPlaces[.sideways]?.position?.fraction == 0.25)
+            model.setInputMode(.trackpad)
+        }
     }
 
     @Test func muteIsRemembered() throws {

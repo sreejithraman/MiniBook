@@ -142,6 +142,107 @@ import Testing
         #expect(model.uiState.keyboardHeight(in: phone) == 0)
     }
 
+    /// Low enough for the keyboard to be there.
+    @MainActor private func isCovered(_ model: SessionModel, at time: TimeInterval) -> Bool { model.uiState.keyboardCover.refuses(100, in: wide, at: time) }
+
+    @MainActor private func usesChanged(_ model: SessionModel, at time: TimeInterval) { model.systemKeyboardUseChanged(in: wide, bottomInset: 20, at: time) }
+
+    @MainActor private func note(_ model: SessionModel, _ report: KeyboardReport, isAtRest: Bool = true, at time: TimeInterval) {
+        model.noteKeyboard(report, in: wide, isAtRest: isAtRest, at: time)
+    }
+
+    @MainActor private func modelWithKeyboard() throws -> SessionModel {
+        let model = try Fixture().makeModel()
+        model.setLargeScreen(.pad)
+        model.setKeyboardChoice(.system)
+        try #require(model.uiState.usesSystemKeyboard)
+        usesChanged(model, at: 1)
+        note(model, .up(311), isAtRest: false, at: 1.1)
+        note(model, .up(311), at: 1.5)
+        return model
+    }
+
+    @MainActor @Test func keyboardCoverageFollowsPresentation() throws {
+        let model = try Fixture().makeModel()
+        #expect(!isCovered(model, at: 1))
+        model.setLargeScreen(.pad)
+        model.setKeyboardChoice(.system)
+        usesChanged(model, at: 1)
+        #expect(isCovered(model, at: 1) && isCovered(model, at: 1.9) && !isCovered(model, at: 2), "it may never come")
+        #expect(model.uiState.keyboardCover.arrivedAt == nil)
+        note(model, .gone, at: 1.05)
+        #expect(isCovered(model, at: 1.1), "the last one's")
+        note(model, .up(311), isAtRest: false, at: 3)
+        #expect(isCovered(model, at: 60) && model.uiState.keyboardCover.arrivedAt == nil)
+        note(model, .up(311), at: 3.4)
+        #expect(isCovered(model, at: 60) && model.uiState.keyboardCover.arrivedAt == 3.4)
+        let cover = model.uiState.keyboardCover
+        #expect(!cover.refuses(312, in: wide, at: 60), "above it")
+        #expect(!cover.refuses(100, in: ViewSize(width: wide.height, height: wide.width), at: 60), "turned, with no word of it since")
+        note(model, .floating, at: 70)
+        #expect(isCovered(model, at: 69.9) && !isCovered(model, at: 70))
+    }
+
+    /// Whatever is chosen in its place, until it has gone or a second has passed without word of it.
+    @MainActor @Test(arguments: ["typing elsewhere", "taken away", "trackpad", "own keyboard", "hidden", "More", "hardware keyboard"])
+    func keyboardCoverageFollowsDismissal(how: String) throws {
+        for isTold in [true, false] {
+            let model = try modelWithKeyboard()
+            switch how {
+            case "typing elsewhere": model.noteKeyboardLeft(at: 10)
+            case "taken away": model.keyboardWentAway()
+            case "trackpad": model.setInputPanel(.trackpad)
+            case "own keyboard": model.setKeyboardChoice(.keyboard)
+            case "hidden": model.setInputPanel(.hidden)
+            case "More": model.uiState.isMoreOpen = true
+            default: model.uiState.hasHardwareKeyboard = true
+            }
+            if how != "typing elsewhere" {
+                try #require(!model.uiState.usesSystemKeyboard)
+                usesChanged(model, at: 10)
+            }
+            #expect(isCovered(model, at: 10.9) && !isCovered(model, at: 11))
+            // A second word of its leaving gives it no more time.
+            model.noteKeyboardLeft(at: 10.5)
+            #expect(!isCovered(model, at: 11))
+            guard isTold else { continue }
+            note(model, .gone, isAtRest: false, at: 10.1)
+            #expect(isCovered(model, at: 10.3))
+            note(model, .gone, at: 10.4)
+            #expect(isCovered(model, at: 10.39) && !isCovered(model, at: 10.4))
+        }
+    }
+
+    @MainActor @Test(arguments: [InputPanel.hidden, .trackpad, .systemKeyboard])
+    func keyboardCoverageIncludesThePasswordField(panel: InputPanel) throws {
+        let model = try Fixture().makeModel()
+        model.setLargeScreen(.pad)
+        model.setKeyboardChoice(.keyboard)
+        model.setInputPanel(panel)
+        try #require(!model.uiState.usesSystemKeyboard)
+        model.uiState.isPasswordEntryPresented = true
+        usesChanged(model, at: 1)
+        #expect(isCovered(model, at: 1.5))
+        // The desktop gives up the typing for it.
+        model.noteKeyboardLeft(at: 1.1)
+        note(model, .up(311), at: 1.5)
+        #expect(isCovered(model, at: 60))
+        model.uiState.isPasswordEntryPresented = false
+        usesChanged(model, at: 60)
+        #expect(isCovered(model, at: 60.5) && !isCovered(model, at: 61))
+    }
+
+    /// A field in a sheet.
+    @MainActor @Test func coverageIgnoresOtherKeyboards() throws {
+        let model = try Fixture().makeModel()
+        note(model, .up(311), at: 1)
+        #expect(isCovered(model, at: 1.5) && !isCovered(model, at: 2))
+        note(model, .gone, isAtRest: false, at: 10)
+        #expect(isCovered(model, at: 10.2))
+        note(model, .gone, at: 10.4)
+        #expect(!isCovered(model, at: 10.4))
+    }
+
     /// As iOS 27 reported them while an iPhone 17 Pro turned upright again. The keyboard stayed, and no more came.
     @Test func aTurningPhoneIsNotTakenForOneWithoutAKeyboard() {
         let upright = ViewSize(width: 402, height: 874), side = ViewSize(width: 874, height: 402)

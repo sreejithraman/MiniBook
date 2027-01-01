@@ -273,7 +273,10 @@ extension XCUIApplication {
         }
         let panel: Panel
         switch title {
-        case "System Keyboard": panel = .keyboard
+        case "System Keyboard":
+            // Where MiniBook's own keyboard is the usual one, iOS's is in the button's menu.
+            if chooseKeyboard("iOS Keyboard") { look = lookAtToolbar() }
+            panel = .keyboard
         case "Trackpad": panel = .trackpad
         case "Desktop": panel = .desktop
         default: return XCTFail("Unknown panel \(title)", file: file, line: line)
@@ -281,6 +284,25 @@ extension XCUIApplication {
         if !look.isOpen(panel) { press(panel, file: file, line: line) }
         XCTAssertTrue(wait(5) { self.isOpen(panel) }, "\(title) did not open", file: file, line: line)
         if panel == .trackpad { element("deck-trackpad").waitToExist(file: file, line: line) }
+    }
+
+    /// Holds the keyboard's button for its menu, on a screen with room for MiniBook's own keyboard. False on any other.
+    @discardableResult
+    func chooseKeyboard(_ title: String, file: StaticString = #filePath, line: UInt = #line) -> Bool {
+        let look = lookAtToolbar()
+        guard !look.isLaptopRow, look.has("show-mac-keyboard") || UIDevice.current.userInterfaceIdiom == .pad && look.has("show-system-keyboard") else { return false }
+        buttons[look.has("show-mac-keyboard") ? "show-mac-keyboard" : "show-system-keyboard"].press(forDuration: 1)
+        let choice = buttons[title].waitToExist(file: file, line: line)
+        choice.tap()
+        XCTAssertTrue(choice.waitForNonExistence(timeout: 5), file: file, line: line)
+        return true
+    }
+
+    /// The tip about the handle comes before any other of the toolbar's.
+    func closeHandleTip() {
+        guard staticTexts["Tap to shrink. Hold to move."].waitForExistence(timeout: 5) else { return }
+        element("TipView").buttons["Close"].tap()
+        _ = staticTexts["Tap to shrink. Hold to move."].waitForNonExistence(timeout: 5)
     }
 
     func wait(_ timeout: TimeInterval, until isTrue: () -> Bool) -> Bool {

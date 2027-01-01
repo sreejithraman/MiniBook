@@ -39,7 +39,7 @@ extension SessionModel {
         switch button {
         case .nothing: String(localized: "Nothing")
         case .page(.keyboard): String(localized: "Keyboard")
-        case .page(let page): page.title
+        case .page(let page): title(of: page)
         case .connection: SessionCommand.connection.title
         case .view: SessionCommand.view.moreTitle(on: commandContext.desktop)
         case .zoom: SessionCommand.zoom.title
@@ -58,8 +58,7 @@ private enum PreviewSurface {
     static let fill = Color(white: 0.17)
 
     static func handle(vertical: Bool = false) -> some View {
-        Capsule().fill(.white.opacity(0.85))
-            .frame(width: vertical ? 22 : 5, height: vertical ? 5 : 22)
+        HandleMark(vertical: vertical)
             .frame(width: vertical ? ToolbarPlan.button : ToolbarPlan.handle, height: vertical ? ToolbarPlan.handle : ToolbarPlan.button)
     }
 }
@@ -76,7 +75,9 @@ struct HandlePreview: View {
         }
         .padding(ToolbarPlan.padding / 2)
         .foregroundStyle(.white)
-        .background(PreviewSurface.fill, in: .capsule)
+        .background(alignment: .trailing) { HandleEnd(vertical: false) }
+        .background(PreviewSurface.fill)
+        .clipShape(.capsule)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(button == .nothing ? Text("Handle alone") : Text("Handle and \(session.title(of: button))"))
     }
@@ -196,12 +197,13 @@ private struct PlanPicture: View {
                 .clipped()
             }
             if !contents.isLaptopRow {
-                Color.clear.frame(width: ToolbarPlan.divider, height: ToolbarPlan.divider)
                 PreviewSurface.handle(vertical: vertical)
             }
         }
         .frame(width: vertical ? SessionLayout.thickness : length, height: vertical ? length : SessionLayout.thickness)
-        .background(PreviewSurface.fill, in: .capsule)
+        .background(alignment: vertical ? .bottom : .trailing) { if !contents.isLaptopRow { HandleEnd(vertical: vertical) } }
+        .background(PreviewSurface.fill)
+        .clipShape(.capsule)
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
         .accessibilityElement(children: .ignore)

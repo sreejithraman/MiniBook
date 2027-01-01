@@ -349,10 +349,10 @@ import Testing
         let fixture = try Fixture()
         fixture.makeModel().setInputPanel(.trackpad)
         let model = fixture.makeModel()
-        let isCollapsed = model.uiState.areControlsCollapsed, place = model.uiState.toolbarPlace, isFull = model.uiState.isFullScreen
+        let isCollapsed = model.uiState.areControlsCollapsed, place = model.uiState.toolbarPlaces, isFull = model.uiState.isFullScreen
         model.setInputContext(isBook: false, accessories: [.keyboard, .pointer])
         #expect(model.uiState.inputPanel == .hidden)
-        #expect(model.uiState.areControlsCollapsed == isCollapsed && model.uiState.toolbarPlace == place && model.uiState.isFullScreen == isFull)
+        #expect(model.uiState.areControlsCollapsed == isCollapsed && model.uiState.toolbarPlaces == place && model.uiState.isFullScreen == isFull)
         // One tap away, and remembered for both together only.
         model.toggleInputPanel()
         #expect(model.uiState.inputPanel == .trackpad)

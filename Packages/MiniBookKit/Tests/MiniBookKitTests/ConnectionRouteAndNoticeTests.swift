@@ -919,7 +919,9 @@ private extension SimulatedSession {
             #expect(model.controls.isMoreOpen)
             model.controls.closeMore()
         case "hover": model.pointerMoved(to: point)
-        case "Return": model.pressKey(.returnOrEnter)
+        case "Return":
+            try await waitUntil { !model.holdsKeysBack }
+            model.pressKey(.returnOrEnter)
         case "click": model.pointerButtons(.primary, at: point)
         default: break
         }

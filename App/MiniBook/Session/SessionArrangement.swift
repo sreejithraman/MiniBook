@@ -77,6 +77,8 @@ struct SessionArrangement<Stage: View, Deck: View>: View {
                         self.wait = nil
                     }
             }
+            // From right to left iOS gives the regions turned round, and the layout measures from the left.
+            .environment(\.layoutDirection, .leftToRight)
             .ignoresSafeArea()
         }
         .safeAreaPadding(.trailing, foldOverride == .open ? FoldContext.simulatedColumn : 0)

@@ -55,6 +55,10 @@ struct DeckTouchRecognizer: Sendable, Hashable {
     var acceptsKeys = true
     /// How far the trackpad has grown over the keys, from 0 (not at all) to 1 (it has them).
     private(set) var growth = 0.0
+    /// As the session has it.
+    var keysReturn = 0.0
+    /// Drawn as a modifier, and pressed as any other key: nothing is held with it.
+    var menuKey: KeyCode?
     /// The keys under a finger, to be drawn pressed: held, or waiting to see what the finger does.
     private(set) var pressedKeys: Set<String> = []
 
@@ -71,6 +75,8 @@ struct DeckTouchRecognizer: Sendable, Hashable {
         case trackpad
         /// On a key, or between keys (`nil`), and not yet known to be typing.
         case pending(MacKeyboardLayout.Key?)
+        /// On a key that it can't press.
+        case ignored
         case held(MacKeyboardLayout.Key)
     }
 
@@ -83,6 +89,8 @@ struct DeckTouchRecognizer: Sendable, Hashable {
         var order: Int
         /// Has gone further than a tap may.
         var hasTravelled = false
+        /// On a modifier that can be held and not tapped.
+        var isEarly = false
 
         var isPendingModifier: Bool {
             if case .pending(let key?) = role { DeckTouchRecognizer.isModifier(key) } else { false }
@@ -150,7 +158,8 @@ struct DeckTouchRecognizer: Sendable, Hashable {
     var nextDeadline: Double? {
         let holds = fingers.values.compactMap { finger -> Double? in
             guard case .pending(.some) = finger.role, !finger.hasTravelled else { return nil }
-            return finger.holdTime
+            let time = holdTime(of: finger)
+            return time.isFinite ? time : nil
         }
         return (holds + [modifierDeadline].compactMap(\.self)).min()
     }
@@ -168,7 +177,8 @@ struct DeckTouchRecognizer: Sendable, Hashable {
     ///   - hitTested: the touches came to the deck's view because it claimed each one where it
     ///     landed. Such a finger is the deck's even if the claim has lapsed since.
     mutating func admit(_ samples: [TouchSample], tapSlop: Double, hitTested: Bool) -> [Effect] {
-        var effects: [Effect] = []
+        // The timer may be late.
+        var effects = samples.map(\.timestamp).min().map { hold(due: fingers.values.filter(\.isEarly), at: $0) } ?? []
         var trackpad: [TouchSample] = []
         var moved: Set<Int> = []
         var slid = false
@@ -178,7 +188,7 @@ struct DeckTouchRecognizer: Sendable, Hashable {
                 let trackpadFinger = isTrackpad(sample.location) || (hitTested && claimedWhileGrown)
                 guard trackpadFinger || (acceptsKeys && keys.contains(sample.location)) || hitTested else { continue }
                 let role: Role = trackpadFinger ? .trackpad : .pending(acceptsKeys ? key(at: sample.location) : nil)
-                fingers[sample.id] = Finger(role: role, start: sample.location, last: sample.location, startTime: sample.timestamp, order: nextOrder)
+                fingers[sample.id] = landed(Finger(role: role, start: sample.location, last: sample.location, startTime: sample.timestamp, order: nextOrder), at: sample.timestamp)
                 nextOrder += 1
                 if role == .trackpad { trackpad.append(sample) }
             case .moved:
@@ -191,7 +201,7 @@ struct DeckTouchRecognizer: Sendable, Hashable {
                 case .trackpad:
                     if finger.hasTravelled { effects += holdModifiers(touchedBefore: finger.order, at: sample.timestamp) }
                     trackpad.append(sample)
-                case .pending:
+                case .pending where !finger.isEarly:
                     let distance = sample.location.distance(to: finger.start)
                     let quick = sample.timestamp - finger.startTime < Self.holdDelay
                     // Keys that lie on a trackpad, with no keyboard around them, are not typed on in haste.
@@ -207,7 +217,9 @@ struct DeckTouchRecognizer: Sendable, Hashable {
                     if sample.phase == .ended { effects += holdModifiers(touchedBefore: finger.order, at: sample.timestamp) }
                     trackpad.append(sample)
                 case .pending(let key?) where sample.phase == .ended:
-                    if Self.isModifier(key) {
+                    if finger.isEarly, !hasKeyToType(after: finger, at: sample.timestamp) {
+                        break
+                    } else if Self.isModifier(key) {
                         if !hasKeyToType(after: finger, at: sample.timestamp), sample.timestamp < finger.holdTime {
                             // Modifiers touched together are each tapped, so only keys, and what is
                             // held with them, go first.
@@ -233,7 +245,7 @@ struct DeckTouchRecognizer: Sendable, Hashable {
                     } else {
                         effects.append(.keyUp(key))
                     }
-                case .pending:
+                case .pending, .ignored:
                     break
                 }
             }
@@ -257,14 +269,18 @@ struct DeckTouchRecognizer: Sendable, Hashable {
 
     /// Holds the keys whose fingers have stayed put for ``holdDelay`` by `time`.
     mutating func advance(to time: Double) -> [Effect] {
-        let due = fingers.values.filter { finger in
-            guard case .pending(.some) = finger.role else { return false }
-            return !finger.hasTravelled && finger.holdTime <= time
-        }
-        var effects = due.map(\.order).max().map { sendKeys(touchedBefore: $0 + 1, at: time) } ?? []
+        var effects = hold(due: Array(fingers.values), at: time)
         effects += letGoOfModifiers(at: time)
         updateAppearance()
         return effects
+    }
+
+    private mutating func hold(due candidates: [Finger], at time: Double) -> [Effect] {
+        let due = candidates.filter { finger in
+            guard case .pending(.some) = finger.role else { return false }
+            return !finger.hasTravelled && holdTime(of: finger) <= time
+        }
+        return due.map(\.order).max().map { sendKeys(touchedBefore: $0 + 1, at: time) } ?? []
     }
 
     // MARK: The bar above the system keyboard
@@ -272,7 +288,7 @@ struct DeckTouchRecognizer: Sendable, Hashable {
     /// A finger went down on a key of the bar. It lifts, or is cancelled, through ``lift(finger:cancelled:at:)``.
     mutating func press(_ key: MacKeyboardLayout.Key, finger id: Int, at time: Double) {
         guard fingers[id] == nil else { return }
-        fingers[id] = Finger(role: .pending(key), start: .zero, last: .zero, startTime: time + Self.scrollDelay, order: nextOrder)
+        fingers[id] = landed(Finger(role: .pending(key), start: .zero, last: .zero, startTime: time + Self.scrollDelay, order: nextOrder), at: time)
         nextOrder += 1
         updateAppearance()
     }
@@ -281,9 +297,17 @@ struct DeckTouchRecognizer: Sendable, Hashable {
         admit([TouchSample(id: id, phase: cancelled ? .cancelled : .ended, location: .zero, timestamp: time)], tapSlop: 0, hitTested: false)
     }
 
+    /// What these fingers were on has gone. They let go of what they hold and come to nothing more.
+    mutating func cancel(_ ids: some Sequence<Int>, at time: Double) -> [Effect] {
+        let samples = ids.sorted().compactMap { id in
+            fingers[id].map { TouchSample(id: id, phase: .cancelled, location: $0.last, timestamp: time) }
+        }
+        return samples.isEmpty ? [] : admit(samples, tapSlop: 0, hitTested: false)
+    }
+
     /// The bar has gone, and with it the fingers on its keys.
     mutating func cancelBar(at time: Double) -> [Effect] {
-        fingers.keys.filter { $0 < 0 }.sorted().flatMap { lift(finger: $0, cancelled: true, at: time) }
+        cancel(fingers.keys.filter { $0 < 0 }, at: time)
     }
 
     /// The finger on one of the bar's keys, apart from those of the deck, which count up from 0.
@@ -325,6 +349,15 @@ struct DeckTouchRecognizer: Sendable, Hashable {
     }
 
     // MARK: Deciding
+
+    private func landed(_ finger: Finger, at time: Double) -> Finger {
+        guard case .pending(let key?) = finger.role, time < keysReturn else { return finger }
+        var finger = finger
+        if Self.isModifier(key), key.key != menuKey { finger.isEarly = true } else { finger.role = .ignored }
+        return finger
+    }
+
+    private func holdTime(of finger: Finger) -> Double { finger.isEarly ? keysReturn : finger.holdTime }
 
     private func isTrackpad(_ point: ViewPoint) -> Bool {
         !showsKeys || hasGrown || regions.contains { $0.contains(point) }
@@ -375,7 +408,7 @@ struct DeckTouchRecognizer: Sendable, Hashable {
     private mutating func sendKeys(touchedBefore order: Int, at time: Double) -> [Effect] {
         var effects: [Effect] = []
         for (id, finger) in fingers.sorted(by: { $0.value.order < $1.value.order }) where finger.order < order {
-            guard case .pending(let key?) = finger.role else { continue }
+            guard case .pending(let key?) = finger.role, !finger.isEarly || time >= keysReturn else { continue }
             if finger.hasTravelled, !Self.isModifier(key) {
                 guard finger.mayType(at: time), liftedModifiers.contains(where: { $0.span.contains(finger.order) }) else { continue }
                 fingers[id]?.role = .pending(nil)
@@ -401,7 +434,7 @@ struct DeckTouchRecognizer: Sendable, Hashable {
     private mutating func grow(at time: Double, into trackpad: inout [TouchSample]) {
         hasGrown = true
         for (id, finger) in fingers.sorted(by: { $0.key < $1.key }) {
-            guard case .pending = finger.role else { continue }
+            guard case .pending = finger.role, !finger.isEarly else { continue }
             fingers[id]?.role = .trackpad
             let stroke = keyUnit == 0 && finger.hasTravelled
             trackpad.append(TouchSample(id: id, phase: .began, location: stroke ? finger.start : finger.last, timestamp: time))
@@ -412,7 +445,8 @@ struct DeckTouchRecognizer: Sendable, Hashable {
     private mutating func updateAppearance() {
         pressedKeys = Set(fingers.values.compactMap { finger -> String? in
             switch finger.role {
-            case .pending(let key?), .held(let key): key.id
+            case .pending(let key?) where !finger.isEarly: key.id
+            case .held(let key): key.id
             default: nil
             }
         })

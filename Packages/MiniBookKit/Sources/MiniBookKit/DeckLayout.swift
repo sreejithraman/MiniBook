@@ -102,6 +102,30 @@ public struct DeckLayout: Sendable, Hashable {
         (keyFrames, keyUnit) = Self.frames(of: keyboard, in: keys)
     }
 
+    /// The keys of MiniBook's own keyboard, all of them whatever the height, and the trackpad the person chose with them.
+    /// - Parameter functionRow: Off where the row of workspaces has its place.
+    public init(keysIn size: ViewSize, trackpad: KeyboardTrackpad, functionRow: Bool, systemKeys: Set<MacSystemKey> = []) {
+        let whole = ViewRect(size: ViewSize(width: max(0, size.width), height: max(0, size.height)))
+        let keyboard = functionRow ? MacKeyboardLayout.ansi(systemKeys: systemKeys) : .ansiCompact
+        var keys = whole, regions: [ViewRect] = []
+        switch trackpad {
+        case .none: break
+        case .below:
+            keys.height = max(0, whole.height - Self.padBelowKeys)
+            regions = [ViewRect(x: 0, y: keys.height + 2 * Self.keySpacing, width: whole.width, height: max(0, whole.height - keys.height - 2 * Self.keySpacing))]
+        case .beside:
+            let row = (whole.height - Self.keySpacing * Double(keyboard.rows.count - 1)) / keyboard.unitHeight
+            let least = min(row, Self.maximumRowHeight) * Self.columnKeyRatio * keyboard.unitWidth - Self.keySpacing
+            keys.width = min(max(whole.width * 0.68, least), whole.width - Self.minimumColumn - 2 * Self.keySpacing).rounded()
+            let x = keys.width + 2 * Self.keySpacing
+            regions = [ViewRect(x: x, y: 0, width: whole.width - x, height: whole.height)]
+        }
+        self.keyboard = keyboard
+        self.keys = keys
+        trackpadRegions = regions
+        (keyFrames, keyUnit) = Self.frames(of: keyboard, in: keys)
+    }
+
     /// The map of workspaces in place of the keys, `mapHeight` tall, with the trackpad below it if that leaves room for one.
     public init(in size: ViewSize, mapHeight: Double) {
         let whole = ViewRect(size: ViewSize(width: max(0, size.width), height: max(0, size.height)))

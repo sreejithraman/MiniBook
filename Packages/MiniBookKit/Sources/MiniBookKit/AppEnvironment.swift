@@ -53,6 +53,10 @@ public struct LaunchOptions: Sendable, Hashable {
     /// `-MiniBookSharedName`: the first seeded computer has no typed name, and once it is connected another one
     /// calls itself the same, so that questions tell them apart by address (UI tests).
     public var sharesName = false
+    /// `-MiniBookPanelsCloseLate`: a keyboard or trackpad that is closed stays on the screen for 12 s, so that a
+    /// test can touch it meanwhile. Only with simulated computers.
+    public var closesPanelsLate = false
+    var panelClosingTime: Duration? { isSimulated && closesPanelsLate ? .seconds(12) : nil }
     /// `-MiniBookDiagnostics`: the remote display's accessibility value carries what tests read
     /// (zoom, display size, input received), also against a real computer, and the Apple back end
     /// prints its trace to the console. Implied by UI-test mode.
@@ -84,6 +88,7 @@ public struct LaunchOptions: Sendable, Hashable {
             case "-MiniBookHDRScreen": isHDRScreenOverride = true
             case "-MiniBookLongDictation": wantsLongDictation = true
             case "-MiniBookSharedName": sharesName = true
+            case "-MiniBookPanelsCloseLate": closesPanelsLate = true
             case "-MiniBookDiagnostics": wantsDiagnostics = true
             default: break
             }
@@ -164,6 +169,7 @@ public final class AppEnvironment {
             )
             dependencies.owner = owner
             dependencies.network = network
+            dependencies.panelClosingTime = options.panelClosingTime
             dependencies.recentStreams = recentStreams
             dependencies.recentSleeps = recentSleeps
             dependencies.recentDepartures = recentDepartures

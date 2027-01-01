@@ -79,9 +79,11 @@ public struct ToolbarContents: Sendable, Hashable {
     public var isTransferring: Bool
     /// The row at the top of the lower half of a Duo folded like a laptop has no handle.
     public var isLaptopRow: Bool
+    /// However short it gets, each panel keeps a button of its own: a screen with room for MiniBook's keyboard.
+    public var keepsPanels: Bool
 
     public init(panelCount: Int = 3, keyCount: Int = 11, hasTouchMode: Bool = true, hasPaste: Bool = true, keptButton: ToolbarButton = .panels,
-                isTransferring: Bool = false, isLaptopRow: Bool = false) {
+                isTransferring: Bool = false, isLaptopRow: Bool = false, keepsPanels: Bool = false) {
         self.panelCount = panelCount
         self.keyCount = panelCount == 0 ? 0 : keyCount
         self.hasTouchMode = hasTouchMode
@@ -89,7 +91,11 @@ public struct ToolbarContents: Sendable, Hashable {
         self.keptButton = panelCount == 0 ? .nothing : keptButton
         self.isTransferring = isTransferring
         self.isLaptopRow = isLaptopRow
+        self.keepsPanels = keepsPanels
     }
+
+    /// The laptop's row keeps a button for each: its list would lie over the fold.
+    fileprivate var foldsPanels: Bool { !keepsPanels && !isLaptopRow }
 
     /// The toolbar shrunk to its handle and what the person keeps beside it.
     public var pillLength: CGFloat {
@@ -127,7 +133,8 @@ public struct ToolbarPlan: Sendable, Hashable {
 
     public static let button: CGFloat = 44
     public static let divider: CGFloat = 11
-    public static let handle: CGFloat = 30
+    /// It has an end of the toolbar to itself, without a divider. The padding there is its own too.
+    public static let handle: CGFloat = 42
     /// At both ends together.
     public static let padding: CGFloat = 8
 
@@ -146,8 +153,7 @@ public struct ToolbarPlan: Sendable, Hashable {
         fewerActions.showsTouchMode = false
         fewerActions.showsZoom = false
         var foldedPanels = fewerActions
-        // The laptop's row keeps a button for each: its list would lie over the fold.
-        if hasPanels, !contents.isLaptopRow { foldedPanels.panels = .folded }
+        if hasPanels, contents.foldsPanels { foldedPanels.panels = .folded }
         // Four and a half: the fifth is seen to go on, and an open Duo on its side has a button for each panel.
         for (plan, least) in [(everything, 6), (fewerActions, 4.5), (foldedPanels, 3)] as [(ToolbarPlan, CGFloat)] {
             guard let fitted = plan.with(least: least, in: length, contents: contents) else { continue }
@@ -160,7 +166,7 @@ public struct ToolbarPlan: Sendable, Hashable {
     }
 
     private static func shortest(for contents: ToolbarContents) -> ToolbarPlan {
-        ToolbarPlan(panels: contents.panelCount == 0 ? .absent : contents.isLaptopRow ? .shown : .folded, keys: contents.keyCount > 0 ? .folded : .absent,
+        ToolbarPlan(panels: contents.panelCount == 0 ? .absent : contents.foldsPanels ? .folded : .shown, keys: contents.keyCount > 0 ? .folded : .absent,
                     showsTouchMode: false, showsZoom: false, showsPaste: false)
     }
 
@@ -175,7 +181,7 @@ public struct ToolbarPlan: Sendable, Hashable {
 
     /// Beside a keyboard that has the keys in a row of their own above it.
     static func withoutKeys(_ length: CGFloat, contents: ToolbarContents) -> ToolbarPlan {
-        var plan = ToolbarPlan(panels: contents.panelCount > 0 ? .folded : .absent, keys: .absent, showsTouchMode: false, showsZoom: false,
+        var plan = ToolbarPlan(panels: contents.panelCount == 0 ? .absent : contents.foldsPanels ? .folded : .shown, keys: .absent, showsTouchMode: false, showsZoom: false,
                                showsPaste: contents.hasPaste)
         if plan.length(of: contents) > length { plan.showsPaste = false }
         return plan
@@ -203,8 +209,8 @@ public struct ToolbarPlan: Sendable, Hashable {
         case .folded: Self.button
         case .absent: 0
         }
-        let sections = 1 + [panels != .absent, keys != .absent, !contents.isLaptopRow].count { $0 }
-        return CGFloat(panelCount(of: contents) + actionCount) * Self.button + keysLength + CGFloat(sections - 1) * Self.divider
+        let dividers = [panels != .absent, keys != .absent].count { $0 }
+        return CGFloat(panelCount(of: contents) + actionCount) * Self.button + keysLength + CGFloat(dividers) * Self.divider
             + (contents.isLaptopRow ? 0 : Self.handle) + Self.padding
     }
 }
