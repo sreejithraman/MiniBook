@@ -34,6 +34,7 @@ public final class SimulatedSession: RemoteSession {
     public var capabilities: SessionCapabilities { core.shared.withLock { $0.capabilities } }
     public var isRemoteScreenLocked: Bool { core.scenario.isScreenLocked }
     public var isTakingInput: Bool { core.shared.withLock { $0.isTakingInput } }
+    public var inputInterruptions: Int { core.shared.withLock { $0.inputInterruptions } }
     public var input: any InputSink { core }
 
     public func events() -> AsyncStream<SessionEvent> { core.events.subscribe() }
@@ -95,8 +96,19 @@ public final class SimulatedSession: RemoteSession {
     }
 
     /// Whether the remote machine takes input, as while its displays wake. All of it still counts as received.
-    public func simulateTakingInput(_ isTaking: Bool) {
-        core.shared.withLock { $0.isTakingInput = isTaking }
+    public func simulateTakingInput(_ isTaking: Bool, byChangingControl: Bool = false) {
+        let interrupted = core.shared.withLock { shared in
+            let stopped = (byChangingControl ? shared.capabilities.control.isAvailable : shared.isTakingInput) && !isTaking
+            if byChangingControl {
+                shared.capabilities.control = isTaking ? .available(SimulatedControl(core: core)) : .unavailable(.notPermitted)
+            } else {
+                shared.isTakingInput = isTaking
+            }
+            if stopped { shared.inputInterruptions += 1 }
+            return stopped
+        }
+        if interrupted { simulateNotice(.inputInterrupted) }
+        if byChangingControl { core.events.send(.capabilitiesChanged(capabilities)) }
     }
 
     /// What the simulated machine saw of drags of files.
@@ -176,6 +188,7 @@ final class SimulatedSessionCore: Sendable, InputSink {
         var pendingInput: [InputEvent] = []
         var receivedInput: [InputEvent] = []
         var isTakingInput = true
+        var inputInterruptions = 0
         var performedActions: [RemoteAction] = []
         var requestedDisplays: [[VirtualDisplayRequest]] = []
         var refusesNextDisplayChange = false

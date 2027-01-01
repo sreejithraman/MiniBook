@@ -147,18 +147,65 @@ struct PasswordWait: View {
     }
 }
 
-/// Once a password has been typed for the person: sending it is still theirs to do.
-struct PasswordTyped: View {
+struct PasswordReturnButton: View {
+    let session: SessionModel
+    let button: PasswordReturn
+    private let title = SessionCommand.key(.returnOrEnter).title
+
     var body: some View {
-        Label("Press Return to send the password.", systemImage: "return")
+        Label(title, systemImage: "return")
             .font(.subheadline.weight(.semibold))
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
             .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .glassEffect(.regular, in: .capsule)
-            .environment(\.colorScheme, .dark)
-            .allowsHitTesting(false)
-            // The stage says it aloud.
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("password-typed")
+            .padding(.vertical, 8)
+            .frame(minHeight: 44)
+            .glassEffect(.regular.interactive(), in: .capsule)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility3)
+            .accessibilityHidden(true)
+            .keepsItsTouches()
+            .overlay {
+                ReturnKey(title: title) { session.pressPasswordReturn(button, beganAt: $0) }
+                    .id(button)
+            }
+            .accessibilityElement(children: .contain)
+    }
+}
+
+private struct ReturnKey: UIViewRepresentable {
+    let title: String
+    let press: (Double?) -> Void
+
+    final class Key: UIButton {
+        private let appeared = ProcessInfo.processInfo.systemUptime
+        var beganAt: Double?
+
+        override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+            guard touch.timestamp >= appeared + PasswordReturn.minimumAge, super.beginTracking(touch, with: event) else { return false }
+            beganAt = touch.timestamp
+            return true
+        }
+
+        override func cancelTracking(with event: UIEvent?) {
+            beganAt = nil
+            super.cancelTracking(with: event)
+        }
+    }
+
+    func makeUIView(context: Context) -> Key {
+        let key = Key()
+        key.accessibilityIdentifier = "password-return"
+        key.accessibilityLabel = title
+        key.addAction(UIAction { [weak key] _ in
+            press(key?.beganAt)
+            key?.beganAt = nil
+        }, for: .primaryActionTriggered)
+        return key
+    }
+
+    func updateUIView(_ key: Key, context: Context) {}
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: Key, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions()
     }
 }

@@ -495,6 +495,29 @@ import Testing
         while arrived.count == 0, ContinuousClock.now - start < .seconds(5) {}
     }
 
+    /// The app in front as the password was typed is the one that counts.
+    @Test func returnFollowsTheMacsLastAnswer() async throws {
+        let rig = try await rig(ssh: true), model = rig.model, mac = try #require(rig.mac)
+        defer { model.disconnect() }
+        model.setInputPanel(.trackpad)
+        model.setReturnAccessibility(voiceOver: true, switchControl: false)
+        model.macDesk.beginWatching()
+        try await waitUntil { model.macDesk.state?.frontApp == "com.apple.Safari" }
+        model.macDesk.endWatching()
+        mac.change { $0.front = "com.apple.mail" }
+        try await open(rig)
+        try await submitted(rig)
+        let button = try #require(model.passwordReturn)
+        model.macDesk.beginWatching()
+        defer { model.macDesk.endWatching() }
+        try await waitUntil { model.macDesk.state?.frontApp == "com.apple.mail" }
+        #expect(model.passwordReturn == button)
+        mac.change { $0.front = "com.apple.Safari" }
+        _ = await model.macDesk.look()
+        try await waitUntil { model.uiState.passwordReturn == nil }
+        #expect(rig.typed == "another" && rig.returns == 0)
+    }
+
     /// The event is collected but not handled yet.
     @Test(arguments: [SessionNotice.remoteScreenLocked(true), .remoteSecureInput(true)], [false, true])
     func anEntryUsesCurrentState(notice: SessionNotice, ssh: Bool) async throws {

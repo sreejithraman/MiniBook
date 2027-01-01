@@ -280,8 +280,10 @@ public final class SessionModel: Identifiable {
             return app == last.app || app == nil && field != nil
         }
     }
-    /// Only a password delivered for what the remote machine is asking for needs the Return reminder.
-    public private(set) var isReturnAwaited = false
+    /// Only a password delivered for what the remote machine is asking for needs Return.
+    public private(set) var isReturnAwaited = false {
+        didSet { if !isReturnAwaited { uiState.endPasswordReturn() } }
+    }
     /// The check the device owner passes for protected secrets on this device; nil without one.
     private var ownerCheck: OwnerCheck?
     /// The remote screen has been black for a while, most likely asleep. ``wakeRemoteScreen()`` wakes it.
@@ -666,6 +668,8 @@ public final class SessionModel: Identifiable {
         macDesk.pressArrow = { [weak self] in _ = self?.send($0.shortcut) }
         desk.beforeWindowChange = { [weak self] in self?.canChangeWindows() == true }
         macDesk.beforeWindowChange = desk.beforeWindowChange
+        macDesk.onFocusChange = { [weak uiState] in uiState?.endPasswordReturn() }
+        fileDrags.onDrag = { [weak uiState] in uiState?.endPasswordReturn() }
         macDesk.areKeysHeldUp = { [weak self] in self?.isPasteOnItsWay ?? false }
         macDesk.onNoWay = { [weak self] in self?.explainSteps() }
         macDesk.onNotReached = { [weak self] in
@@ -683,6 +687,7 @@ public final class SessionModel: Identifiable {
         prompts.session = self
         prompts.isComputerSaved = computer.isDemo || dependencies.repository?.record(id: computer.id) != nil
         prompts.onPending = { [weak self] in
+            self?.uiState.endPasswordReturn()
             // A question takes the screen; words must not go on reaching the computer behind it.
             self?.cancelDictation()
             // Once the broker has finished putting the question.
@@ -1379,6 +1384,8 @@ public final class SessionModel: Identifiable {
             if capabilities.fileDrag.isAvailable != fileDrags.isAvailable {
                 fileDrags.connected(capabilities.fileDrag.value)
             }
+        case .notice(.inputInterrupted):
+            if uiState.passwordReturn?.inputInterruptions != session?.inputInterruptions { uiState.endPasswordReturn() }
         case .notice(.remoteScreenLocked(let locked)):
             // Locking is a new request, even with secure input on throughout: a password field
             // left filled when the Mac locked by itself.
@@ -2644,6 +2651,7 @@ public final class SessionModel: Identifiable {
     /// The app is active again: drawing resumes, and a pane that changed meanwhile is sized for.
     public func sceneDidBecomeActive() {
         isActive = true
+        showPasswordReturn()
         renderer.resumeDrawing()
         externalRenderer.resumeDrawing()
         if !isPictureInPictureActive { pictureInPictureFeed.rest() }
@@ -2660,6 +2668,7 @@ public final class SessionModel: Identifiable {
     }
 
     public func sceneDidEnterBackground() {
+        uiState.endPasswordReturn()
         isInBackground = true
         // By the time the copy is there, something else may be in front.
         if isReadingClipboard { leaveTextField() }
@@ -3301,6 +3310,7 @@ public final class SessionModel: Identifiable {
     public func setFilesPresented(_ presented: Bool) {
         guard !presented || uiState.presentedTool == nil && windowSetup == nil else { return }
         if presented {
+            uiState.endPasswordReturn()
             cancelDictation()
         }
         uiState.isFilesPresented = presented
@@ -3364,7 +3374,7 @@ public final class SessionModel: Identifiable {
     }
 
     /// How long keys may still be on their way that were meant for the password field, in seconds.
-    static let keysOnTheirWay = 0.5
+    nonisolated static let keysOnTheirWay = 0.5
 
     /// Keys are the password field's or a question's, or may still be meant for it.
     public var holdsKeysBack: Bool { uiState.keepsKeysHere || dependencies.clock.uptime < keysReturn }
@@ -4691,6 +4701,7 @@ public final class SessionModel: Identifiable {
 
     /// A new field cannot receive an unfinished word or an edit meant for the previous one.
     private func leaveTextField() {
+        uiState.endPasswordReturn()
         inputRevision += 1
         _ = takeMarkedText?()
         guard isPasteOnItsWay else { return }
@@ -5017,6 +5028,7 @@ public final class SessionModel: Identifiable {
     /// Something of this app takes the keyboard next, and with it the key-ups. What an input method was
     /// composing goes first, as when the keyboard leaves. Unused modifiers chosen on screen stay for the next key.
     func letGoOfHardwareKeys() {
+        uiState.endPasswordReturn()
         commitMarkedText()
         if isPasteOnItsWay {
             return afterPaste(registeringAction: false) { $0.sendKeyReleases($0.keyboard.releaseAll(from: .hardware)) }
@@ -5104,7 +5116,10 @@ public final class SessionModel: Identifiable {
 
     private func sendPassword(_ password: String, login: Bool) {
         letGoOfModifiers()
+        let interruptions = session?.inputInterruptions
+        let canOffer = canOfferReturn && passwordRequest != nil
         for event in translator.events(forInsertedText: password, modifiers: []) { deliver(event, isSecret: true) }
+        if canOffer, let interruptions { uiState.passwordReturn = PasswordReturn(inputInterruptions: interruptions) }
         inputTally.notePassword()
         if login { loginPasswordsTyped += 1 }
     }
@@ -5112,6 +5127,53 @@ public final class SessionModel: Identifiable {
     private func offerReturn(afterLogin login: Bool) {
         isReturnAwaited = passwordRequest != nil
         if isReturnAwaited && !login { loginPasswordsTyped += 1 }
+        showPasswordReturn()
+    }
+
+    private func showPasswordReturn() {
+        guard isReturnAwaited, var button = uiState.passwordReturn, !button.expires.isFinite else { return }
+        guard canOfferReturn, button.inputInterruptions == session?.inputInterruptions else { return uiState.endPasswordReturn() }
+        guard isActive else { return }
+        let clock = dependencies.clock
+        button.show(at: clock.uptime, keysReturn: keysReturn)
+        uiState.passwordReturn = button
+        Task { [weak self, button] in
+            try? await clock.sleep(for: .seconds(max(0, button.expires - clock.uptime)))
+            guard let self, uiState.passwordReturn == button, !keepsReturnAvailable else { return }
+            uiState.endPasswordReturn()
+        }
+    }
+
+    private var keepsReturnAvailable = false
+
+    public func setReturnAccessibility(voiceOver: Bool, switchControl: Bool) {
+        let keep = voiceOver || switchControl
+        guard keep != keepsReturnAvailable else { return }
+        if let button = uiState.passwordReturn, dependencies.clock.uptime >= button.expires { uiState.endPasswordReturn() }
+        keepsReturnAvailable = keep
+    }
+
+    private var canOfferReturn: Bool {
+        acceptsInput && session?.isTakingInput == true && session?.capabilities.control.unavailableReason != .notPermitted
+            && !isInBackground && !uiState.showsKeyboard
+            && !fileDrags.holdsRemotePointer && fileDrags.remoteDrag == nil
+            && !uiState.keepsKeysHere && !controls.hasFocus && !uiState.isFilesPresented && uiState.presentedTool == nil && prompts.pending == nil
+    }
+
+    public var passwordReturn: PasswordReturn? {
+        guard let button = uiState.passwordReturn, button.expires.isFinite, isReturnAwaited, isActive, canOfferReturn,
+              button.inputInterruptions == session?.inputInterruptions, keepsReturnAvailable || dependencies.clock.uptime < button.expires else { return nil }
+        return button
+    }
+
+    public func pressPasswordReturn(_ button: PasswordReturn, beganAt: Double? = nil) {
+        handleArrivedEvents()
+        guard uiState.passwordReturn == button else { return }
+        guard passwordReturn == button else { return uiState.endPasswordReturn() }
+        guard takesKeys, (beganAt ?? dependencies.clock.uptime) >= button.ready else { return }
+        settleTouches()
+        guard passwordReturn == button else { return }
+        run(.key(.returnOrEnter))
     }
 
     /// The remote machine is asking for a password and the session has the computer's own to type:
@@ -5523,7 +5585,8 @@ public final class SessionModel: Identifiable {
         loginPasswordTurn = turn
         isWaitingToTypePassword = true
         let asked = dependencies.clock.uptime
-        let lock = await lockNow(as: user, onHyprland: onHyprland)
+        let pending = uiState.passwordReturn
+        let lock = await lockNow(as: user, onHyprland: onHyprland, pending: pending)
         handleArrivedEvents()
         // It says how things were when it was given. One that comes late still tells whether to ask for Return.
         let isRecent = dependencies.clock.uptime - asked <= Self.returnPatience
@@ -5535,9 +5598,11 @@ public final class SessionModel: Identifiable {
             loginPasswordsTyped += 1
             // Nor is it asked for where the password would now be sent to something else.
             let isGone = lock == .unlocked || lock == .field || lock == .elsewhere
+            if (isGone || isCalledOff || lock == .locked), pending == uiState.passwordReturn { uiState.endPasswordReturn() }
             if !isGone, !isCalledOff || isInBackground { offerReturn(afterLogin: true) }
             return
         }
+        uiState.endPasswordReturn()
         for event in translator.stroke(.returnOrEnter, modifiers: []) { deliver(event, isByPerson: false) }
         (mayFieldHoldText, lastTyped) = (false, nil)
         loginPasswordsTyped += 1
@@ -5556,12 +5621,13 @@ public final class SessionModel: Identifiable {
 
     /// What the computer says now of `user`'s lock screen, where nothing else could be meant. `nil` without a clear
     /// answer.
-    private func lockNow(as user: String, onHyprland: Bool) async -> ScreenLock? {
+    private func lockNow(as user: String, onHyprland: Bool, pending: PasswordReturn? = nil) async -> ScreenLock? {
         guard onHyprland else {
             return canAskWhetherLocked ? await macDesk.screenLock(for: user, byAccountName: true, within: Self.lockPatience) : nil
         }
         guard canAskHyprland else { return nil }
         let lock = await desk.lock(thoroughly: true, within: HyprlandDesk.lockPatience)
+        if let lock, lock.user != user, let pending, pending == uiState.passwordReturn { uiState.endPasswordReturn() }
         guard let lock, lock.user == user, lock.screen != .asking || lock.tellsOfChecks else { return nil }
         return lock.screen
     }
@@ -5672,6 +5738,7 @@ public final class SessionModel: Identifiable {
         if lock?.screen != .asking || lock?.user != lockedUser { otherLockAnswers += 1 }
         if let lock { noteLock(lock.screen.isLocked) }
         let user = lock?.screen.isLocked == true ? lock?.user : nil
+        if user != lockedUser || lock?.screen == .locked { uiState.endPasswordReturn() }
         lockedUser = user
         if isLockedAtItsScreen != (user != nil) { isLockedAtItsScreen = user != nil }
         // Without a clear answer the offer goes, but a password already typed isn't asked for again.
@@ -6080,6 +6147,7 @@ public final class SessionModel: Identifiable {
         if uiState.asksBeforeLoginPassword, event.actsOnRemote(on: desktopKind) { return }
         // While a file drag holds a remote button, even a move from here would release it.
         if case .pointer = event, fileDrags.holdsRemotePointer { return }
+        if isByPerson, case .scroll = event { uiState.endPasswordReturn() }
         // On Hyprland even pointing at another window can give it the focus.
         let acts = isByPerson && event.actsOnRemote(on: desktopKind)
         if acts {
@@ -6141,6 +6209,7 @@ public final class SessionModel: Identifiable {
             if loginPasswordTurn?.source != .loginPassword, !isPasteOnItsWay, session?.input.hasHeldInput == false, !commitMarkedText() {
                 cancelLoginPassword()
                 dismissWaitingForText()
+                uiState.endPasswordReturn()
                 inputRevision += 1
                 return true
             }
@@ -6164,6 +6233,7 @@ public final class SessionModel: Identifiable {
     }
 
     private func noteAction() {
+        uiState.endPasswordReturn()
         // The document already moved when the action was reserved. A newer word can be marked now.
         if deliveringPaste {
             pasteDelivery = .input
@@ -6248,6 +6318,7 @@ public final class SessionModel: Identifiable {
     }
 
     private func releaseAllInput(notifyingRemote: Bool) {
+        uiState.endPasswordReturn()
         finishShortcut(notifyingRemote: notifyingRemote)
         // A drag of this device's files over the picture holds the remote button too.
         fileDrags.dragExited()

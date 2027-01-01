@@ -44,6 +44,7 @@ public enum SessionNotice: Sendable, Hashable {
     case remoteScreenLocked(Bool)
     /// A secure text field has focus on the remote machine; pasting may be blocked.
     case remoteSecureInput(Bool)
+    case inputInterrupted
     case bell
     case message(String)
 }
@@ -131,6 +132,8 @@ public protocol RemoteSession: AnyObject, Sendable {
     /// Whether what is typed now reaches the remote machine. A Mac throws input away for a while after a
     /// session connects and while its displays wake, which the first input makes them do.
     var isTakingInput: Bool { get }
+    /// How many times the remote machine has stopped taking input during this connection.
+    var inputInterruptions: Int { get }
 
     /// State, layout, capability and notice changes. Every call returns an independent stream that
     /// ends after the terminal `stateChanged(.disconnected)`.
@@ -158,6 +161,7 @@ public protocol RemoteSession: AnyObject, Sendable {
 extension RemoteSession {
     public var isRemoteScreenLocked: Bool { false }
     public var isTakingInput: Bool { true }
+    public var inputInterruptions: Int { 0 }
 }
 
 /// What the user asked for when connecting.

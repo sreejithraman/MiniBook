@@ -19,10 +19,11 @@ struct RemoteDisplayStage: View {
     @Environment(\.launchOptions) private var launchOptions
     @Environment(\.foldContext) private var fold
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var savesPower = ProcessInfo.processInfo.isLowPowerModeEnabled
-    /// A password has just been typed for the person, who has yet to press Return.
-    @State private var passwordAwaitingReturn: Int?
+    @State private var returnFrame: CGRect?
 
     /// A notice or offer slides in from its edge, or with Reduce Motion fades in where it stays.
     private func arrival(from edge: Edge) -> AnyTransition {
@@ -53,7 +54,7 @@ struct RemoteDisplayStage: View {
     @ViewBuilder
     private func notices(_ banner: SessionBanner?) -> some View {
         let unlockOffer = session.unlockOffer
-        let awaitsReturn = passwordAwaitingReturn != nil && session.isReturnAwaited
+        let button = session.passwordReturn
         VStack(spacing: 8) {
             if session.fileDrags.remoteDrag == nil {
                 // Above any notice: it is what the person is doing now.
@@ -69,8 +70,11 @@ struct RemoteDisplayStage: View {
                         .transition(arrival(from: .top))
                 } else if session.isWaitingToTypePassword {
                     PasswordWait(isMac: !session.callsCommandSuper).layoutPriority(1).transition(.opacity)
-                } else if awaitsReturn {
-                    PasswordTyped().layoutPriority(1).transition(.opacity)
+                } else if let button {
+                    PasswordReturnButton(session: session, button: button).layoutPriority(1).transition(.opacity)
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("display-stage")) } action: {
+                            if session.passwordReturn == button { returnFrame = $0 }
+                        }
                 } else if let check = session.ownerCheckOffer {
                     OwnerCheckOffer(session: session, check: check).layoutPriority(1)
                         .transition(arrival(from: .top))
@@ -80,7 +84,7 @@ struct RemoteDisplayStage: View {
         .environment(\.colorScheme, .dark)
         .animation(arrivalAnimation, value: unlockOffer)
         .animation(arrivalAnimation, value: session.isWaitingToTypePassword)
-        .animation(arrivalAnimation, value: awaitsReturn)
+        .animation(arrivalAnimation, value: button)
         .animation(arrivalAnimation, value: session.ownerCheckOffer)
     }
 
@@ -208,21 +212,37 @@ struct RemoteDisplayStage: View {
                 .animation(arrivalAnimation, value: startup)
                 .animation(arrivalAnimation, value: banner?.id)
             }
+            .coordinateSpace(name: "display-stage")
+            .overlay {
+                if let frame = returnFrame, session.passwordReturn == nil {
+                    Color.clear.contentShape(.rect).onTapGesture {}
+                        .frame(width: frame.width, height: frame.height)
+                        .position(x: frame.midX, y: frame.midY)
+                        .accessibilityHidden(true)
+                        .transition(.identity)
+                        .task {
+                            try? await Task.sleep(for: LastTouch.returnTime)
+                            if !Task.isCancelled { returnFrame = nil }
+                        }
+                }
+            }
+            .onChange(of: size) {
+                if session.passwordReturn == nil { returnFrame = nil }
+            }
+            .onChange(of: voiceOver || switchControl, initial: true) {
+                session.setReturnAccessibility(voiceOver: voiceOver, switchControl: switchControl)
+            }
             .onChange(of: session.banner?.id, initial: true) {
                 guard let words = session.takeBannerAnnouncement() else { return }
                 var text = AttributedString(words)
                 text.accessibilitySpeechAnnouncementPriority = .high
                 AccessibilityNotification.Announcement(text).post()
             }
-            .onChange(of: session.loginPasswordsTyped) { _, count in
-                guard session.isReturnAwaited else { return }
-                AccessibilityNotification.Announcement(String(localized: "Password typed. Press Return to send it.")).post()
-                passwordAwaitingReturn = count
+            .onChange(of: session.passwordReturn) { _, button in
+                if button != nil { AccessibilityNotification.Announcement(String(localized: "Password typed. Return button available.")).post() }
             }
-            .task(id: passwordAwaitingReturn) {
-                guard passwordAwaitingReturn != nil else { return }
-                try? await Task.sleep(for: .seconds(6))
-                if !Task.isCancelled { passwordAwaitingReturn = nil }
+            .onChange(of: session.loginPasswordsTyped) {
+                if session.isReturnAwaited, session.passwordReturn == nil { AccessibilityNotification.Announcement(String(localized: "Password typed.")).post() }
             }
             .playsConnectionFeedback(of: session)
             .onChange(of: barEdge != nil, initial: true) { _, isInColumn in session.controls.isTitleInColumn = isInColumn }

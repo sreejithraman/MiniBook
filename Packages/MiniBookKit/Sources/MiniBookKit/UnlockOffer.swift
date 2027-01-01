@@ -57,3 +57,17 @@ public struct UnlockOffer: Sendable, Hashable {
         return String(localized: "\(title) with \(ownerCheck.name)", bundle: #bundle)
     }
 }
+
+/// The Return button for one completed password entry.
+public struct PasswordReturn: Hashable, Sendable {
+    let id = UUID()
+    public static let minimumAge = SessionModel.keysOnTheirWay
+    let inputInterruptions: Int
+    var ready = Double.infinity
+    var expires = Double.infinity
+
+    mutating func show(at now: Double, keysReturn: Double) {
+        ready = max(now + Self.minimumAge, keysReturn)
+        expires = now + 6
+    }
+}

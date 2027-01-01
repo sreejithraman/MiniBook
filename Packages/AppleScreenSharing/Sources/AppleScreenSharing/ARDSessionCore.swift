@@ -226,6 +226,7 @@ final class ARDSessionCore: Sendable, InputSink {
         var inputLostUntil: ContinuousClock.Instant?
         /// Until when the Mac's displays may be waking, with their layout still to come.
         var displaysWakeUntil: ContinuousClock.Instant?
+        var inputInterruptions = 0
         var isTakingInput: Bool {
             let now = ContinuousClock.now
             return !areRemoteDisplaysAsleep && now >= inputOpensAt
@@ -685,11 +686,23 @@ final class ARDSessionCore: Sendable, InputSink {
         }
     }
 
+    func updateInputReadiness<Result: Sendable>(_ change: (inout Shared) -> Result) -> Result {
+        let (result, interrupted) = shared.withLock { state in
+            let wasReady = isMac && state.isTakingInput
+            let result = change(&state)
+            let stopped = wasReady && !state.isTakingInput
+            if stopped { state.inputInterruptions += 1 }
+            return (result, stopped)
+        }
+        if interrupted { events.send(.notice(.inputInterrupted)) }
+        return result
+    }
+
     /// Holds input around a display change until `instant`, replacing the hold of an earlier one.
     /// The hold after the login still applies on its own.
     func holdInputAfterDisplayChange(until instant: ContinuousClock.Instant) {
         guard timing.holdsInputAroundDisplayChanges else { return }
-        let flushNow: Bool = shared.withLock { shared in
+        let flushNow: Bool = updateInputReadiness { shared in
             shared.displayChangeHoldUntil = instant
             // The waiting flush was timed for the old hold; time it for this one.
             guard shared.inputFlush != nil else { return false }
@@ -1257,7 +1270,7 @@ final class ARDSessionCore: Sendable, InputSink {
     // MARK: Lifecycle
 
     func setSuspended(_ suspended: Bool) -> Bool {
-        let (changed, messages): (Bool, [Data]) = shared.withLock { shared in
+        let (changed, messages): (Bool, [Data]) = updateInputReadiness { shared in
             guard !shared.state.isDisconnected, shared.isSuspended != suspended else { return (false, []) }
             // Nothing may stay held on the Mac while the app cannot see it.
             let releases = suspended ? releaseEverything(&shared) : []
@@ -1345,6 +1358,7 @@ final class ARDSessionCore: Sendable, InputSink {
         let update: (capabilities: SessionCapabilities, release: [Data])? = shared.withLock { shared in
             guard !shared.state.isDisconnected, shared.isControlRefused == allowed else { return nil }
             shared.isControlRefused = !allowed
+            if !allowed { shared.inputInterruptions += 1 }
             shared.capabilities.control = allowed && serverInit.flags?.contains(.observeOnly) != true
                 ? .available(ARDControl(core: self))
                 : .unavailable(.notPermitted)
@@ -1356,6 +1370,7 @@ final class ARDSessionCore: Sendable, InputSink {
             return (shared.capabilities, release)
         }
         guard let update else { return }
+        if !allowed { events.send(.notice(.inputInterrupted)) }
         deliverInput(update.release)
         let capabilities = update.capabilities
         note(allowed ? "the Mac takes this viewer's input again" : "the Mac takes no input from this viewer")

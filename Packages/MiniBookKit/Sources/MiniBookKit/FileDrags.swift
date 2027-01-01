@@ -54,6 +54,7 @@ public final class FileDragModel {
     /// Where the drop well is, on the surface that shows it.
     private var dropWellFrame: ViewRect?
 
+    @ObservationIgnored var onDrag: (() -> Void)?
     @ObservationIgnored weak var host: (any FileDragHost)?
     @ObservationIgnored private let transfers: TransferQueue
     @ObservationIgnored private var drags: (any FileDragAndDrop)?
@@ -80,6 +81,7 @@ public final class FileDragModel {
         watcher = Task { [weak self] in
             for await drag in drags.remoteDrags() {
                 guard let self, !Task.isCancelled else { return }
+                if drag != nil { self.onDrag?() }
                 self.announced = drag
             }
         }
@@ -124,6 +126,7 @@ public final class FileDragModel {
         } else {
             do {
                 outgoing = try drags.beginDrag(names: names, at: place.position, on: place.display)
+                onDrag?()
             } catch {
                 // The drop before this one is still being answered. Tried again as the drag moves.
                 return .forbidden

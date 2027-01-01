@@ -414,6 +414,7 @@ public final class SessionUIState {
     public internal(set) var inputPanel: InputPanel {
         didSet {
             guard inputPanel != oldValue else { return }
+            if showsKeyboard { endPasswordReturn() }
             if !isApplyingPanel {
                 isOpeningUndecided = false
                 if !isDeckDocked { panelStore.remember(inputPanel, in: panelContext) }
@@ -460,6 +461,7 @@ public final class SessionUIState {
     /// Reported by the view layer; it is a fact about the device's pose, not a user choice.
     public internal(set) var isDeckDocked = false {
         didSet {
+            if showsKeyboard { endPasswordReturn() }
             // Turned from a book straight into a laptop, the panel to come back to is not the book's.
             guard isDeckDocked, !oldValue, panelContext == .book else { return }
             applyPanel { inputPanel = standardPanel }
@@ -586,6 +588,12 @@ public final class SessionUIState {
 
     /// Fit & Hide Controls can dismiss a keyboard, but leaves a docked pane or a password in progress alone.
     public var canShowDesktopOnly: Bool { !isDeckDocked && !isPasswordEntryPresented }
+
+    var showsKeyboard: Bool { isKeyboardRequested || deckSurface == .keyboard }
+    var passwordReturn: PasswordReturn?
+    func endPasswordReturn() {
+        if passwordReturn != nil { passwordReturn = nil }
+    }
 
     /// Whether the system keyboard should be up. Never while the deck has a pane of its own.
     public var isKeyboardRequested: Bool { !isDeckDocked && !hasOwnKeyboard && inputPanel == .systemKeyboard && !isMoreOpen }

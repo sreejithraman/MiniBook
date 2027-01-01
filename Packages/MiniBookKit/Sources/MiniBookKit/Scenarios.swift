@@ -120,7 +120,7 @@ public enum ScenarioCatalog {
         "remote-closed", "files-send-only", "file-drag", "remote-drag", "omarchy", "omarchy-crowded", "omarchy-hidden", "omarchy-new", "omarchy-no-ssh", "omarchy-asleep", "omarchy-theme",
         "omarchy-ten", "omarchy-locked", "showcase", "saved-nearby",
         "mac-apps", "mac-spaces-one", "mac-spaces-eight", "mac-spaces-displays", "mac-spaces-backup", "mac-spaces-off", "mac-accent",
-        "locked", "locked-asleep", "locked-apps", "password-field", "password-field-only", "password-field-closes", "password-field-drops",
+        "locked", "locked-asleep", "locked-apps", "password-field", "password-field-notice", "password-field-only", "password-field-closes", "password-field-drops",
     ]
 
     /// A screen-sized desktop that fills quickly and animates gently.
@@ -454,7 +454,7 @@ public enum ScenarioCatalog {
             setup.mac = mac
             setup.lockScreen = ScriptedLockScreen(password: scenario.account?.password ?? "", mac: mac)
             return setup
-        case "password-field", "password-field-only", "password-field-closes", "password-field-drops":
+        case "password-field", "password-field-notice", "password-field-only", "password-field-closes", "password-field-drops":
             // An app's password field gets focus a moment after connecting, until Return. The Mac's own password
             // needs Face ID. With "password-field-only" there is none. The others are for typing on as the field closes or the
             // connection drops.

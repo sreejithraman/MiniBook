@@ -363,7 +363,7 @@ actor ARDEngine {
             // identity when the account may only observe, 9 on an update request when it may control.
             core.setRemoteControlAllowed(status == .controlAllowed)
         case .displaysAsleep, .displaysAwake:
-            core.shared.withLock {
+            core.updateInputReadiness {
                 $0.areRemoteDisplaysAsleep = status == .displaysAsleep
                 $0.displaysWakeUntil = status == .displaysAwake ? .now + core.timing.wakeLayoutLimit : nil
             }
@@ -546,7 +546,7 @@ actor ARDEngine {
         let previous = layout
         layout = newLayout
         let isVirtual = newLayout.flags.contains(.onVirtualDisplay)
-        core.shared.withLock {
+        core.updateInputReadiness {
             $0.isScreenLocked = newLayout.flags.contains(.lockScreen)
             $0.displaysWakeUntil = nil
             $0.inputLostUntil = .now + core.timing.inputLossAfterLayout
