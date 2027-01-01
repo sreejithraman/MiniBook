@@ -61,6 +61,205 @@ final class ToolbarTests: XCTestCase {
         app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
     }
 
+    /// Whether the last key in view is cut about in half, at the start and wherever a swipe ends.
+    @MainActor
+    func testTheLastKeyIsCutWhereThereAreMore() {
+        // More pins than the widest iPad has room for.
+        let pins = (4..<24).map { "\"recorded.option+command.\($0)\"" }.joined(separator: ", ")
+        let app = connect(extra: ["-toolbar.pinned.mac", "(\(pins))"])
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        let keys = app.element("toolbar-key-strip")
+        var tried = 0
+        for edge in [XCUIApplication.ScreenEdge.bottom, .left] {
+            app.moveToolbar(to: edge)
+            settle()
+            guard keys.exists else { continue }
+            tried += 1
+            let area = keys.frame, isAcross = area.width > area.height
+            /// How much of the key at the far edge is in view, from 0 to 1.
+            func shownOfTheLast() -> CGFloat? {
+                let far = isAcross ? area.maxX : area.maxY
+                return controls(of: keys).map(\.frame).compactMap { frame -> CGFloat? in
+                    let (start, end) = isAcross ? (frame.minX, frame.maxX) : (frame.minY, frame.maxY)
+                    XCTAssertGreaterThanOrEqual(min(frame.width, frame.height), 43.5, "\(edge) \(frame)")
+                    return start < far - 1 && end > far + 1 ? (far - start) / (end - start) : nil
+                }.first
+            }
+            for swipes in 0...2 {
+                if swipes > 0 {
+                    let before = controls(of: keys).map(\.frame)
+                    let middle = keys.coordinate(withNormalizedOffset: centre)
+                    middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(isAcross ? CGVector(dx: -57, dy: 0) : CGVector(dx: 0, dy: -57)), withVelocity: .slow, thenHoldForDuration: 0.2)
+                    settle()
+                    XCTAssertNotEqual(controls(of: keys).map(\.frame), before, "\(edge), \(swipes) swipes: the keys did not move")
+                }
+                guard let part = shownOfTheLast() else { XCTFail("\(edge), \(swipes) swipes: no key is cut"); continue }
+                XCTAssertEqual(part, 0.5, accuracy: 0.06, "\(edge), \(swipes) swipes")
+            }
+        }
+        XCTAssertGreaterThan(tried, 0, "no toolbar here has a row of keys")
+        app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
+    }
+
+    // MARK: Nudge
+
+    /// With the app's animations on. Out, back to where they were and no further, without a key, a click or another place for
+    /// the keyboard's focus, and not again.
+    @MainActor
+    func testANudgeTakesTheKeysTowardsTheStartAndBackOnce() throws {
+        for edge in ["bottom", "left"] {
+            let app = XCUIApplication()
+            let edges = ["upright", "sideways", "shutUpright", "shutSideways"].flatMap { ["-session.\($0).controlsEdge", edge, "-session.\($0).toolbarInColumn", "NO"] }
+            app.launchArguments = ["-MiniBookScenario", "hp", "-MiniBookDiagnostics", "-toolbar.nudges", "0"] + edges
+            app.launch()
+            let keys = app.element("toolbar-key-strip"), shift = app.element("toolbar-shift")
+            var isSeen = false
+            // It takes less than a second, which a slow simulator can miss.
+            for _ in 0..<3 where !isSeen {
+                app.buttons["computer-Studio Mac"].waitToExist().tap()
+                try XCTSkipUnless(keys.waitForExistence(timeout: 30), "This toolbar has one button for the keys")
+                // Both in one look, as the toolbar itself can still be on its way.
+                var looks: [(length: CGFloat, place: CGFloat)] = []
+                let end = Date.now.addingTimeInterval(8)
+                while Date.now < end {
+                    guard let row = try? keys.snapshot(), let key = row.descendant("toolbar-shift") else { continue }
+                    looks.append(edge == "bottom" ? (row.frame.width, key.frame.minX - row.frame.minX) : (row.frame.height, key.frame.minY - row.frame.minY))
+                }
+                // The toolbar of an iPhone Duo grows once the system has said what its camera covers, and then the keys rest a little
+                // closer together. A nudge waits for that.
+                let length = try XCTUnwrap(looks.last).length, way = looks.filter { abs($0.length - length) < 0.5 }.map(\.place)
+                let area = keys.frame, screen = app.windowFrame
+                XCTAssertTrue(edge == "bottom" ? area.width > area.height && area.midY > screen.midY : area.height > area.width && area.midX < screen.midX, "\(edge): \(area) in \(screen)")
+                let rest = try XCTUnwrap(way.last), far = try XCTUnwrap(way.min()), turn = try XCTUnwrap(way.firstIndex(of: far))
+                isSeen = far < rest - 8
+                XCTAssertEqual(try XCTUnwrap(way.max()), rest, accuracy: 0.5, "\(edge): they went past where they rest")
+                for (one, next) in zip(way[...turn], way[...turn].dropFirst()) { XCTAssertLessThanOrEqual(next, one + 0.5, "\(edge), out") }
+                for (one, next) in zip(way[turn...], way[turn...].dropFirst()) { XCTAssertGreaterThanOrEqual(next, one - 0.5, "\(edge), back") }
+                XCTAssertEqual(keys.value as? String, "1 nudges")
+                XCTAssertEqual(shift.value as? String, "Off")
+                XCTAssertTrue(app.waitForRemoteDisplay(containing: "has keyboard focus"))
+                app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
+                app.disconnectSession()
+            }
+            XCTAssertTrue(isSeen, "\(edge): the keys did not move")
+            app.terminate()
+        }
+    }
+
+    /// Full View covers the toolbar, and a nudge under it would be used up unseen.
+    @MainActor
+    func testANudgeWaitsUntilFullViewHasClosed() throws {
+        let app = XCUIApplication.minibook(nudgesToolbar: true, extra: ["-toolbar.nudges", "0"])
+        let size = app.windowFrame.size
+        try XCTSkipUnless(size.width < 492 && size.height > size.width, "only on an iPhone held upright")
+        let computer = app.buttons["computer-Studio Mac"], keys = app.element("toolbar-key-strip"), panels = app.buttons["panels"]
+        let full = app.buttons["full-page"], done = app.buttons["full-page-done"]
+        func place(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate { app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y)) }
+        // The first session is to learn where things are. A look for them takes longer than a nudge waits.
+        computer.waitToExist().tap()
+        app.buttons["more-menu"].waitToExist(30)
+        let button = place(panels.frame.midX, panels.frame.midY)
+        let apps = place(max(panels.frame.midX, 95), app.element("control-strip").frame.minY - 135)
+        app.press(.desktop)
+        XCTAssertTrue(full.waitToExist().wait(for: \.isHittable, toEqual: true, timeout: 5))
+        let fullView = place(full.frame.midX, full.frame.midY)
+        // One can still come first, on a slow simulator. A session in which it did says nothing.
+        for _ in 0..<4 {
+            app.disconnectSession()
+            computer.waitToExist().tap()
+            XCTAssertTrue(app.wait(40) {
+                button.press(forDuration: 0.6, thenDragTo: apps, withVelocity: .default, thenHoldForDuration: 0.2)
+                fullView.tap()
+                return done.exists
+            })
+            // Several times as long as a nudge waits.
+            Thread.sleep(forTimeInterval: 5)
+            done.tap()
+            XCTAssertTrue(keys.waitForExistence(timeout: 5))
+            guard keys.value as? String == "0 nudges" else { continue }
+            return XCTAssertTrue(keys.waitForValue(containing: "1 nudges", timeout: 10), "\(keys.value ?? "")")
+        }
+        XCTFail("it came in each session before Full View had closed")
+    }
+
+    /// The question before Login Password dims the toolbar and takes its touches.
+    @MainActor
+    func testANudgeWaitsUntilTheLoginPasswordQuestionIsAnswered() throws {
+        // A small toolbar has no keys to nudge. It grows under an open More, which no nudge comes under either, and the question
+        // comes from More. So none can be early.
+        let app = XCUIApplication.minibook(nudgesToolbar: true, extra: ["-toolbar.nudges", "0", "-session.controlsCollapsed", "YES", "-toolbar.kept.mac", "more"])
+        let computer = app.buttons["computer-Studio Mac"], keys = app.element("toolbar-key-strip")
+        let type = app.buttons["login-password-type"], cancel = app.buttons["login-password-cancel"]
+        let sessions = 4
+        for _ in 1...sessions {
+            computer.waitToExist().tap()
+            app.buttons["expand-controls"].waitToExist(30)
+            XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+            app.openMoreRows()
+            app.buttons["expand-controls"].tap()
+            app.buttons["collapse-controls"].waitToExist()
+            try XCTSkipUnless(keys.waitForExistence(timeout: 5), "This toolbar has one button for the keys")
+            app.tapMoreRow(app.buttons["paste-password-menu"])
+            let login = app.pasteItem(.login).waitToExist()
+            XCTAssertEqual(keys.value as? String, "0 nudges", "under More")
+            login.tap()
+            type.waitToExist()
+            // Several times as long as a nudge waits.
+            Thread.sleep(forTimeInterval: 5)
+            cancel.tap()
+            // At once: one may come soon after.
+            if keys.value as? String == "0 nudges" {
+                return XCTAssertTrue(keys.waitForValue(containing: "1 nudges", timeout: 10), "\(keys.value ?? "")")
+            }
+            app.disconnectSession()
+        }
+        XCTFail("In all \(sessions) sessions a nudge had been counted by the first look after Cancel. It came under the question, which is a fault, or a slow simulator looked too late.")
+    }
+
+    /// A second session has a nudge of its own only if the keys were not swiped: one alone is no swipe. A quick one
+    /// can be over within a frame, which iOS reports differently. About two in three are.
+    @MainActor
+    func testKeysThatWereSwipedAreNotNudgedInTheNextSession() throws {
+        let quick = XCUIGestureVelocity(6_000)
+        for swipe in [nil, .default, quick, quick, quick] as [XCUIGestureVelocity?] {
+            let app = XCUIApplication.minibook(nudgesToolbar: true), name = swipe.map { "\($0.rawValue)" } ?? "no swipe"
+            let computer = app.buttons["computer-Studio Mac"], keys = app.element("toolbar-key-strip"), first = app.element("toolbar-control")
+            func connect() {
+                computer.waitToExist().tap()
+                app.buttons["more-menu"].waitToExist(30)
+                XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+            }
+            connect()
+            try XCTSkipUnless(keys.exists, "This toolbar has one button for the keys")
+            // The keys take no swipe while a nudge moves them. It counts from the moment that they do.
+            XCTAssertTrue(keys.waitForValue(containing: "1 nudges", timeout: 15), "\(name): \(keys.value ?? "")")
+            let area = keys.frame
+            first.waitForFrame("back at the start of the row") { abs($0.minX - area.minX) < 0.4 && abs($0.minY - area.minY) < 0.4 }
+            if let swipe {
+                let start = first.frame
+                // Along the toolbar. A finger that goes across it lifts from the key it came down on, and presses that.
+                if area.width > area.height { keys.swipeLeft(velocity: swipe) } else { keys.swipeUp(velocity: swipe) }
+                settle()
+                let end = first.frame
+                XCTAssertGreaterThan(hypot(end.minX - start.minX, end.minY - start.minY), 10, "\(name): the keys did not move")
+                settle()
+                XCTAssertEqual(first.frame, end, "\(name): the keys are not at rest")
+            }
+            app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
+            app.disconnectSession()
+            connect()
+            if swipe == nil {
+                XCTAssertTrue(keys.waitForValue(containing: "1 nudges", timeout: 15), "\(name): \(keys.value ?? "")")
+            } else {
+                // Several times as long as a nudge waits.
+                Thread.sleep(forTimeInterval: 5)
+                XCTAssertEqual(keys.value as? String, "0 nudges", name)
+            }
+            app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
+            app.terminate()
+        }
+    }
+
     @MainActor
     func testTheDesktopsPageOpensFromTheToolbar() {
         for (scenario, panel) in [(nil, "mac-apps"), ("omarchy", "workspace-map"), ("vnc", "mac-apps")] {
@@ -476,5 +675,11 @@ final class ToolbarTests: XCTestCase {
         tip.buttons["Close"].tap()
         XCTAssertTrue(tip.waitForNonExistence(timeout: 5))
         app.expectRemoteDisplay(staysAt: " 0 clicks")
+    }
+}
+
+private extension XCUIElementSnapshot {
+    func descendant(_ identifier: String) -> (any XCUIElementSnapshot)? {
+        self.identifier == identifier ? self : children.lazy.compactMap { $0.descendant(identifier) }.first
     }
 }

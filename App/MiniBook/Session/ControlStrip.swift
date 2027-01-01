@@ -82,7 +82,7 @@ struct ControlStrip: View {
         ZStack {
             if isPickedUp || drag != nil { landings(of: drag) }
             if let keys = layout.keys, !layout.isCollapsed, drag == nil {
-                ToolbarKeys(session: session, vertical: false, length: keys.width - ToolbarPlan.padding, firstKey: $firstKey)
+                ToolbarKeys(session: session, vertical: false, length: keys.width - ToolbarPlan.padding, isMoving: isMoving, firstKey: $firstKey)
                     .padding(ToolbarPlan.padding / 2)
                     .toolbarGlass()
                     .environment(\.layoutDirection, layoutDirection)
@@ -246,7 +246,7 @@ struct ControlStrip: View {
     @ViewBuilder
     private func keys(_ plan: ToolbarPlan, vertical: Bool) -> some View {
         switch plan.keys {
-        case .shown: ToolbarKeys(session: session, vertical: vertical, length: plan.keysLength, firstKey: $firstKey)
+        case .shown: ToolbarKeys(session: session, vertical: vertical, length: plan.keysLength, isMoving: isMoving, firstKey: $firstKey)
         case .folded: PinnedKeysButton(session: session, commands: SessionCommandCatalog.toolbarKeys(in: session.commandContext).filter { $0 != .pinnedKeys })
         case .absent: EmptyView()
         }
@@ -1012,9 +1012,14 @@ struct ToolbarFill: View {
     /// Until it is turned off, not for the next key alone.
     var isStrong = true
 
+    @Environment(\.toolbarKey) private var key
+
     var body: some View {
-        Circle().fill(.white.opacity(isStrong ? 0.95 : 0.3)).padding(2)
-            .allowsHitTesting(false)
+        let fill = Color.white.opacity(isStrong ? 0.95 : 0.3)
+        Group {
+            if let key { ToolbarKeyShape(key: key, fill: fill) } else { Circle().fill(fill).padding(2) }
+        }
+        .allowsHitTesting(false)
     }
 
     static func symbol(isStrong: Bool) -> Color { isStrong ? .black.opacity(0.85) : .white }
@@ -1025,7 +1030,16 @@ extension View {
 
     /// Preserve the hit area of controls that move the strip when tapped.
     func controlStripTarget() -> some View {
-        frame(width: ToolbarPlan.button, height: ToolbarPlan.button).contentShape(.rect)
+        modifier(ControlStripTarget())
+    }
+}
+
+private struct ControlStripTarget: ViewModifier {
+    @Environment(\.toolbarKey) private var key
+
+    func body(content: Content) -> some View {
+        let size = key?.target ?? CGSize(width: ToolbarPlan.button, height: ToolbarPlan.button)
+        content.frame(width: size.width, height: size.height).contentShape(.rect)
     }
 }
 

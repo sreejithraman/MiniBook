@@ -47,6 +47,7 @@ public final class SessionControls {
     public var hasUnreviewedTransferFailure = false
 
     public var toolbar: Toolbar?
+    @ObservationIgnored var hadToolbarNudge = false
     /// Of the pane below the fold, folded like a laptop.
     public var deckHeight: CGFloat?
 

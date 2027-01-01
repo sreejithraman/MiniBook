@@ -12,6 +12,10 @@ made from the section for its version, so write entries as plain text for tester
 - When MiniBook types a password and leaves Return to you, a Return button appears if the keyboard is closed.
   It stays for six seconds, or longer with VoiceOver or Switch Control on. To try it, open the trackpad, select
   a password field on your Mac, tap Mac Password, then tap Return.
+- It's easier to see that the toolbar's keys can be swiped. Each key has a faint shape, and where there are more than fit,
+  the last one is cut in half. When there are more keys than fit, they slide a little and back once in up to three
+  sessions. Once you swipe them yourself, the hint stops. With Reduce Motion they stay still. To try it: open a computer,
+  wait a moment without touching the screen, then swipe the keys.
 - With TailRemote and Fit This Device, tapping a Space on another display now explains why you
   can’t see it and leaves that display alone when MiniBook can identify it. Connection details
   now say TailRemote.

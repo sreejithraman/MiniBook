@@ -42,7 +42,7 @@
   MiniBook's keyboard too. Where there's no room for a Mac's function keys as well, it has their place, with Escape at its start.
   It's above the iOS keyboard too, when you hold the device upright unless the desktop would become too low, and when you hold it sideways where there's room.
   On a Mac, turn on **Show Apps** first.
-- **Reach the keys you use most.** Swipe along the toolbar's keys. Control, Option, Shift and Command, or Ctrl, Alt,
+- **Reach the keys you use most.** Swipe along the toolbar's keys. A key cut in half at the end means there are more. Control, Option, Shift and Command, or Ctrl, Alt,
   Shift and Super for Omarchy, come first. Tap one and it goes with the next key, tap it twice to keep it on, or hold it while
   you tap other keys. Then come Escape, Tab, your pinned keys, arrows and shortcuts. The last button has F1 to F12,
   a Mac's brightness, Dictation and Do Not Disturb keys, and more keys. While the iOS keyboard is up and the toolbar beside the desktop is too short for them, the keys have

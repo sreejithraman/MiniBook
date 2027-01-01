@@ -12,49 +12,247 @@ struct ToolbarKeys: View {
     let session: SessionModel
     let vertical: Bool
     let length: CGFloat
+    /// The toolbar is on its way to another place.
+    var isMoving = false
     /// Outlasts the toolbar's changes of shape.
     @Binding var firstKey: SessionCommand?
-    @State private var hidden = Hidden()
+    @State private var hasMore = false
+    @State private var nudge = KeyNudge()
+    /// From the store that the app was started with, which the demo has too.
+    @AppStorage(ToolbarNudge.preferenceKey) private var nudgesGiven = 0
+    @Environment(\.launchOptions) private var launchOptions
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.foldContext.pose) private var pose
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverOn
+    @Environment(\.accessibilitySwitchControlEnabled) private var isSwitchControlOn
 
-    /// What is out of sight at each end.
-    private struct Hidden: Equatable {
-        var before = false
-        var after = false
+    /// Each change of it ends one wait for a quiet moment and may begin another.
+    private struct Wait: Equatable {
+        var mayNudge: Bool
+        var length: CGFloat
+        var pose: FoldContext.Pose
     }
+
+    private var mayNudge: Bool { hasMore && !isMoving && !reduceMotion && !isVoiceOverOn && !isSwitchControlOn && scenePhase == .active }
 
     var body: some View {
         let keys = SessionCommandCatalog.toolbarKeys(in: session.commandContext)
+        let row = ToolbarKeyRow(length: length, count: keys.count), key = ToolbarKeyShape.Key(step: row.step, vertical: vertical)
+        let wait = Wait(mayNudge: mayNudge, length: length, pose: pose)
         ScrollView(vertical ? .vertical : .horizontal) {
             ToolbarStack(vertical: vertical) {
-                ForEach(keys, id: \.self) { ToolbarKey(session: session, command: $0) }
+                ForEach(keys, id: \.self) { command in
+                    ToolbarKey(session: session, command: command).background { ToolbarKeyShape(key: key) }
+                }
             }
             .scrollTargetLayout()
+            .environment(\.toolbarKey, key)
+            .modifier(Nudged(nudge: nudge, vertical: vertical))
         }
         .scrollPosition(id: $firstKey, anchor: vertical ? .top : .leading)
+        .scrollTargetBehavior(KeyRests(row: row, vertical: vertical))
         .scrollIndicators(.hidden)
         .scrollBounceBehavior(.basedOnSize, axes: vertical ? .vertical : .horizontal)
         // A thumb that drifts would let go of the modifier it holds.
         .scrollDisabled(session.uiState.isAccessoryModifierHeld)
-        .onScrollGeometryChange(for: Hidden.self) { geometry in
-            let (start, end, size) = vertical ? (geometry.visibleRect.minY, geometry.visibleRect.maxY, geometry.contentSize.height)
-                : (geometry.visibleRect.minX, geometry.visibleRect.maxX, geometry.contentSize.width)
-            return Hidden(before: start > 2, after: end < size - 2)
-        } action: { hidden = $1 }
-        .frame(width: vertical ? ToolbarPlan.button : length, height: vertical ? length : ToolbarPlan.button)
-        .mask {
-            LinearGradient(
-                stops: [.init(color: .black.opacity(hidden.before ? 0 : 1), location: 0), .init(color: .black, location: 16 / max(length, 40)),
-                        .init(color: .black, location: 1 - 22 / max(length, 60)), .init(color: .black.opacity(hidden.after ? 0 : 1), location: 1)],
-                startPoint: vertical ? .top : .leading, endPoint: vertical ? .bottom : .trailing
-            )
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+            vertical ? geometry.visibleRect.maxY < geometry.contentSize.height - 2 : geometry.visibleRect.maxX < geometry.contentSize.width - 2
+        } action: { hasMore = $1 }
+        .onScrollPhaseChange { _, phase in
+            // A quick swipe can be over before it counts as interacting, and only glides. A nudge is no scroll and has neither.
+            if phase == .interacting || phase == .decelerating, row.scrolls, nudgesGiven < ToolbarNudge.times { nudgesGiven = ToolbarNudge.times }
         }
+        .frame(width: vertical ? ToolbarPlan.button : length, height: vertical ? length : ToolbarPlan.button)
+        .clipped()
+        .overlay { KeysCover(nudge: nudge).accessibilityHidden(true) }
+        .task(id: wait) { await nudgeWhenQuiet(row) }
+        .onChange(of: wait) { nudge.end() }
         // The arrows are where a keyboard has them in every language.
         .environment(\.layoutDirection, .leftToRight)
         .disabled(!session.acceptsInput)
-        .onDisappear { session.cancelToolbarKeys() }
+        .onDisappear {
+            nudge.end()
+            session.cancelToolbarKeys()
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Keys")
+        .accessibilityValue(Text(verbatim: launchOptions.reportsDiagnostics ? "\(nudge.count) nudges" : ""))
         .accessibilityIdentifier("toolbar-key-strip")
+    }
+
+    private var moment: ToolbarNudge.Moment {
+        let ui = session.uiState, controls = session.controls
+        let isCovered = controls.isMoreOpen || controls.isLocalPanelOpen || session.showsKeyboardSwitch || ui.isPasswordEntryPresented || ui.asksBeforeLoginPassword
+        return ToolbarNudge.Moment(isBusy: isCovered || !session.acceptsInput || nudge.cover?.isBusy != false,
+                                   touches: nudge.cover?.touches ?? 0, inputs: session.inputRevision, panel: ui.inputPanel)
+    }
+
+    private func nudgeWhenQuiet(_ row: ToolbarKeyRow) async {
+        guard mayNudge else { return }
+        var wait = ToolbarNudge()
+        while !Task.isCancelled, session.awaitsToolbarNudge(given: nudgesGiven) {
+            let moment = moment
+            if session.isToolbarNudgeDue(after: &wait, in: moment, at: ProcessInfo.processInfo.systemUptime, given: nudgesGiven), !nudge.isRunning {
+                nudge.begin(by: row.nudge) { self.moment == moment } onSeen: {
+                    session.noteToolbarNudge()
+                    nudgesGiven += 1
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+    }
+}
+
+/// Moves the keys for a nudge. Not an animation, which could not be stopped at once.
+@MainActor @Observable private final class KeyNudge: NSObject {
+    private(set) var offset: CGFloat = 0
+    /// How many could be seen. For UI tests.
+    private(set) var count = 0
+    @ObservationIgnored fileprivate weak var cover: KeysCover.Cover?
+    @ObservationIgnored private var link: CADisplayLink?
+    @ObservationIgnored private var frame: () -> Void = {}
+
+    var isRunning: Bool { link != nil }
+    var isMoving: Bool { offset != 0 }
+
+    /// Goes on for as long as `isCalm`. `onSeen`: with the first frame that the keys can be seen to move in.
+    func begin(by distance: CGFloat, while isCalm: @escaping () -> Bool, onSeen: @escaping () -> Void) {
+        let start = ProcessInfo.processInfo.systemUptime
+        var isSeen = false
+        frame = { [unowned self] in
+            guard isCalm(), let offset = ToolbarNudge.offset(of: distance, after: ProcessInfo.processInfo.systemUptime - start) else { return end() }
+            // Too little to be seen is not drawn either.
+            self.offset = offset < 0.5 ? 0 : offset
+            guard isMoving, !isSeen else { return }
+            isSeen = true
+            count += 1
+            onSeen()
+        }
+        link = CADisplayLink(target: self, selector: #selector(tick))
+        link?.add(to: .main, forMode: .common)
+    }
+
+    func end() {
+        link?.invalidate()
+        link = nil
+        frame = {}
+        if offset != 0 { offset = 0 }
+    }
+
+    @objc private func tick() { frame() }
+}
+
+/// Over the keys. While a nudge moves them it takes the touches that land there, which then do nothing: the key that was
+/// meant may have gone from under the finger. It also knows of every touch in the window, each of which ends a nudge.
+private struct KeysCover: UIViewRepresentable {
+    let nudge: KeyNudge
+
+    func makeUIView(context: Context) -> Cover { Cover(nudge: nudge) }
+    func updateUIView(_ view: Cover, context: Context) {}
+
+    final class Cover: UIView {
+        private let nudge: KeyNudge
+        private let watcher = Watcher(target: nil, action: nil)
+        private weak var typist: UIView?
+
+        init(nudge: KeyNudge) {
+            self.nudge = nudge
+            super.init(frame: .zero)
+            nudge.cover = self
+        }
+
+        @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+        var touches: Int { watcher.count }
+
+        /// A finger is down, something is presented over the session, or what has the keyboard has text that is being composed.
+        var isBusy: Bool {
+            guard watcher.numberOfTouches == 0, let window, var top = window.rootViewController else { return true }
+            while let next = top.presentedViewController { top = next }
+            guard isDescendant(of: top.view) else { return true }
+            if typist?.isFirstResponder != true { typist = window.firstView(where: \.isFirstResponder) }
+            return (typist as? any UITextInput)?.markedTextRange != nil
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            watcher.view?.removeGestureRecognizer(watcher)
+            window?.addGestureRecognizer(watcher)
+        }
+
+        override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { nudge.isMoving && super.point(inside: point, with: event) }
+    }
+
+    /// It never recognizes anything, so it takes the finger from nobody.
+    final class Watcher: UIGestureRecognizer {
+        private(set) var count = 0
+
+        override init(target: Any?, action: Selector?) {
+            super.init(target: target, action: action)
+            cancelsTouchesInView = false
+            delaysTouchesEnded = false
+        }
+
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) { count += touches.count }
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { lift(event) }
+        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { lift(event) }
+
+        override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
+        override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
+
+        private func lift(_ event: UIEvent) {
+            if event.touches(for: self)?.allSatisfy({ $0.phase == .ended || $0.phase == .cancelled }) != false { state = .failed }
+        }
+    }
+}
+
+private struct Nudged: ViewModifier {
+    let nudge: KeyNudge
+    let vertical: Bool
+
+    func body(content: Content) -> some View {
+        // Not a scroll, which VoiceOver would hear of and which would change what the toolbar keeps in view.
+        content.offset(x: vertical ? 0 : -nudge.offset, y: vertical ? -nudge.offset : 0)
+    }
+}
+
+/// Where the keys come to rest with the last one cut.
+private struct KeyRests: ScrollTargetBehavior {
+    let row: ToolbarKeyRow
+    let vertical: Bool
+
+    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+        if vertical { target.rect.origin.y = row.rest(near: target.rect.minY) } else { target.rect.origin.x = row.rest(near: target.rect.minX) }
+    }
+}
+
+extension EnvironmentValues {
+    /// Set for the toolbar's keys, which have a shape. Its other buttons have none.
+    @Entry var toolbarKey: ToolbarKeyShape.Key?
+}
+
+/// The faint shape of a key on the toolbar, so that one that is cut looks cut.
+struct ToolbarKeyShape: View {
+    struct Key: Hashable {
+        var step: CGFloat
+        var vertical: Bool
+
+        /// All of it takes the finger.
+        var target: CGSize { vertical ? CGSize(width: ToolbarPlan.button, height: step) : CGSize(width: step, height: ToolbarPlan.button) }
+        var shape: CGSize { vertical ? CGSize(width: 40, height: step - 4) : CGSize(width: step - 4, height: 36) }
+    }
+
+    let key: Key
+    var fill: Color?
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: KeyTone.cornerRadius)
+            .fill(fill ?? .white.opacity(0.12))
+            .flatOutline()
+            .frame(width: key.shape.width, height: key.shape.height)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
@@ -298,6 +496,7 @@ struct PinnedKeysButton: View {
         .presentationCompactAdaptation(.popover)
         .sessionPanelBackground()
         .environment(\.colorScheme, .dark)
+        .environment(\.toolbarKey, nil)
     }
 
     private func grid(_ commands: [SessionCommand], columns: Int) -> some View {
@@ -433,6 +632,7 @@ struct ToolbarModifierFace: View {
     let session: SessionModel
     let modifier: ModifierLatch.Modifier
     var state = ModifierLatch.State.off
+    @Environment(\.toolbarKey) private var key
 
     var body: some View {
         Group {
@@ -447,9 +647,15 @@ struct ToolbarModifierFace: View {
         .background { if state != .off { ToolbarFill(isStrong: state == .locked) } }
         .overlay {
             // It goes with the next letter by itself.
-            if state == .off, modifier == .shift, session.uiState.modifiers.invitesShift { Circle().strokeBorder(.white.opacity(0.6)).padding(3) }
+            if state == .off, modifier == .shift, session.uiState.modifiers.invitesShift {
+                if let key {
+                    RoundedRectangle(cornerRadius: KeyTone.cornerRadius).strokeBorder(.white.opacity(0.6)).frame(width: key.shape.width, height: key.shape.height)
+                } else {
+                    Circle().strokeBorder(.white.opacity(0.6)).padding(3)
+                }
+            }
         }
-        .overlay(alignment: .bottom) { if state == .oneShot { Circle().fill(.white).frame(width: 4, height: 4).padding(.bottom, 5) } }
+        .overlay(alignment: .bottom) { if state == .oneShot { Circle().fill(.white).frame(width: 4, height: 4).padding(.bottom, key == nil ? 5 : 7) } }
         .overlay(alignment: .bottomTrailing) {
             if state == .locked {
                 Image(systemName: "lock.fill").font(.system(size: 8, weight: .bold)).foregroundStyle(ToolbarFill.symbol(isStrong: true)).padding(8)

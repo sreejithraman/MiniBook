@@ -7,11 +7,13 @@ import XCTest
 
 extension XCUIApplication {
     /// Launches MiniBook in UI-test mode (seeded in-memory library, simulated back end, no animations).
-    static func minibook(scenario: String? = nil, autoConnect: Bool = false, extra: [String] = []) -> XCUIApplication {
+    /// `nudgesToolbar`: elsewhere its keys keep still, for the taps on them.
+    static func minibook(scenario: String? = nil, autoConnect: Bool = false, nudgesToolbar: Bool = false, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         var arguments = ["-MiniBookUITestMode"]
         if let scenario { arguments += ["-MiniBookScenario", scenario] }
         if autoConnect { arguments.append("-MiniBookAutoConnect") }
+        if !nudgesToolbar { arguments += ["-toolbar.nudges", "3"] }
         if let appearance = ProcessInfo.processInfo.environment["MINIBOOK_SCREENSHOT_APPEARANCE"] {
             arguments += ["-MiniBookAppearance", appearance]
         }
