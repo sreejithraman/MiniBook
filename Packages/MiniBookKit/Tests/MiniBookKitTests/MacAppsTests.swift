@@ -780,6 +780,49 @@ import Testing
         try await waitUntil { scripted.current.isAsleep }
     }
 
+    /// The row of apps keeps its place while the Mac is asked, and gives it back if the Mac has none to show.
+    @Test(arguments: [true, false]) func theRowHasItsPlaceUnlessTheMacHasNoApps(answers: Bool) async throws {
+        let fixture: Fixture
+        if answers { fixture = try Self.fixture() } else {
+            var silent = try Self.fixture(ssh: nil), server = ScriptedSSHConnector.Server()
+            server.shell = { _ in Data("sh: lsappinfo: command not found\n".utf8) }
+            silent.ssh = SSHServices(connector: ScriptedSSHConnector(server), hostKeys: InMemoryKnownHostsStore(), keys: SSHKeyStore(secrets: silent.secrets))
+            fixture = silent
+        }
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        model.setDeckPage(.apps)
+        #expect(!model.hasAppRow, "Show Apps is off")
+        model.setShowsWindows(true)
+        try await waitUntil { model.prompts.pending != nil }
+        model.prompts.reply(.trustHostKey(remember: true))
+        try await waitUntil { model.showsWindows }
+        #expect(model.hasAppRow, "while it is asked")
+        model.macDesk.beginWatching()
+        defer { model.macDesk.endWatching() }
+        // Without an answer of use the session stops asking, and the answer is gone with that.
+        try await waitUntil { !model.isOpeningWindows }
+        #expect(model.hasAppRow == answers)
+        model.setShowsWindows(false)
+        #expect(!model.hasAppRow)
+    }
+
+    /// With Show Apps already on, the session stays signed in to a Mac that doesn't say what runs, and goes on without the row.
+    @Test func aMacWithoutAppsHasNoRowWithShowAppsOnFromBefore() async throws {
+        var fixture = try Self.fixture(ssh: nil), server = ScriptedSSHConnector.Server()
+        server.shell = { _ in Data("sh: lsappinfo: command not found\n".utf8) }
+        fixture.ssh = SSHServices(connector: ScriptedSSHConnector(server), hostKeys: InMemoryKnownHostsStore(), keys: SSHKeyStore(secrets: fixture.secrets))
+        fixture.defaults.set(true, forKey: "session.windows.\(fixture.computer.id.uuidString)")
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        model.setDeckPage(.apps)
+        try await waitUntil { model.prompts.pending != nil }
+        model.prompts.reply(.trustHostKey(remember: true))
+        try await waitUntil { !model.isOpeningWindows }
+        #expect(model.showsWindows)
+        #expect(!model.hasAppRow)
+    }
+
     /// A session showing the Mac's apps, signed in over SSH.
     private func showingApps(_ fixture: Fixture) async throws -> SessionModel {
         let model = try await fixture.connectedModel()

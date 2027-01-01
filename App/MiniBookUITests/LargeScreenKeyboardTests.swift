@@ -164,7 +164,8 @@ final class LargeScreenKeyboardTests: XCTestCase {
         XCTAssertEqual(current(8), eighth)
     }
 
-    /// A Mac's keyboard has the row of apps over its Escape and function keys, and the trackpad has the same row.
+    /// A Mac's row of apps is there with the keyboard and the trackpad: upright over Escape and the function keys, and on its
+    /// side in their place, as an Omarchy desktop's workspaces.
     @MainActor
     func testAMacsRowOfAppsStaysStill() throws {
         let app = try launch("mac-apps")
@@ -172,17 +173,46 @@ final class LargeScreenKeyboardTests: XCTestCase {
         app.press(.desktop)
         app.buttons["apps-show"].tapAtRest()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
-        app.element("row-app-com.apple.mail").waitToExist()
+        let mail = app.element("row-app-com.apple.mail").waitToExist(), escape = app.buttons["strip-escape"]
         func places() -> [CGRect] { ["row-app-com.apple.mail", "row-app-com.apple.Safari", "control-strip", "remote-picture"].map { app.element($0).waitToExist().frame } }
         app.press(.keyboard)
-        XCTAssertGreaterThan(app.element("mac-key-escape").waitToExist().frame.minY, app.element("row-app-com.apple.mail").frame.minY)
+        XCTAssertGreaterThan(app.element("mac-key-escape").waitToExist().frame.minY, mail.frame.minY)
         settle()
         let onKeyboard = places()
         app.press(.trackpad)
         app.element("deck-trackpad").waitToExist()
         settle()
         XCTAssertEqual(places(), onKeyboard)
-        XCTAssertFalse(app.buttons["strip-escape"].exists)
+        XCTAssertFalse(escape.exists)
+
+        try turn(app, upright: false)
+        XCTAssertTrue(mail.waitToExist().isHittable && !escape.exists)
+        app.press(.keyboard)
+        app.element("mac-keyboard").waitToExist()
+        settle()
+        XCTAssertTrue(mail.exists && mail.isHittable)
+        XCTAssertFalse(app.element("mac-key-escape").exists || app.element("mac-key-f1").exists)
+        XCTAssertLessThanOrEqual(escape.frame.maxX, app.element("row-app-com.apple.finder").frame.minX)
+        escape.tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 1 key presses, 0 clicks"))
+    }
+
+    /// Brightness, Dictation and Do Not Disturb are in Shortcuts, which stays open for another step of brightness.
+    @MainActor
+    func testTheMacsOwnKeysAreInShortcuts() throws {
+        let app = try launch("mac-apps")
+        app.press(.keyboard)
+        app.toolbarKey("pinned-keys").tap()
+        app.buttons["F1–F12"].waitToExist().tap()
+        let up = app.buttons["pinned-macBook.brightnessUp"].waitToExist()
+        for count in 1...2 {
+            up.tap()
+            XCTAssertTrue(app.waitForRemoteDisplay(containing: " \(count) key presses"))
+            XCTAssertTrue(up.exists)
+        }
+        app.buttons["pinned-macBook.doNotDisturb"].tap()
+        XCTAssertTrue(up.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 3 key presses"))
     }
 
     /// The first keyboard has a switch beside the toolbar. It changes the keyboard where it is, sends nothing to the

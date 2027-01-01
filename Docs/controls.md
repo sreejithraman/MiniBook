@@ -38,12 +38,13 @@
   sending line breaks, which can run commands or send messages. It adds no Return at the end.
   If the connection drops, MiniBook discards the draft so it cannot reach a new session.
 - **Switch apps or workspaces.** The row at the top of the trackpad and the apps page has your Mac's running
-  apps, or your Omarchy workspaces, with the current one marked. Tap one to switch. Where there's room it's above the
+  apps, or your Omarchy workspaces, with the current one marked. Tap one to switch. On iPad and an open iPhone Duo it's above
+  MiniBook's keyboard too. Where there's no room for a Mac's function keys as well, it has their place, with Escape at its start. Where there's room it's above the
   iOS keyboard too. On a Mac, turn on **Show Apps** first.
 - **Reach the keys you use most.** Swipe along the toolbar's keys. Control, Option, Shift and Command, or Ctrl, Alt,
   Shift and Super for Omarchy, come first. Tap one and it goes with the next key, tap it twice to keep it on, or hold it while
-  you tap other keys. Then come Escape, Tab, your pinned keys, arrows and shortcuts. The last button has F1 to F12
-  and more keys. While the iOS keyboard is up and the toolbar beside the desktop is too short for them, the keys have
+  you tap other keys. Then come Escape, Tab, your pinned keys, arrows and shortcuts. The last button has F1 to F12,
+  a Mac's brightness, Dictation and Do Not Disturb keys, and more keys. While the iOS keyboard is up and the toolbar beside the desktop is too short for them, the keys have
   a row above the keyboard. Anywhere else that's too short, one button opens them all over the desktop. **More → All Shortcuts** has the rest, and lists Omarchy's own on an Omarchy desktop.
 - **Choose your own keys.** Touch and hold a pinned key, or choose **More → Edit Toolbar**. Remove and reorder
   them, or tap **Add** for more keys and **Record Shortcut**, which makes a button of any key combination. The eye shows a

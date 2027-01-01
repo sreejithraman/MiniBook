@@ -98,6 +98,7 @@ struct ScreenArrangement {
     private let hasAppRow: Bool
     private let panelWidth: CGFloat?
     private let isCollapsed: Bool
+    private let lastRow: SessionLayout.TopRow?
 
     /// `size` is the whole screen, or the app's window. `safe`: what is unsafe of it, with the title bar.
     init(of session: SessionModel, size: CGSize, safe: ViewInsets, fold: FoldContext, isLeftToRight: Bool) {
@@ -124,8 +125,10 @@ struct ScreenArrangement {
         hasAppRow = session.hasAppRow
         panelWidth = ui.sidePanelWidth.map { CGFloat($0) }
         isCollapsed = ui.areControlsCollapsed
+        lastRow = ui.topRow
         layout = SessionLayout(
-            screen, panel: panel, position: place.position(on: screen), collapsed: isCollapsed, contents: contents, hasAppRow: hasAppRow, panelWidth: panelWidth
+            screen, panel: panel, position: place.position(on: screen), collapsed: isCollapsed, contents: contents, hasAppRow: hasAppRow, panelWidth: panelWidth,
+            last: lastRow
         )
     }
 
@@ -134,7 +137,7 @@ struct ScreenArrangement {
 
     /// With the toolbar somewhere else.
     func layout(at position: ControlStripPosition) -> SessionLayout {
-        SessionLayout(screen, panel: panel, position: position, collapsed: isCollapsed, contents: contents, hasAppRow: hasAppRow, panelWidth: panelWidth)
+        SessionLayout(screen, panel: panel, position: position, collapsed: isCollapsed, contents: contents, hasAppRow: hasAppRow, panelWidth: panelWidth, last: lastRow)
     }
 }
 

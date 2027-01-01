@@ -56,7 +56,7 @@ struct InputDeck: View {
                     VStack(spacing: 0) {
                         LaptopStrip(session: session)
                         ZStack {
-                            DeckPanel(session: session, surface: surface ?? .keyboard, docked: true, showsRow: session.hasAppRow)
+                            DeckPanel(session: session, surface: surface ?? .keyboard, docked: true, showsRow: session.hasAppRow, rowReplacesKeys: session.showsWorkspaceStrip)
                                 .disabled(!session.acceptsInput)
                                 .accessibilityHidden(isMore)
                                 .allowsHitTesting(!isMore)
@@ -70,6 +70,7 @@ struct InputDeck: View {
                     ZStack {
                         if let surface {
                             DeckPanel(session: session, surface: surface, showsRow: isMore ? session.hasAppRow : layout.showsAppRow,
+                                      rowReplacesKeys: layout.topRow?.replacesKeys ?? session.showsWorkspaceStrip,
                                       hasKeyboardsPlace: session.uiState.hasOwnKeyboard && !isBeside, isFlush: isFlush, margins: margins,
                                       keyboardTrackpad: DeckLayout.trackpad(for: session.uiState.keyboardChoice, in: ViewSize(width: screen.width, height: screen.height)))
                                 .accessibilityHidden(isMore)
@@ -147,6 +148,7 @@ struct InputDeck: View {
                 if let time, move?.endsByKeyboard == true { endMove(at: time) }
             }
             .onChange(of: session.uiState.isKeyboardRequested, initial: true) { _, new in isUnderKeyboard = new }
+            .onChange(of: layout.topRow, initial: true) { _, new in session.keepTopRow(new) }
             .onChange(of: frame != nil && layout.panelWidths != nil, initial: true) { _, new in session.setSidePanelResizable(new) }
         }
         .environment(\.hasFlatKeys, true)
@@ -273,6 +275,8 @@ private struct DeckPanel: View {
     var docked = false
     /// The computer's apps or workspaces are at the top.
     var showsRow = false
+    /// They have the place of the keyboard's Escape and function keys, with Escape of their own.
+    var rowReplacesKeys = false
     /// It is where MiniBook's own keyboard is as well, and the row on top has the same buttons in both.
     var hasKeyboardsPlace = false
     /// It goes on to the bottom of the screen, or else it is a card.
@@ -291,14 +295,15 @@ private struct DeckPanel: View {
             // The map says all that the row does, and has its place.
             let workspacesHeight = wantsMap && !isApps ? WorkspaceMapLayout.workspacesHeight(inDeckOf: area.size.height) : nil
             let showsRow = showsRow && workspacesHeight == nil
-            let rowGap = session.showsWorkspaceStrip ? WorkspaceRowLayout.gapBelow : AppRow.height - WorkspaceStrip.height
+            let hasKeys = (surface == .keyboard || docked || hasKeyboardsPlace) && rowReplacesKeys
+            let rowGap = session.showsWorkspaceStrip || hasKeys ? WorkspaceRowLayout.gapBelow : AppRow.height - WorkspaceStrip.height
             let height = area.size.height - (showsRow ? WorkspaceStrip.height + rowGap : 0)
             let compactApps = !docked && wantsMap && isApps && WorkspaceMapLayout.cardsHeight(inDeckOf: height) == nil
                 ? DeckLayout.compactAppsHeight(inDeckOf: height) : nil
             let cardsHeight = !wantsMap ? nil : !isApps ? workspacesHeight
                 : compactApps ?? spacesHeight(inDeckOf: height) ?? WorkspaceMapLayout.appsHeight(inDeckOf: height)
             VStack(spacing: rowGap) {
-                if showsRow { AppRow(session: session, hasKeys: surface == .keyboard || docked || hasKeyboardsPlace) }
+                if showsRow { AppRow(session: session, hasKeys: hasKeys) }
                 touchSurface(cardsHeight: cardsHeight, isCompactApps: compactApps != nil, isShort: wantsMap && cardsHeight == nil && !docked, showsRow: showsRow)
             }
             .animation(reduceMotion ? nil : .controls(), value: workspacesHeight != nil)
@@ -350,10 +355,10 @@ private struct DeckPanel: View {
     private func touchSurface(cardsHeight: Double?, isCompactApps: Bool, isShort: Bool, showsRow: Bool) -> some View {
         GeometryReader { proxy in
             let whole = ViewRect(x: 0, y: 0, width: proxy.size.width, height: proxy.size.height)
-            // The strip takes the function row's place. fn and the digits still reach F1 to F12.
+            // The row takes the function row's place. fn and the digits still reach F1 to F12.
             let layout = cardsHeight.map { cards in
                 DeckLayout(in: whole.size, mapHeight: cards + WorkspaceMapLayout.rowSpacing + WorkspaceMapLayout.actionsHeight)
-            } ?? keysLayout(in: whole.size, hasFunctionRow: !(showsRow && session.showsWorkspaceStrip))
+            } ?? keysLayout(in: whole.size, hasFunctionRow: !(showsRow && rowReplacesKeys))
             let growth = session.uiState.deckTrackpadGrowth
             let showsKeys = surface == .keyboard
             let sharesSurface = showsKeys || cardsHeight != nil

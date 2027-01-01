@@ -1655,6 +1655,12 @@ public final class SessionModel: Identifiable {
         return MacSystemKey.available(takingMacKeyCodes: info.takesMacKeyCodes)
     }
 
+    /// Those of them that are on no other keyboard, page or menu. None where the Mac takes no key codes of its own.
+    public var macKeys: [SessionCommand] {
+        let keys = systemKeys
+        return MacSystemKey.allCases.filter { keys.contains($0) && $0.shortcut.key.macKeyCode != nil }.map { .shortcut($0.shortcut) }
+    }
+
     /// The Omarchy laptop layout has a dedicated menu key to the right of Space.
     public func isOmarchyMenuKey(_ key: MacKeyboardLayout.Key) -> Bool {
         callsCommandSuper && key.key == .rightCommand

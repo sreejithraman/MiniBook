@@ -115,6 +115,24 @@ import Testing
         try await waitUntil { keys(session, .up) == [.a, .leftShift] }
     }
 
+    /// Turning the device can put the row of apps in the place of the keyboard's top row.
+    @Test func aKeyHeldInATopRowThatGoesComesUpOnce() async throws {
+        let (model, layout, session) = try await keyboard()
+        defer { model.disconnect() }
+        let point = try key("escape", in: layout)
+        touch(model, .began, point, at: 1)
+        try await waitUntil { keys(session, .down).contains(.escape) }
+        let without = DeckLayout(in: Self.size, functionRow: false, systemKeys: model.systemKeys)
+        #expect(!without.keyFrames.contains { $0.key.id == "escape" })
+        model.setDeckLayout(without, showsKeys: true)
+        touch(model, .ended, point, at: 2)
+        try await waitUntil { keys(session, .up) == [.escape] }
+        let downs = keys(session, .down).count
+        try await wait()
+        #expect(keys(session, .up) == [.escape] && keys(session, .down).count == downs)
+        #expect(model.uiState.deckPressedKeys.isEmpty)
+    }
+
     /// What was let go of as the keyboard closed is not let go of again.
     @Test func aKeyGoesUpOnce() async throws {
         let (model, layout, session) = try await keyboard()

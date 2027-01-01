@@ -495,6 +495,8 @@ public final class SessionUIState {
     public internal(set) var toolbarPlaces: [ToolbarPose: ToolbarPlace]
     /// The screen has room for MiniBook's own keyboard. Reported by the view layer.
     public internal(set) var largeScreen: LargeScreen?
+    /// Which rows MiniBook's own keyboard had last.
+    public internal(set) var topRow: SessionLayout.TopRow?
     /// See ``SessionPreferences/keyboardChoices``.
     public internal(set) var keyboardChoices: [LargeScreen: KeyboardChoice]
     /// How often the person closed a keyboard that had the switch beside the toolbar.

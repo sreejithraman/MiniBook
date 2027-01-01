@@ -15,7 +15,7 @@ struct AppRow: View {
 
     var body: some View {
         Group {
-            if session.showsWorkspaceStrip { WorkspaceStrip(session: session, hasKeys: hasKeys) } else { MacAppRow(session: session) }
+            if session.showsWorkspaceStrip { WorkspaceStrip(session: session, hasKeys: hasKeys) } else { MacAppRow(session: session, hasKeys: hasKeys) }
         }
         .frame(height: WorkspaceStrip.height)
         .disabled(!session.acceptsInput)
@@ -60,17 +60,33 @@ struct PanelShape: Shape {
 /// A Mac's running apps by their icons. A tap brings one to the front, and holding one hides or quits it.
 private struct MacAppRow: View {
     let session: SessionModel
+    let hasKeys: Bool
     private var settings = LaptopKeyboardSettings()
     @State private var images = AppIconImages()
     @State private var presses = 0
     @Namespace private var front
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(session: SessionModel) { self.session = session }
+    init(session: SessionModel, hasKeys: Bool) {
+        self.session = session
+        self.hasKeys = hasKeys
+    }
 
     var body: some View {
+        HStack(spacing: WorkspaceRowLayout.spacing) {
+            if hasKeys { RowKeys(session: session, presses: $presses) }
+            apps
+        }
+        .sensoryFeedback(.impact(weight: .light), trigger: presses) { _, _ in settings.haptics }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("app-row")
+        .onAppear { session.macDesk.beginWatching() }
+        .onDisappear { session.macDesk.endWatching() }
+    }
+
+    private var apps: some View {
         let state = session.macDesk.state
-        Group {
+        return Group {
             if let state {
                 GeometryReader { proxy in
                     ScrollViewReader { scroller in
@@ -84,6 +100,8 @@ private struct MacAppRow: View {
                         .scrollIndicators(.hidden)
                         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
                         .onChange(of: state.frontApp, initial: true) { _, app in if let app { scroller.scrollTo(app) } }
+                        // In view as the row gets narrower too.
+                        .onChange(of: proxy.size.width) { if let app = state.frontApp { scroller.scrollTo(app) } }
                     }
                 }
             } else {
@@ -92,11 +110,6 @@ private struct MacAppRow: View {
         }
         .frame(maxWidth: .infinity)
         .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: state?.frontApp)
-        .sensoryFeedback(.impact(weight: .light), trigger: presses) { _, _ in settings.haptics }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("app-row")
-        .onAppear { session.macDesk.beginWatching() }
-        .onDisappear { session.macDesk.endWatching() }
     }
 
     private func icon(_ app: MacState.App, isFront: Bool) -> some View {

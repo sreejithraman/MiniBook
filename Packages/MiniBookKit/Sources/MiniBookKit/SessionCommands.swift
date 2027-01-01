@@ -271,6 +271,12 @@ public enum SessionCommand: Sendable, Hashable {
         }
     }
 
+    /// A step up or down, which is often wanted again. What it was chosen from stays open.
+    public var isStep: Bool {
+        guard case .shortcut(let shortcut) = self else { return false }
+        return [.brightnessDown, .brightnessUp].contains(shortcut.key)
+    }
+
     private static let shortcutSymbols = [
         "system.spotlight": "magnifyingglass",
         "system.missionControl": "rectangle.3.group",
@@ -281,7 +287,7 @@ public enum SessionCommand: Sendable, Hashable {
         "omarchy.clipboard": "doc.on.clipboard",
         "omarchy.screenshot": "camera.viewfinder",
         "omarchy.lock": "lock",
-    ]
+    ].merging(MacSystemKey.allCases.map { ($0.shortcut.id, $0.systemImage) }) { own, _ in own }
 
     /// What a key's cap says when it has no symbol: "esc", "pg up", "⌘C".
     public var keyCap: String? {
@@ -325,7 +331,7 @@ public enum SessionCommand: Sendable, Hashable {
     /// The identifier among the toolbar's pinned keys, wherever those are.
     public var pinnedIdentifier: String { "pinned-\(id)" }
 
-    /// The identifier on the Omarchy workspace strip, which has its own copies of some commands.
+    /// The identifier in the row of workspaces or apps, which has its own copies of some commands.
     public var stripIdentifier: String? {
         switch self {
         case .key(.escape): "strip-escape"
@@ -776,7 +782,7 @@ public enum SessionCommandCatalog {
 
     // MARK: Workspace strip
 
-    /// Before the workspaces on the Omarchy strip.
+    /// Before the workspaces, and before a Mac's apps where they have the place of its function keys.
     public static func workspaceStripLeading(in context: SessionCommandContext) -> [SessionCommand] {
         [.key(.escape)]
     }

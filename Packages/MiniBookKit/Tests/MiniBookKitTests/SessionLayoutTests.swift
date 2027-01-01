@@ -181,6 +181,161 @@ private extension CGRect {
         }
     }
 
+    private static let shapes = [0.7, 1.3, 1.5, 1.54, 1.6, 16.0 / 9, 3.5] as [CGFloat]
+
+    /// A Mac's apps are there whichever panel is open and whichever way the screen is held, and cost the desktop nothing. The
+    /// function keys are there too where both cost it little.
+    @Test(arguments: [KeyboardChoice.keyboard, .keyboardAndTrackpad])
+    fileprivate func aMacsRowAlwaysStays(_ choice: KeyboardChoice) throws {
+        for device in Device.large {
+            for position in positions {
+                for aspect in Self.shapes {
+                    for isFullScreen in [false, true] {
+                        func layout(_ panel: SessionLayout.Panel, apps: Bool = true, isOmarchy: Bool = false) -> SessionLayout {
+                            var screen = device.own(choice, hasRow: isOmarchy).screen
+                            (screen.aspect, screen.isFullScreen) = (aspect, isFullScreen)
+                            return SessionLayout(screen, panel: panel, position: position, contents: mac, hasAppRow: apps)
+                        }
+                        func width(_ layout: SessionLayout) -> CGFloat { min(layout.desktop.width, layout.desktop.height * aspect) }
+                        let place: Comment = "\(device.name) \(String(describing: position)) \(aspect)"
+                        let keyboard = layout(.keyboard), plain = layout(.keyboard, apps: false), row = try #require(keyboard.topRow)
+                        for panel in [SessionLayout.Panel.keyboard, .trackpad, .page] {
+                            let other = layout(panel)
+                            #expect(other.showsAppRow && other.topRow == row, place)
+                        }
+                        #expect(width(keyboard) >= (row.replacesKeys ? width(plain) - 1 : width(plain) * 0.96), place)
+                        if row.replacesKeys {
+                            // The keys are then just as an Omarchy desktop's.
+                            let omarchy = layout(.keyboard, isOmarchy: true)
+                            #expect(keyboard.panel == omarchy.panel && keyboard.desktop == omarchy.desktop && keyboard.bar == omarchy.bar, place)
+                            #expect(omarchy.topRow?.replacesKeys == true, place)
+                        } else {
+                            let (higher, usual) = (try #require(keyboard.panel), try #require(plain.panel))
+                            #expect(higher.height == usual.height + SessionLayout.appRow, place)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Both rows on an upright screen with a usual desktop, and one on its side or with a tall desktop.
+    @Test func whereAMacsFunctionKeysFitToo() throws {
+        func replaces(_ device: Device, _ aspect: CGFloat = 1.6) throws -> Bool {
+            var device = device.own
+            device.screen.aspect = aspect
+            let row = try #require(layout(device, .keyboard, apps: true).topRow)
+            return row.replacesKeys
+        }
+        for device in Device.large {
+            #expect(try replaces(device) == !device.screen.isUpright, "\(device.name)")
+            #expect(try replaces(device, 0.7), "\(device.name)")
+        }
+        for usual in [1470.0 / 956, 1.54, 1.55, 1.6] { #expect(try !replaces(.openDuo, usual), "\(usual)") }
+        #expect(try replaces(.openDuo, 4.0 / 3))
+        // With iOS's keyboard, or no row, there is nothing to choose.
+        #expect(layout(.openDuo, .keyboard, apps: true).topRow == nil && layout(Device.openDuo.own, .keyboard).topRow == nil)
+        #expect(layout(Device.openDuo.own, apps: true).topRow == nil)
+    }
+
+    /// How wide for its height a desktop has to be for both rows.
+    @Test(arguments: [
+        ("open Duo", 669, 951, 1.522, 3.370), ("iPad mini", 744, 1133, 1.192, 3.454), ("iPad", 810, 1080, 1.473, 3.784),
+        ("iPad 11-inch", 834, 1210, 1.217, 3.150), ("iPad 13-inch", 1032, 1376, 1.202, 2.752),
+    ] as [(String, CGFloat, CGFloat, CGFloat, CGFloat)])
+    func theShapeFromWhichBothRowsAreThere(_ name: String, _ short: CGFloat, _ long: CGFloat, upright: CGFloat, sideways: CGFloat) throws {
+        for (device, border) in [
+            (name == "open Duo" ? .openDuo : Device(name, short, long, safe: ViewInsets(top: 76, bottom: 20), keyboard: 320), upright),
+            (name == "open Duo" ? .sidewaysDuo : Device(name, long, short, safe: ViewInsets(top: 76, bottom: 20), keyboard: 402), sideways),
+        ] {
+            for (aspect, replaces) in [(border - 0.01, true), (border + 0.01, false)] {
+                var device = device.own
+                device.screen.aspect = aspect
+                for panel in [SessionLayout.Panel.keyboard, .trackpad] {
+                    #expect(try #require(layout(device, panel, apps: true).topRow).replacesKeys == replaces, "\(device.name) \(aspect)")
+                }
+                let (keyboard, trackpad) = (layout(device, .keyboard, apps: true), layout(device, .trackpad, apps: true))
+                #expect(keyboard.edge == trackpad.edge, "\(device.name) \(aspect)")
+                // On its side the screen has the trackpad beside the desktop.
+                if device.screen.isUpright { #expect(keyboard.desktop == trackpad.desktop && keyboard.slot == trackpad.slot, "\(device.name) \(aspect)") }
+            }
+        }
+    }
+
+    /// Connecting, or turning the device, gives a desktop that fits the device one new shape. The rows change at most once for it,
+    /// and then stay, with the shape a little off and whichever panel is open.
+    @Test(arguments: [KeyboardChoice.keyboard, .keyboardAndTrackpad])
+    fileprivate func aDesktopThatFitsTheDeviceChangesTheRowsOnceAtMost(_ choice: KeyboardChoice) throws {
+        let devices = Device.large.map { $0.own(choice) }
+        /// The whole screen's, or what is left beside the toolbar alone. Neither depends on the rows.
+        func fitted(_ device: Device, _ position: ControlStripPosition?, whole: Bool) -> CGFloat {
+            let size = whole ? device.screen.size : layout(device, at: position).desktop.size
+            return size.width / size.height
+        }
+        for device in devices {
+            for (position, whole) in positions.flatMap({ [($0, true), ($0, false)] }) {
+                // A display that has not come yet, a usual one, and what fitted the device before it was turned.
+                for before in [1.6, 1.54] + devices.map({ fitted($0, position, whole: whole) }) {
+                    let fit = fitted(device, position, whole: whole)
+                    var screen = device.screen, rows: [SessionLayout.TopRow] = []
+                    for aspect in [before, before, fit, fit, fit * 1.004, fit * 0.996, fit] {
+                        screen.aspect = aspect
+                        for panel in [SessionLayout.Panel.keyboard, .trackpad] {
+                            let next = SessionLayout(screen, panel: panel, position: position, contents: mac, hasAppRow: true, last: rows.last)
+                            rows.append(try #require(next.topRow))
+                        }
+                    }
+                    let changes = zip(rows, rows.dropFirst()).count { $0 != $1 }, place: Comment = "\(device.name) \(String(describing: position)) \(before) \(fit)"
+                    #expect(changes <= 1, place)
+                    #expect(Set(rows.dropFirst(4)).count == 1, place)
+                }
+            }
+        }
+    }
+
+    /// A MacBook's desktop has both rows again after a taller one, whatever was there before.
+    @Test func aMacBooksRowsDoNotDependOnWhatWasThere() {
+        var screen = Device.openDuo.own.screen
+        screen.aspect = 0.7
+        let tall = SessionLayout(screen, panel: .keyboard, contents: mac, hasAppRow: true).topRow
+        #expect(tall?.replacesKeys == true)
+        for macBook in [1470.0 / 956, 1512.0 / 982, 1728.0 / 1117] as [CGFloat] {
+            screen.aspect = macBook
+            #expect(SessionLayout(screen, panel: .keyboard, contents: mac, hasAppRow: true, last: tall).topRow?.replacesKeys == false)
+        }
+    }
+
+    /// At the border a desktop whose shape changes a little, back and forth, changes the rows once and not each time.
+    @Test func theRowsDoNotFlickerAsTheDesktopsShapeChanges() {
+        for device in Device.large.map(\.own) where device.screen.isUpright {
+            func next(_ aspect: CGFloat, after last: SessionLayout.TopRow?, panel: SessionLayout.Panel = .keyboard, position: ControlStripPosition? = nil) -> SessionLayout.TopRow? {
+                var screen = device.screen
+                screen.aspect = aspect
+                return SessionLayout(screen, panel: panel, position: position, contents: mac, hasAppRow: true, last: last).topRow
+            }
+            var low: CGFloat = 0.5, high: CGFloat = 3
+            for _ in 0..<40 {
+                let middle = (low + high) / 2
+                if next(middle, after: nil)?.replacesKeys == true { low = middle } else { high = middle }
+            }
+            var row = next(high * 1.004, after: nil), changes = 0
+            #expect(row?.replacesKeys == false)
+            for step in 0..<40 {
+                let aspect = high * (step.isMultiple(of: 2) ? 0.996 : 1.004)
+                let new = next(aspect, after: row, panel: step.isMultiple(of: 3) ? .trackpad : .keyboard)
+                if new != row { changes += 1 }
+                row = new
+                // The same again, as a view that is drawn again asks.
+                #expect(next(aspect, after: row) == row)
+            }
+            #expect(changes == 1 && row?.replacesKeys == true, "\(device.name)")
+            // A real change brings them back. With the toolbar elsewhere, what was here does not count.
+            #expect(next(high * 1.02, after: row)?.replacesKeys == false)
+            let top = ControlStripPosition(edge: .top, fraction: 0)
+            #expect(next(high * 1.004, after: row, position: top) == next(high * 1.004, after: nil, position: top))
+        }
+    }
+
     /// The desktop is as wide as the screen above it.
     @Test func anUprightDesktopKeepsTheFullWidth() {
         for device in [Device.openDuo] + Device.all.filter({ $0.name.hasPrefix("iPad") && $0.screen.isUpright }) {
@@ -245,7 +400,7 @@ private extension CGRect {
         for device in Device.large {
             let window = ViewSize(width: device.screen.size.width, height: device.screen.size.height)
             let frame = try #require(layout(device.own(choice), .keyboard).panel)
-            let size = ViewSize(width: frame.width - 16, height: frame.height - 16 - DeckLayout.bottomMargin(device.screen.safe.bottom) - (functionRow ? 0 : 50))
+            let size = ViewSize(width: frame.width - 16, height: frame.height - 16 - DeckLayout.bottomMargin(device.screen.safe.bottom) - (functionRow ? 0 : 44 + WorkspaceRowLayout.gapBelow))
             let deck = DeckLayout(keysIn: size, trackpad: DeckLayout.trackpad(for: choice, in: window), functionRow: functionRow)
             #expect(deck.keyboard.rows.count == (functionRow ? 6 : 5) && deck.trackpadRegions.count == (choice == .keyboard ? 0 : 1))
             let whole = CGRect(x: 0, y: 0, width: size.width, height: size.height).insetBy(dx: -0.01, dy: -0.01)
@@ -570,7 +725,7 @@ private extension CGRect {
     }
 
     /// The row on top of MiniBook's own keyboard and of the trackpad has one frame upright.
-    /// Workspaces have the place of the keyboard's own top row, and a Mac's apps a row more, over both.
+    /// Workspaces have the place of the keyboard's own top row, and a Mac's apps a row more where there is room, over both.
     @Test(arguments: Device.large.filter(\.screen.isUpright), [false, true])
     fileprivate func theRowOnTopIsInOnePlaceUpright(_ device: Device, _ hasWorkspaces: Bool) {
         let device = device.own(.keyboard, hasRow: hasWorkspaces)

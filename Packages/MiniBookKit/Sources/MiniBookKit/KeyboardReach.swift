@@ -243,4 +243,9 @@ extension SessionModel {
         if showsWorkspaceStrip { return true }
         return showsAppsPage && showsWindows && (macDesk.state != nil || !macDesk.hasReplied)
     }
+
+    /// What the last layout chose, for the next to go by.
+    public func keepTopRow(_ row: SessionLayout.TopRow?) {
+        if let row, uiState.topRow != row { uiState.topRow = row }
+    }
 }

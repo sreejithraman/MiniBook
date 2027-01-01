@@ -32,19 +32,7 @@ struct WorkspaceStrip: View {
     var body: some View {
         let context = session.commandContext
         HStack(spacing: Self.spacing) {
-            ForEach(hasKeys ? SessionCommandCatalog.workspaceStripLeading(in: context) : [], id: \.self) { command in
-                Button {} label: {
-                    Text(command.keyCap ?? command.title).font(.system(.footnote, design: .rounded))
-                }
-                .buttonStyle(KeyCapButtonStyle())
-                .frame(width: 50)
-                .modifier(HeldKey(session: session, key: command.key, isEnabled: true) {
-                    // The Mac keyboard has feedback of its own for every key.
-                    if session.onDeckKey == nil, session.mayPress(command) { presses += 1 }
-                } press: { act { session.run(command) } })
-                .accessibilityLabel(command.title)
-                .accessibilityIdentifier(command.stripIdentifier ?? "")
-            }
+            if hasKeys { RowKeys(session: session, presses: $presses) }
             workspaces
             ForEach(SessionCommandCatalog.workspaceStripActions(in: context, seesWindows: session.desk.state != nil), id: \.self) { command in
                 if command == .showWindows {
@@ -168,6 +156,33 @@ struct WorkspaceStrip: View {
     private func act(_ body: () -> Void) {
         body()
         presses += 1
+    }
+}
+
+/// Escape at the start of the row, where that has the place of the keyboard's own top row.
+struct RowKeys: View {
+    let session: SessionModel
+    @Binding var presses: Int
+
+    var body: some View {
+        ForEach(SessionCommandCatalog.workspaceStripLeading(in: session.commandContext), id: \.self) { command in
+            Button {} label: {
+                Text(command.keyCap ?? command.title).font(.system(.footnote, design: .rounded))
+            }
+            .buttonStyle(KeyCapButtonStyle())
+            .frame(width: 50)
+            // The row cannot grow with the text.
+            .dynamicTypeSize(...DynamicTypeSize.xLarge)
+            .modifier(HeldKey(session: session, key: command.key, isEnabled: true) {
+                // The Mac keyboard has feedback of its own for every key.
+                if session.onDeckKey == nil, session.mayPress(command) { presses += 1 }
+            } press: {
+                session.run(command)
+                presses += 1
+            })
+            .accessibilityLabel(command.title)
+            .accessibilityIdentifier(command.stripIdentifier ?? "")
+        }
     }
 }
 
