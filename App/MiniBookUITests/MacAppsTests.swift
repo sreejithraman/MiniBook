@@ -102,10 +102,15 @@ final class MacAppsTests: XCTestCase {
     }
 
     @MainActor
-    func testTheQuitQuestionGoesByItself() {
+    func testTheQuitQuestionGoesByItselfAndIgnoresADoubleTap() {
         let app = XCUIApplication.minibook(scenario: "mac-apps", autoConnect: true)
         app.press(.desktop)
         let quit = app.buttons["mac-apps-quit"].waitToExist(), question = app.staticTexts["quit-question"]
+        // The second of two quick taps is on Cancel.
+        quit.waitForFrame("at rest") { !$0.isEmpty }
+        quit.doubleTap()
+        XCTAssertTrue(question.waitForNonExistence(timeout: 3))
+        app.expectRemoteDisplay(staysAt: "0 key presses")
         quit.tapAtRest()
         question.waitToExist()
         XCTAssertTrue(question.waitForNonExistence(timeout: 9))
