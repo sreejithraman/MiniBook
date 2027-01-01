@@ -197,7 +197,7 @@ public struct WorkspaceTiles: Sendable, Hashable {
         func keepsNeighboursReachable(_ candidate: ViewRect) -> Bool {
             for other in tiles where other.level < tile.level && !other.frame.isSmall && candidate.overlap(with: other.frame) != nil {
                 let above = tiles.filter { $0.level > other.level && $0.id != tile.id }.map(\.target)
-                if !other.frame.hasRoomForTouch(under: above + [candidate]) && other.frame.hasRoomForTouch(under: above + [frame]) {
+                if !other.frame.hasRoom(for: leastTarget, under: above + [candidate]) && other.frame.hasRoom(for: leastTarget, under: above + [frame]) {
                     return false
                 }
             }
@@ -224,35 +224,28 @@ private extension ViewRect {
     /// For a finger, one way or the other: it has nothing to spare.
     var isSmall: Bool { min(width, height) < WorkspaceTiles.target }
 
-    /// A free square can slide left until it meets the edge of the window or a covering target.
-    func hasRoomForTouch(under targets: [ViewRect]) -> Bool {
-        let side = WorkspaceTiles.leastTarget
-        let covers = targets.compactMap { overlap(with: $0) }.sorted { $0.minY < $1.minY }
-        for left in [minX] + covers.map(\.maxX) where left + side <= maxX {
-            var top = minY
-            for cover in covers where cover.minX < left + side && cover.maxX > left {
-                if cover.minY >= top + side { return true }
-                top = max(top, cover.maxY)
-            }
-            if top + side <= maxY { return true }
-        }
-        return false
+    func isCovered(by frames: [ViewRect]) -> Bool {
+        !hasRoom(for: 0, under: frames)
     }
 
-    /// Between consecutive vertical edges the same windows are on top. Together they must cover each strip from top to bottom.
-    func isCovered(by frames: [ViewRect]) -> Bool {
+    /// A free square can slide left until it meets the window's edge or a cover's right edge.
+    /// For visibility (side zero), any positive gap counts.
+    func hasRoom(for side: Double, under frames: [ViewRect]) -> Bool {
+        func fits(_ start: Double, _ end: Double) -> Bool { side == 0 ? start < end : start + side <= end }
         let covers = frames.compactMap { overlap(with: $0) }.sorted { $0.minY < $1.minY }
-        guard !covers.isEmpty else { return false }
-        let edges = Set(covers.flatMap { [$0.minX, $0.maxX] } + [minX, maxX]).sorted()
-        for x in edges.dropLast() {
-            var bottom = minY
-            for cover in covers where cover.minX <= x && x < cover.maxX {
-                if cover.minY > bottom { return false }
-                bottom = max(bottom, cover.maxY)
+        if side == 0 && covers.isEmpty { return true }
+        // A clipped cover's reconstructed right edge can round past the window's own edge.
+        let edges = (side == 0 ? [minX, maxX] : [minX]) + covers.map(\.maxX)
+        let right = side == 0 ? (edges.max() ?? maxX) : maxX
+        for left in edges where fits(left, right) {
+            var top = minY
+            for cover in covers where cover.maxX > left && !fits(left, cover.minX) {
+                if fits(top, cover.minY) { return true }
+                top = max(top, cover.maxY)
             }
-            if bottom < maxY { return false }
+            if fits(top, maxY) { return true }
         }
-        return true
+        return false
     }
 
     func overlap(with other: ViewRect) -> ViewRect? {
