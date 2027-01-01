@@ -23,6 +23,26 @@ public struct HyprlandState: Sendable, Hashable {
         public var isMessage = false
         /// What the app calls itself to the desktop, by which its icon is known. `nil` where there is none to ask for.
         public var appID: String?
+        /// Where it is on its monitor. `nil` where that is not known.
+        public var place: Place?
+    }
+
+    /// Where a window is on its monitor, and what it covers.
+    public struct Place: Sendable, Hashable {
+        /// In shares of the monitor without what its bar takes. It can reach past it, as in a scrolling layout.
+        public var frame: ViewRect
+        /// Those higher up cover the others.
+        public var level = 0
+        public var isFloating = false
+        /// Full screen or maximized.
+        public var isFullScreen = false
+        /// Stays in view over a full-screen window.
+        public var isOverFullScreen = false
+        /// Not drawn at all, as a terminal whose place the app started from it has taken.
+        public var isConcealed = false
+        /// The same for all the windows that share a frame as tabs.
+        public var group: Window.ID?
+        public var isFrontTab = false
     }
 
     /// Where Omarchy keeps windows that are on no workspace. Its console is another such place, with
@@ -66,24 +86,33 @@ public struct HyprlandState: Sendable, Hashable {
 
     mutating func move(_ id: Window.ID, to workspace: Int) {
         guard let source = self.workspace(of: id), source != workspace,
-              let index = windows[source]?.firstIndex(where: { $0.id == id }), let window = windows[source]?.remove(at: index)
+              let window = windows[source]?.first(where: { $0.id == id })
         else { return }
+        // Hyprland moves all the tabs of a group together.
+        let isMoved = { (other: Window) in other.id == id || window.place?.group != nil && other.place?.group == window.place?.group }
+        var moved = windows[source]?.filter(isMoved) ?? []
+        windows[source]?.removeAll(where: isMoved)
         if windows[source]?.isEmpty == true { windows[source] = nil }
-        windows[workspace, default: []].append(window)
+        // Where its layout puts them there, only the next answer says.
+        for index in moved.indices { moved[index].place = nil }
+        windows[workspace, default: []] += moved
         // The focus does not follow, and another window gets it only on the workspace it left.
-        if focusedWindow == id { focusedWindow = nil }
+        if moved.contains(where: { $0.id == focusedWindow }) { focusedWindow = nil }
     }
 
     mutating func bring(_ id: Window.ID) {
         guard let currentWorkspace, let index = offScreen.firstIndex(where: { $0.id == id }) else { return }
-        windows[currentWorkspace, default: []].append(offScreen.remove(at: index))
+        var window = offScreen.remove(at: index)
+        window.place = nil
+        windows[currentWorkspace, default: []].append(window)
         focusedWindow = id
     }
 
     mutating func unhide(_ id: Window.ID) {
         guard let currentWorkspace, let place = hidden.first(where: { $0.value.contains { $0.id == id } })?.key,
-              let index = hidden[place]?.firstIndex(where: { $0.id == id }), let window = hidden[place]?.remove(at: index)
+              let index = hidden[place]?.firstIndex(where: { $0.id == id }), var window = hidden[place]?.remove(at: index)
         else { return }
+        window.place = nil
         if hidden[place]?.isEmpty == true { hidden[place] = nil }
         windows[currentWorkspace, default: []].append(window)
         focusedWindow = id
@@ -225,10 +254,28 @@ enum HyprlandCommand {
             var workspace: Place
             var `class`: String?
             var title: String?
+            var monitor: Lenient<Int>?
+            /// 0 for neither, otherwise maximized or full screen.
+            var fullscreen: Lenient<Int>?
+            var allowedOverFullscreen: Lenient<Bool>?
+            var pinned: Lenient<Bool>?
+            var hidden: Lenient<Bool>?
+            /// Not so for the tabs of a group behind the one in view.
+            var acceptsInput: Lenient<Bool>?
+            /// Every tab of its group, in order, itself among them. Empty without one.
+            var grouped: Lenient<[String]>?
+            /// 0 for the last one that had the focus.
+            var focusHistoryID: Lenient<Int>?
 
             var isMessage: Bool { self.class == messageClass }
         }
+        /// Worth having, and no reason to lose the windows where it reads otherwise.
+        struct Lenient<Value: Decodable>: Decodable {
+            var value: Value?
+            init(from decoder: any Decoder) throws { value = try? decoder.singleValueContainer().decode(Value.self) }
+        }
         struct Monitor: Decodable {
+            var id: Lenient<Int>?
             var name: String?
             var focused: Bool
             var activeWorkspace: Place
@@ -239,6 +286,18 @@ enum HyprlandCommand {
             var height: Int?
             var scale: Double?
             var transform: Int?
+            /// What the bar and the like take, from the left, top, right and bottom, in the coordinates windows have.
+            var reserved: Lenient<[Double]>?
+
+            /// Where windows are tiled.
+            var usableFrame: CGRect? {
+                guard let frame else { return nil }
+                guard let reserved = reserved?.value, reserved.count == 4, reserved.allSatisfy({ $0 >= 0 }),
+                      reserved[0] + reserved[2] < frame.width, reserved[1] + reserved[3] < frame.height
+                else { return frame }
+                return CGRect(x: frame.minX + reserved[0], y: frame.minY + reserved[1],
+                              width: frame.width - reserved[0] - reserved[2], height: frame.height - reserved[1] - reserved[3])
+            }
 
             /// Where it is among the others, in the coordinates windows have. `nil` if it does not say.
             var frame: CGRect? {
@@ -297,6 +356,39 @@ enum HyprlandCommand {
             }
         }
 
+        /// Hyprland lists its windows from the bottom up, and draws the tiled ones first, then those that float and
+        /// then those pinned.
+        var places: [String: HyprlandState.Place] {
+            var places: [String: HyprlandState.Place] = [:]
+            for (index, client) in clients.enumerated() {
+                guard let at = client.at, let size = client.size, at.count == 2, size.count == 2, size[0] > 0, size[1] > 0 else { continue }
+                // Without its number, only where there is no other it could be on.
+                let id = client.monitor?.value
+                guard let monitor = id == nil ? (monitors.count == 1 ? monitors[0] : nil) : monitors.first(where: { $0.id?.value == id }),
+                      let area = monitor.usableFrame
+                else { continue }
+                let isFloating = client.floating == true, isPinned = isFloating && client.pinned?.value == true
+                let group = client.grouped?.value.flatMap { $0.count > 1 ? $0.first : nil }
+                places[client.address] = HyprlandState.Place(
+                    frame: ViewRect(x: (Double(at[0]) - area.minX) / area.width, y: (Double(at[1]) - area.minY) / area.height,
+                                    width: Double(size[0]) / area.width, height: Double(size[1]) / area.height),
+                    level: index + (isPinned ? 2 : isFloating ? 1 : 0) * clients.count, isFloating: isFloating,
+                    isFullScreen: (client.fullscreen?.value ?? 0) > 0,
+                    isOverFullScreen: isPinned || isFloating && client.allowedOverFullscreen?.value == true,
+                    // Some versions say so of the tabs behind the one in view, too.
+                    isConcealed: client.hidden?.value == true && group == nil, group: group
+                )
+            }
+            for tabs in Dictionary(grouping: clients.filter { places[$0.address]?.group != nil }, by: { places[$0.address]?.group }).values {
+                let inView = tabs.filter { $0.acceptsInput?.value != false && $0.hidden?.value != true }
+                // Behind a full-screen window none of them takes any input.
+                func age(_ client: Client) -> Int { client.focusHistoryID?.value.flatMap { $0 >= 0 ? $0 : nil } ?? .max }
+                let front = inView.count == 1 ? inView[0] : (inView.isEmpty ? tabs : inView).min { age($0) < age($1) }
+                if let front { places[front.address]?.isFrontTab = true }
+            }
+            return places
+        }
+
         func block(of monitor: Monitor?) -> Int? {
             guard let name = monitor?.name, let blocks else { return nil }
             for entry in blocks.split(separator: ",") {
@@ -328,6 +420,7 @@ enum HyprlandCommand {
         let hidden = Dictionary(grouping: mapped) { client in
             HyprlandState.HiddenPlace.allCases.first { client.workspace.name == "special:\($0.rawValue)" }
         }
+        let places = answer.places
         func named(_ clients: [Answer.Client]) -> [HyprlandState.Window] {
             let apps = clients.map { $0.isMessage ? String(localized: "Hyprland Message", bundle: #bundle) : appName(class: $0.class ?? "") }
             let counts = Dictionary(grouping: apps, by: \.self).mapValues(\.count)
@@ -336,7 +429,8 @@ enum HyprlandCommand {
                 let fullTitle = title.isEmpty ? app ?? String(localized: "Window", bundle: #bundle) : title
                 let label = counts[app] == 1 ? app ?? fullTitle : fullTitle
                 return HyprlandState.Window(id: client.address, label: label, title: fullTitle, app: app == fullTitle ? nil : app, isMessage: client.isMessage,
-                                            appID: client.class.flatMap { !client.isMessage && HyprlandIcons.isClass($0) ? $0 : nil })
+                                            appID: client.class.flatMap { !client.isMessage && HyprlandIcons.isClass($0) ? $0 : nil },
+                                            place: places[client.address])
             }
         }
         let currentWorkspace = number(monitor?.activeWorkspace.id)
@@ -804,6 +898,9 @@ final class ScriptedHyprland: Sendable {
         var isOffScreen = false
         /// Put away, whatever ``workspace`` says.
         var hidden: HyprlandState.HiddenPlace?
+        /// The windows with the same are tabs in one place, the first of them in view.
+        var group: String?
+        var isFullScreen = false
     }
 
     struct Desk: Sendable {
@@ -859,13 +956,16 @@ final class ScriptedHyprland: Sendable {
                 return Data(#"{"user":"\#(desk.user)","viewers":\#(desk.viewers),"shell":\#(shell),"desktop":{"locked":\#(desk.isLocked)}}"#.utf8)
             }
             for line in command.replacing("\\\"", with: "\"").split(separator: "\n") { Self.follow(line, on: &desk) }
+            let frames = Self.frames(on: desk)
             let answer: [String: Any] = [
-                "clients": desk.clients.enumerated().map { index, client in
+                "clients": desk.clients.map { client in
                     ["address": client.address, "class": client.app, "title": client.title, "mapped": true,
-                     "at": [client.isOffScreen ? -40_000 : index * 100, 0], "size": [550, 150], "floating": client.isOffScreen,
+                     "at": Array((frames[client.address] ?? []).prefix(2)), "size": Array((frames[client.address] ?? []).suffix(2)),
+                     "floating": client.isOffScreen || desk.layouts[client.workspace] == .floating, "monitor": 0, "fullscreen": client.isFullScreen ? 2 : 0,
+                     "grouped": client.group.map { group in desk.clients.filter { $0.group == group }.map(\.address) } ?? [],
                      "workspace": client.hidden.map { ["type": "special", "name": "special:\($0.rawValue)"] } ?? ["id": client.workspace]] as [String: Any]
                 },
-                "monitors": [["name": "HEADLESS-1", "focused": true, "activeWorkspace": ["id": desk.current],
+                "monitors": [["id": 0, "name": "HEADLESS-1", "reserved": [0, 26, 0, 0], "focused": true, "activeWorkspace": ["id": desk.current],
                               "x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1, "transform": 0] as [String: Any]],
                 "window": desk.focused.map { ["address": $0] } ?? [:],
                 "accent": desk.accent,
@@ -877,6 +977,44 @@ final class ScriptedHyprland: Sendable {
             ]
             return (try? JSONSerialization.data(withJSONObject: answer)) ?? Data()
         }
+    }
+
+    /// The left, top, width and height of each window, as the layout of its workspace has them.
+    private static func frames(on desk: Desk) -> [String: [Int]] {
+        var frames: [String: [Int]] = [:]
+        let gap = 10, area = (x: 10, y: 36, width: 1900, height: 1034)
+        for (workspace, clients) in Dictionary(grouping: desk.clients, by: \.workspace) {
+            var places: [[ScriptedHyprland.Client]] = []
+            for client in clients where !client.isOffScreen && client.hidden == nil {
+                if let group = client.group, let index = places.firstIndex(where: { $0[0].group == group }) { places[index].append(client) } else { places.append([client]) }
+            }
+            var rest = area
+            // The one with the focus is in view.
+            let column = area.width * 2 / 5, focus = places.firstIndex { $0.contains { $0.address == desk.focused } } ?? 0
+            let offset = max(0, (focus + 1) * (column + gap) - gap - area.width)
+            for (index, tabs) in places.enumerated() {
+                var frame: [Int]
+                switch desk.layouts[workspace] {
+                case .scrolling where places.count > 1: frame = [area.x + index * (column + gap) - offset, area.y, column, area.height]
+                case .floating: frame = [160 + index % 5 * 330, 110 + index % 3 * 190, 900, 560]
+                default:
+                    frame = [rest.x, rest.y, rest.width, rest.height]
+                    if index < places.count - 1 {
+                        if rest.width >= rest.height {
+                            frame[2] = (rest.width - gap) / 2
+                            rest = (rest.x + frame[2] + gap, rest.y, rest.width - frame[2] - gap, rest.height)
+                        } else {
+                            frame[3] = (rest.height - gap) / 2
+                            rest = (rest.x, rest.y + frame[3] + gap, rest.width, rest.height - frame[3] - gap)
+                        }
+                    }
+                }
+                for client in tabs { frames[client.address] = client.isFullScreen ? [0, 0, 1920, 1080] : frame }
+            }
+            for client in clients where client.isOffScreen { frames[client.address] = [-40_000, 0, 550, 150] }
+            for client in clients where client.hidden != nil && !client.isOffScreen { frames[client.address] = [area.x, area.y, area.width, area.height] }
+        }
+        return frames
     }
 
     /// Made-up icons, with none for the terminal and the calculator.

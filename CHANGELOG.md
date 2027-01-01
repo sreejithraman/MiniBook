@@ -6,6 +6,7 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.3.0
 
+- Omarchy workspaces now show windows where they are on your screen. Turn on Show Windows, resize a window or float it over another, then hold the workspace to choose a small window.
 - On computers that support resizing, Fit This Device now fills the space around the toolbar.
   Try moving the toolbar from the bottom to the top or a side, then open and close the keyboard.
   Text may look smaller in windows where Retina won't fit at every toolbar position.

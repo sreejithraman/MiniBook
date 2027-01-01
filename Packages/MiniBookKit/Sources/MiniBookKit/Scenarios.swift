@@ -117,7 +117,7 @@ public enum ScenarioCatalog {
         "unreachable-tailscale", "hp-unavailable",
         "fallback", "unreliable-network", "fit-to-device", "busy", "tunnel-failed", "local-network-denied", "drop",
         "drop-files", "drop-displays", "slow-files", "reconnect-fails",
-        "remote-closed", "files-send-only", "file-drag", "remote-drag", "omarchy", "omarchy-crowded", "omarchy-hidden", "omarchy-new", "omarchy-no-ssh", "omarchy-asleep", "omarchy-theme",
+        "remote-closed", "files-send-only", "file-drag", "remote-drag", "omarchy", "omarchy-crowded", "omarchy-hidden", "omarchy-layouts", "omarchy-new", "omarchy-no-ssh", "omarchy-asleep", "omarchy-theme",
         "omarchy-ten", "omarchy-locked", "showcase", "saved-nearby",
         "mac-apps", "mac-spaces-one", "mac-spaces-eight", "mac-spaces-displays", "mac-spaces-backup", "mac-spaces-off", "mac-accent",
         "locked", "locked-asleep", "locked-apps", "password-field", "password-field-notice", "password-field-only", "password-field-closes", "password-field-drops",
@@ -360,11 +360,12 @@ public enum ScenarioCatalog {
                 scenario.fileDrags?.automaticDrag = (.seconds(1), [movie, "/Users/demo/Documents/Readme.txt"])
             }
             return ScenarioSetup(scenario)
-        case "omarchy", "omarchy-crowded", "omarchy-hidden", "omarchy-new", "omarchy-no-ssh", "omarchy-asleep", "omarchy-theme", "omarchy-ten", "omarchy-locked":
+        case "omarchy", "omarchy-crowded", "omarchy-hidden", "omarchy-layouts", "omarchy-new", "omarchy-no-ssh", "omarchy-asleep", "omarchy-theme", "omarchy-ten", "omarchy-locked":
             // A Linux desktop shared by WayShare: workspaces and windows on the laptop deck. "omarchy-new"
             // does not know this device's SSH key yet, and "omarchy-no-ssh" has SSH off until the third try.
             // "omarchy-asleep" is locked: its screen goes black.
             // "omarchy-crowded" has more windows on its workspaces than their cards have room for.
+            // "omarchy-layouts" has a workspace for each way to arrange windows, with tabs and a full-screen window.
             // "omarchy-hidden" has windows minimized and in the scratchpad.
             // "omarchy-theme" has a theme with a colour of its own, and so does "omarchy-ten", with ten workspaces. "omarchy-locked" locks a moment after
             // connecting, and unlocks for its user's password, "linux", and Return.
@@ -391,6 +392,22 @@ public enum ScenarioCatalog {
                     .init(address: "0xa7", app: "obsidian", title: "Reading list", workspace: 1),
                     .init(address: "0xb3", app: "chromium", title: "Weather", workspace: 2),
                     .init(address: "0xb4", app: "foot", title: "~", workspace: 2),
+                ]
+            }
+            if name == "omarchy-layouts" {
+                desk.clients = [
+                    .init(address: "0xa1", app: "foot", title: "~/app", workspace: 1),
+                    .init(address: "0xa2", app: "dev.zed.Zed", title: "Deck.swift", workspace: 1),
+                    .init(address: "0xa3", app: "chromium", title: "Pull requests", workspace: 1, group: "web"),
+                    .init(address: "0xa4", app: "obsidian", title: "Reading list", workspace: 1, group: "web"),
+                    .init(address: "0xb1", app: "chromium", title: "Dashboard", workspace: 2),
+                    .init(address: "0xb2", app: "signal", title: "Signal", workspace: 2),
+                    .init(address: "0xc1", app: "spotify", title: "Night Drive", workspace: 3),
+                    .init(address: "0xc2", app: "foot", title: "btop", workspace: 3),
+                    .init(address: "0xc3", app: "obsidian", title: "Ideas", workspace: 3),
+                    .init(address: "0xc4", app: "chromium", title: "Weather", workspace: 3),
+                    .init(address: "0xf1", app: "org.gnome.Nautilus", title: "Downloads", workspace: 4),
+                    .init(address: "0xf2", app: "dev.zed.Zed", title: "Map.swift", workspace: 4, isFullScreen: true),
                 ]
             }
             if name == "omarchy-hidden" {

@@ -1,0 +1,183 @@
+// Copyright © 2026 MiniBook contributors
+// SPDX-License-Identifier: Apache-2.0
+
+public import RemoteDesktopInteraction
+
+/// The windows on a workspace's card, each where it is on its monitor and with its share of it. One whose place is not
+/// known is never given one: it is in the list with the others that have no tile.
+public struct WorkspaceTiles: Sendable, Hashable {
+    public enum Edge: Sendable, Hashable, CaseIterable {
+        case left, right, top, bottom
+    }
+
+    public struct Tile: Sendable, Hashable, Identifiable {
+        public var window: HyprlandState.Window
+        /// In the card's own coordinates, as far as it is in view.
+        public var frame: ViewRect
+        /// Where a finger finds it: ``frame``, and around a small one what its neighbours can spare. Never any of
+        /// another small one.
+        public var target: ViewRect
+        /// Those further up cover the others.
+        public var level = 0
+        /// How many windows share this place as tabs.
+        public var tabs = 1
+        /// Where the window goes on past the card.
+        public var cut: Set<Edge> = []
+        public var isFloating = false
+        public var id: HyprlandState.Window.ID { window.id }
+
+        /// On a smaller one a finger would as often hit another, so there a tap goes to the workspace and not to what is
+        /// beside or under it. The list of a held card has them all.
+        public var canBeTapped: Bool { min(target.width, target.height) >= WorkspaceTiles.leastTarget }
+    }
+
+    /// In reading order.
+    public var tiles: [Tile] = []
+    /// The windows without a tile: those a scrolling layout has out of view or a full-screen window hides, and those
+    /// whose place is not known.
+    public var rest: [HyprlandState.Window] = []
+    /// The place of the button for ``rest``: beside the card's number, or that of the tiles where there are none. `nil`
+    /// where there is no room beside the number. No tile makes way for it: the list of the held card has them too.
+    public var more: ViewRect?
+    /// Where a scrolling layout goes on.
+    public var continues: Set<Edge> = []
+
+    /// The window that a tap here goes to. `nil` is for the workspace.
+    public func window(at point: ViewPoint) -> HyprlandState.Window? {
+        tiles.filter { $0.target.contains(point) }.max { $0.level < $1.level }.flatMap { $0.canBeTapped ? $0.window : nil }
+    }
+
+    static let target = 44.0, leastTarget = 24.0
+    /// Less of a window than this share of the screen is out of view.
+    private static let leastInView = 0.01
+    /// A full-screen window hides the others, unless a scrolling layout has moved it aside.
+    private static let covering = 0.8
+
+    /// - Parameters:
+    ///   - headerReserve: What the card's header has at its end.
+    ///   - numberWidth: What it has at its start.
+    public init(for windows: [HyprlandState.Window], focused: HyprlandState.Window.ID?, in card: ViewSize,
+                headerReserve: Double = 0, numberWidth: Double = WorkspaceMapLayout.numberWidth) {
+        var shown: [(window: HyprlandState.Window, place: HyprlandState.Place, tabs: Int)] = []
+        let groups = Dictionary(grouping: windows.filter { $0.place?.group != nil }) { $0.place?.group }
+        for window in windows {
+            guard let place = window.place, !place.isConcealed else { rest.append(window); continue }
+            guard let group = place.group, let tabs = groups[group], tabs.count > 1 else { shown.append((window, place, 1)); continue }
+            let front = tabs.first { $0.id == focused } ?? tabs.first { $0.place?.isFrontTab == true } ?? tabs[0]
+            if window.id == front.id { shown.append((window, place, tabs.count)) }
+        }
+        let screen = ViewRect(x: 0, y: 0, width: 1, height: 1)
+        let cover = shown.filter { item in
+            guard item.place.isFullScreen, let seen = item.place.frame.overlap(with: screen) else { return false }
+            return min(seen.width, seen.height) >= Self.covering
+        }.max { $0.place.level < $1.place.level }?.window.id
+        func isInView(_ place: HyprlandState.Place) -> Bool { place.frame.overlap(with: screen).map { min($0.width, $0.height) >= Self.leastInView } ?? false }
+        let tiled = shown.filter { $0.window.id == cover || (cover == nil || $0.place.isOverFullScreen) && isInView($0.place) }
+        let withTile = Set(tiled.map(\.window.id)), tabbed = Set(shown.map(\.window.id))
+        if cover == nil { for item in shown where !item.place.isFloating && !isInView(item.place) { continues.formUnion(Self.edges(past: item.place)) } }
+        // In reading order, as the list of the card has them.
+        rest = windows.filter { window in !withTile.contains(window.id) && (tabbed.contains(window.id) || rest.contains { $0.id == window.id }) }
+        let area = WorkspaceMapLayout.tileArea(in: card), room = card.width - numberWidth - headerReserve
+        if !rest.isEmpty {
+            if tiled.isEmpty {
+                more = area
+            } else if room >= WorkspaceMapLayout.moreWidth {
+                more = ViewRect(x: numberWidth, y: 0, width: min(room, 36), height: WorkspaceMapLayout.headerHeight)
+            }
+        }
+        for (window, place, tabs) in tiled {
+            if window.id == cover {
+                tiles.append(Tile(window: window, frame: area, target: area, level: place.level, tabs: tabs))
+                continue
+            }
+            let tile = Self.tile(of: place, in: area, of: card)
+            if !place.isFloating { continues.formUnion(tile.cut) }
+            tiles.append(Tile(window: window, frame: tile.frame, target: tile.frame, level: place.level, tabs: tabs, cut: tile.cut, isFloating: place.isFloating))
+        }
+        // Tiled windows don't cover each other, so a small one's target goes over its neighbours'.
+        let order = tiles.indices.sorted { a, b in
+            let (a, b) = (tiles[a], tiles[b])
+            if a.isFloating != b.isFloating { return b.isFloating }
+            return a.isFloating || cover != nil ? a.level < b.level : a.frame.area > b.frame.area
+        }
+        for (level, index) in order.enumerated() { tiles[index].level = level }
+        let frames = tiles
+        for index in tiles.indices {
+            tiles[index].target = Self.target(of: frames[index], among: frames, in: card)
+            if !tiles[index].canBeTapped { tiles[index].target = frames[index].frame }
+        }
+    }
+
+    /// Full windows fill the area, and those side by side are as far apart as any tiles. One that goes on past the
+    /// screen does so to the card's edge, though never over its number.
+    private static func tile(of place: HyprlandState.Place, in area: ViewRect, of card: ViewSize) -> (frame: ViewRect, cut: Set<Edge>) {
+        let gap = WorkspaceMapLayout.tileSpacing, unit = place.frame
+        let width = area.width + gap, height = area.height + gap
+        let x = area.x - gap / 2 + unit.x * width, y = area.y - gap / 2 + unit.y * height
+        var left = x + gap / 2, right = x + unit.width * width - gap / 2, top = y + gap / 2, bottom = y + unit.height * height - gap / 2
+        let cut = edges(past: place)
+        left = cut.contains(.left) ? max(left, 0) : max(left, area.minX)
+        right = cut.contains(.right) ? min(right, card.width) : min(right, area.maxX)
+        top = max(top, area.minY)
+        bottom = cut.contains(.bottom) ? min(bottom, card.height) : min(bottom, area.maxY)
+        // However small, it is there.
+        return (ViewRect(x: left, y: top, width: max(3, right - left), height: max(3, bottom - top)), cut)
+    }
+
+    private static func edges(past place: HyprlandState.Place) -> Set<Edge> {
+        var edges: Set<Edge> = [], unit = place.frame
+        // Full screen is over the desktop's bar too, and goes on nowhere for that.
+        if place.isFullScreen {
+            if unit.minX <= 0, unit.maxX >= 1 { (unit.x, unit.width) = (0, 1) }
+            if unit.minY <= 0, unit.maxY >= 1 { (unit.y, unit.height) = (0, 1) }
+        }
+        if unit.minX < -leastInView { edges.insert(.left) }
+        if unit.maxX > 1 + leastInView { edges.insert(.right) }
+        if unit.minY < -leastInView { edges.insert(.top) }
+        if unit.maxY > 1 + leastInView { edges.insert(.bottom) }
+        return edges
+    }
+
+    /// Up to ``target`` points each way: into what is free, and into a neighbour only where that keeps as much itself.
+    private static func target(of tile: Tile, among tiles: [Tile], in card: ViewSize) -> ViewRect {
+        let frame = tile.frame
+        // One that floats takes what it needs of the larger ones under it.
+        let others = tiles.filter { $0.id != tile.id && $0.frame.overlap(with: frame) == nil }.map(\.frame)
+        func grown(_ low: Double, _ high: Double, within bounds: (low: Double, high: Double), past spans: [(low: Double, high: Double, isSmall: Bool)]) -> (Double, Double) {
+            let missing = target - (high - low)
+            guard missing > 0 else { return (low, high) }
+            var least = bounds.low, most = bounds.high
+            for span in spans {
+                let spare = span.isSmall ? 0 : max(0, (span.high - span.low - target) / 2)
+                if span.high <= low + 0.01 { least = max(least, (span.high + low) / 2 - spare) }
+                if span.low >= high - 0.01 { most = min(most, (span.low + high) / 2 + spare) }
+            }
+            let before = max(0, low - least), after = max(0, most - high)
+            // Evenly, and the rest from the side that has more.
+            let first = min(before, max(missing / 2, missing - after))
+            return (low - first, high + min(after, missing - first))
+        }
+        let beside = others.filter { $0.minY < frame.maxY && $0.maxY > frame.minY }
+        let (left, right) = grown(frame.minX, frame.maxX, within: (0, card.width), past: beside.map { ($0.minX, $0.maxX, $0.isSmall) })
+        // Also those that it has just become wide enough to meet.
+        let above = others.filter { $0.minX < right && $0.maxX > left && !($0.minY < frame.maxY && $0.maxY > frame.minY) }
+        let (top, bottom) = grown(frame.minY, frame.maxY, within: (WorkspaceMapLayout.headerHeight, card.height), past: above.map { ($0.minY, $0.maxY, $0.isSmall) })
+        let reach = ViewRect(x: left, y: top, width: right - left, height: bottom - top)
+        // What is in view of a small one partly under it stays that one's.
+        let isOverSmall = tiles.contains {
+            $0.id != tile.id && $0.frame.isSmall && $0.frame.overlap(with: frame) != nil && $0.frame.overlap(with: reach) != $0.frame.overlap(with: frame)
+        }
+        return isOverSmall ? frame : reach
+    }
+}
+
+private extension ViewRect {
+    var area: Double { width * height }
+    /// For a finger, one way or the other: it has nothing to spare.
+    var isSmall: Bool { min(width, height) < WorkspaceTiles.target }
+
+    func overlap(with other: ViewRect) -> ViewRect? {
+        let left = max(minX, other.minX), right = min(maxX, other.maxX), top = max(minY, other.minY), bottom = min(maxY, other.maxY)
+        return right > left && bottom > top ? ViewRect(x: left, y: top, width: right - left, height: bottom - top) : nil
+    }
+}

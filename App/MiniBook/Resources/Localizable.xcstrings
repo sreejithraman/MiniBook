@@ -16,6 +16,7 @@
     "%@ · Encrypted" : {},
     "%@ · HDR" : {},
     "%@, %@" : {},
+    "%@, ^[%lld window](inflect: true) in tabs" : {},
     "%@, charging" : {},
     "%@, Invalid" : {},
     "%@, let go to copy" : {},
