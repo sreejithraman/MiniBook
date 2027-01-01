@@ -1354,6 +1354,15 @@ import Testing
         #expect(scripted.current.asked.filter { $0 == command }.count == 1)
     }
 
+    private func expectQuitDismissal(_ model: SessionModel, named: Bool, by change: () -> Void) throws {
+        model.askToQuit()
+        let old = try #require(model.quitQuestion)
+        #expect((old.app != nil) == named)
+        change()
+        #expect(model.quitQuestion == nil)
+        model.quit(old)
+    }
+
     @Test(arguments: [true, false]) func leavingAppsEndsTheQuitQuestion(named: Bool) async throws {
         let mac = ScriptedMac()
         let fixture = try Self.fixture(ssh: named ? mac : nil)
@@ -1366,20 +1375,10 @@ import Testing
         defer { model.macDesk.endWatching() }
         if named { try await waitUntil { model.frontApp != nil } }
         let hide = try #require(ShortcutCatalog.shortcut(withID: "windows.hide"))
-        let changes: [@MainActor () -> Void] = [
-            { model.openMore(); model.controls.dropMore() },
-            { model.setDeckPage(.trackpad); model.setDeckPage(.apps) },
-            { model.setDeckPage(.keyboard); model.setDeckPage(.apps) },
-            { model.perform(hide) },
-        ]
-        for change in changes {
-            model.askToQuit()
-            let old = try #require(model.quitQuestion)
-            #expect((old.app != nil) == named)
-            change()
-            #expect(model.quitQuestion == nil)
-            model.quit(old)
-        }
+        try expectQuitDismissal(model, named: named) { model.openMore(); model.controls.dropMore() }
+        try expectQuitDismissal(model, named: named) { model.setDeckPage(.trackpad); model.setDeckPage(.apps) }
+        try expectQuitDismissal(model, named: named) { model.setDeckPage(.keyboard); model.setDeckPage(.apps) }
+        try expectQuitDismissal(model, named: named) { model.perform(hide) }
         try await settle()
         #expect(keys(fixture.backend.sessions[0]).filter { $0 == .h || $0 == .q } == [.h])
         #expect(!mac.current.asked.contains { $0.contains("terminate") })
@@ -1559,21 +1558,15 @@ import Testing
         model.setDeckPage(.apps)
         let session = fixture.backend.sessions[0]
         let left = try #require(ShortcutCatalog.shortcut(withID: "system.spaceLeft"))
-        let changes: [@MainActor () -> Void] = [
-            { model.perform(MacShortcut.hide) }, { model.perform(MacShortcut.appSwitcher) }, { model.perform(left) }, { model.goToSpace(2) }, { model.switchToApp("com.apple.mail") },
-            {
-                // On another app's window, for all that is known.
-                model.pointerButtons(.primary, at: ViewPoint(x: 200, y: 200))
-                model.pointerButtons([], at: ViewPoint(x: 200, y: 200))
-            },
-        ]
-        for change in changes {
-            model.askToQuit()
-            let asked = try #require(model.quitQuestion)
-            #expect(asked.app == nil)
-            change()
-            #expect(model.quitQuestion == nil)
-            model.quit(asked)
+        try expectQuitDismissal(model, named: false) { model.perform(MacShortcut.hide) }
+        try expectQuitDismissal(model, named: false) { model.perform(MacShortcut.appSwitcher) }
+        try expectQuitDismissal(model, named: false) { model.perform(left) }
+        try expectQuitDismissal(model, named: false) { model.goToSpace(2) }
+        try expectQuitDismissal(model, named: false) { model.switchToApp("com.apple.mail") }
+        try expectQuitDismissal(model, named: false) {
+            // On another app's window, for all that is known.
+            model.pointerButtons(.primary, at: ViewPoint(x: 200, y: 200))
+            model.pointerButtons([], at: ViewPoint(x: 200, y: 200))
         }
         #expect(!keys(session).contains(.q))
         // ⌘Q of a keyboard asks nothing, and the question would be about the next app.
