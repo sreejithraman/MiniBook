@@ -291,6 +291,42 @@ final class LargeScreenKeyboardTests: XCTestCase {
         app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
     }
 
+    @MainActor
+    func testMovingTheToolbarAfterAddingTheTrackpadKeepsTheDesktopPanned() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Needs a sideways iPad.")
+        let app = try launch("fit-to-device", extra: ["-session.sideways.controlsEdge", "left"])
+        try turn(app, upright: false)
+        XCTAssertTrue(app.chooseKeyboard("keyboard-choice-keyboard"))
+        app.element("mac-keyboard").waitToExist()
+        XCTAssertFalse(app.element("deck-trackpad").exists)
+        let picture = app.element("remote-picture")
+        let fitted = picture.frameAtRest()
+        XCTAssertTrue(app.chooseKeyboard("keyboard-choice-keyboardAndTrackpad"))
+        app.element("deck-trackpad").waitToExist()
+        XCTAssertEqual(picture.frameAtRest(), fitted)
+
+        let desktop = app.remoteDisplay
+        let tap = CGVector(dx: 0.5, dy: 0.55)
+        let low = desktop.coordinate(withNormalizedOffset: tap)
+        desktop.pinch(withScale: 3, velocity: 2)
+        picture.waitForFrame("zoomed in") { $0.height > fitted.height + 150 }
+        let zoomed = picture.frame
+        let keyboardTop = app.element("mac-keyboard").frame.minY
+        let pointerY = desktop.frame.minY + desktop.frame.height * tap.dy
+        XCTAssertLessThan(pointerY, keyboardTop)
+        low.tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 clicks", timeout: 10))
+        desktop.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.18))
+            .press(forDuration: 0.05, thenDragTo: low, withVelocity: .slow, thenHoldForDuration: 0.3)
+        picture.waitForFrame("panned past the pointer") { pointerY + $0.minY - zoomed.minY > keyboardTop }
+        let panned = picture.frame
+        XCTAssertLessThan(app.element("control-strip").frame.midX, desktop.frame.midX)
+        app.moveToolbar(to: .right)
+        let moved = picture.frameAtRest()
+        XCTAssertEqual(moved.minY, panned.minY, accuracy: 1)
+        XCTAssertEqual(moved.height, panned.height, accuracy: 1)
+    }
+
     /// The choice shows at once, and is still there in the next session.
     @MainActor
     func testHoldingTheKeyboardsButtonChoosesTheKeyboard() throws {

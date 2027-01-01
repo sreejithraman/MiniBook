@@ -191,6 +191,20 @@ public struct SessionLayout: Sendable, Hashable {
                   topRow: hasRow && screen.hasOwnKeyboard ? TopRow(replacesKeys: !isRaised, screen: screen, place: place) : nil, panelWidth: panelWidth)
     }
 
+    /// The expanded toolbar at its saved edge and at each other edge where it fits.
+    public static func displayPanes(on screen: Screen, position: ControlStripPosition?, contents: ToolbarContents) -> (size: CGSize, alternatives: [CGSize]) {
+        let chosen = SessionLayout(screen, panel: nil, position: position, contents: contents)
+        var alternatives: [CGSize] = []
+        for edge in DisplayEdge.allCases where edge != chosen.edge {
+            let other = SessionLayout(screen, panel: nil, position: .init(edge: edge), contents: contents)
+            let size = other.desktop.size
+            if other.edge == edge, size != chosen.desktop.size, !alternatives.contains(size) {
+                alternatives.append(size)
+            }
+        }
+        return (chosen.desktop.size, alternatives)
+    }
+
     /// At the bottom of an upright screen. Otherwise at the edge that costs the desktop least, and at the bottom when that is close. Not by this computer's own
     /// shape, or the toolbar would change sides with the display.
     public static func automaticPosition(on screen: Screen, contents: ToolbarContents) -> ControlStripPosition {

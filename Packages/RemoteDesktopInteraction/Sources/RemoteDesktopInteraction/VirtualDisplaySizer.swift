@@ -30,19 +30,21 @@ public struct VirtualDisplaySizer: Sendable, Hashable {
     }
 
     public var limits: DisplayConfigurationLimits
-    /// Ask for Retina (2x) displays where the remote machine makes them (see ``proposal(forPane:deviceScale:limits:prefersRetina:)``).
+    /// Ask for Retina (2x) displays where the remote machine makes them.
     public var prefersRetina = true
     /// Seconds the pane must stay the same size before a proposal is made.
     public var debounceInterval: Double
 
     private struct Pending: Sendable, Hashable {
         var pane: ViewSize
+        var screen: ViewSize?
+        var alternatePanes: [ViewSize]
         var deviceScale: Double
         var time: Double
     }
 
     private var pending: Pending?
-    /// The proposal most recently returned by ``poll(at:)`` or recorded with ``markApplied(_:)``.
+    /// The proposal most recently returned by ``poll(at:accepting:)`` or recorded with ``markApplied(_:)``.
     public private(set) var lastProposal: Proposal?
 
     public init(limits: DisplayConfigurationLimits, debounceInterval: Double = 0.35) {
@@ -62,6 +64,8 @@ public struct VirtualDisplaySizer: Sendable, Hashable {
     ///    upright), there is no Retina display of the pane's shape and rule 2 applies.
     /// 2. On a dense screen otherwise: twice the pane's points at scale 1, residual zoom 0.5 — the
     ///    pixels a scale-2 display of the pane's size would have had, the Mac drawn at half size.
+    ///    When controls leave only part of `screen`, keep the pixel density of the whole display
+    ///    fitted there, up to the device's own density.
     /// 3. A screen that is not dense (a 1x external monitor): the pane's point size at scale 1.
     /// 4. A scale-1 request below ``DisplayConfigurationLimits/minimumPointSize`` grows uniformly
     ///    until it reaches the minimum.
@@ -72,17 +76,31 @@ public struct VirtualDisplaySizer: Sendable, Hashable {
     ///
     /// Dimensions are even and never below the minimum for the request's scale.
     public static func proposal(
-        forPane pane: ViewSize, deviceScale: Double, limits: DisplayConfigurationLimits, prefersRetina: Bool = true
+        forPane pane: ViewSize, deviceScale: Double, limits: DisplayConfigurationLimits, prefersRetina: Bool = true,
+        screen: ViewSize? = nil, alternatePanes: [ViewSize] = []
     ) -> Proposal? {
         guard limits.maximumVirtualDisplays > 0, !pane.isEmpty, pane.width >= 1, pane.height >= 1 else { return nil }
         let density = deviceScale.isFinite && deviceScale > 0 ? deviceScale : 1
-        // At scale 2 a remote point covers one pane point: `density` device pixels.
         let isDense = density > 1.25
-        if isDense, prefersRetina {
-            let retina = fitted(pane: pane, scale: 2, multiple: density / 2, limits: limits)
-            if !retina.isCut { return retina.proposal }
+        // A toolbar move must not change the size of text. Use Retina only if the whole
+        // screen and every toolbar position fit within the computer's Retina limits.
+        func retina(_ size: ViewSize) -> Proposal? {
+            guard isDense, prefersRetina, !size.isEmpty else { return nil }
+            let result = fitted(pane: size, scale: 2, multiple: density / 2, limits: limits)
+            return result.isCut ? nil : result.proposal
         }
-        return fitted(pane: pane, scale: 1, multiple: isDense ? 2 : 1, limits: limits).proposal
+        let whole = screen ?? pane
+        let wholeRetina = retina(whole)
+        if wholeRetina != nil, let candidate = retina(pane), alternatePanes.allSatisfy({ retina($0) != nil }) {
+            return candidate
+        }
+        var multiple = isDense ? 2.0 : 1.0
+        if density > multiple, whole != pane {
+            let baseline = wholeRetina ?? fitted(pane: whole, scale: 1, multiple: multiple, limits: limits).proposal
+            let points = max(Double(baseline.request.pointSize.width) / pane.width, Double(baseline.request.pointSize.height) / pane.height)
+            multiple = max(multiple, min(density, points * Double(baseline.request.scale)))
+        }
+        return fitted(pane: pane, scale: 1, multiple: multiple, limits: limits).proposal
     }
 
     /// A request of `scale` covering `multiple` remote points per pane point, held within the limits.
@@ -151,23 +169,24 @@ public struct VirtualDisplaySizer: Sendable, Hashable {
 
     /// Records the pane's current size. Restarts the debounce timer whenever the size differs from
     /// the previous call.
-    public mutating func paneChanged(to pane: ViewSize, deviceScale: Double, at time: Double) {
-        if let pending, pending.pane == pane, pending.deviceScale == deviceScale { return }
-        pending = Pending(pane: pane, deviceScale: deviceScale, time: time)
+    public mutating func paneChanged(to pane: ViewSize, deviceScale: Double, at time: Double, screen: ViewSize? = nil, alternatePanes: [ViewSize] = []) {
+        if let pending, pending.pane == pane, pending.screen == screen, pending.alternatePanes == alternatePanes, pending.deviceScale == deviceScale { return }
+        pending = Pending(pane: pane, screen: screen, alternatePanes: alternatePanes, deviceScale: deviceScale, time: time)
     }
 
-    /// When ``poll(at:)`` should next be called; `nil` when nothing is waiting.
+    /// When ``poll(at:accepting:)`` should next be called; `nil` when nothing is waiting.
     public var nextDeadline: Double? {
         pending.map { $0.time + debounceInterval }
     }
 
     /// Returns a proposal once the pane has been stable for the debounce interval, provided it asks
     /// for something different from the last proposal. A storm of resizes yields one proposal.
-    public mutating func poll(at time: Double) -> Proposal? {
+    public mutating func poll(at time: Double, accepting: (VirtualDisplayRequest) -> Bool = { _ in true }) -> Proposal? {
         guard let waiting = pending, time >= waiting.time + debounceInterval else { return nil }
         pending = nil
-        guard let proposal = Self.proposal(forPane: waiting.pane, deviceScale: waiting.deviceScale, limits: limits, prefersRetina: prefersRetina),
-              proposal.request != lastProposal?.request
+        guard let proposal = Self.proposal(forPane: waiting.pane, deviceScale: waiting.deviceScale, limits: limits, prefersRetina: prefersRetina,
+                                           screen: waiting.screen, alternatePanes: waiting.alternatePanes),
+              proposal.request != lastProposal?.request, accepting(proposal.request)
         else { return nil }
         lastProposal = proposal
         return proposal

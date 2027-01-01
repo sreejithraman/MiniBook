@@ -5,6 +5,7 @@
 
 public import CoreGraphics
 public import Foundation
+import AppleScreenSharing
 import Observation
 import TailRemoteBackend
 public import RemoteDesktopCore
@@ -428,7 +429,7 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var displayOnItsWay: VirtualDisplayRequest?
     /// The first display of the last request the computer answered, whatever size it made of it.
     @ObservationIgnored private var answeredDisplay: VirtualDisplayRequest?
-    @ObservationIgnored private var displayRequestSerial = 0
+    @ObservationIgnored public private(set) var displayRequestSerial = 0
     /// What the connection's options asked of displays the back end makes by itself.
     @ObservationIgnored private var wantsHDRAtConnect = false
     /// Bumped for every connection attempt so late callbacks from an old one are ignored.
@@ -442,6 +443,10 @@ public final class SessionModel: Identifiable {
     /// Touch mode, when the remote machine takes fingers as they are: it stands in for
     /// `touchInterpreter`.
     @ObservationIgnored private var directTouch: DirectTouchInterpreter?
+    @ObservationIgnored private var stagedControls: (
+        toolbar: [ToolbarPose: ToolbarPlace],
+        panel: StagePanel
+    )?
     /// The desktop on its way to make room: where it ends, and what was last shown of the way.
     @ObservationIgnored private var stageMove: (end: ViewportModel, shown: ViewportModel, pointer: PixelPoint)?
     @ObservationIgnored var stageTrackpad = TrackpadInterpreter(zoomAnchor: .touchCentroid)
@@ -464,7 +469,13 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var keyRepeat: Task<Void, Never>?
     @ObservationIgnored private var activeShortcut: ActiveShortcut?
     @ObservationIgnored private var sizer: VirtualDisplaySizer?
-    /// The virtual display asked for when connecting, if any.
+    @ObservationIgnored private var fittedPane: ViewSize?
+    @ObservationIgnored private var alternatePanes: [ViewSize] = []
+    /// The pane that the current display was sized for, until the computer answers a resize.
+    @ObservationIgnored private var displayedPane: ViewSize?
+    /// A toolbar can temporarily clamp a panned edge while the old display is still showing.
+    @ObservationIgnored private var resizeAnchor: (point: PixelPoint, shown: ViewportModel)?
+    /// The opening display, replaced only after a successful resize.
     @ObservationIgnored private var requestedDisplay: VirtualDisplaySizer.Proposal?
     /// Which virtual displays were last asked for in HDR, in order.
     @ObservationIgnored private var requestedHDR: [Bool] = []
@@ -1419,7 +1430,15 @@ public final class SessionModel: Identifiable {
             return
         }
         if previous?.pixelSize != display.pixelSize || restart {
-            uiState.viewport.contentSize = display.pixelSize
+            let pane = computer.display == .fitToDevice && stageScreen != nil && display.kind == .virtual ? fittedPane : nil
+            if let displayedPane, let pane, previous?.id == display.id {
+                let point = resizeAnchor.flatMap { $0.shown == uiState.viewport ? $0.point : nil }
+                uiState.viewport.resizeDisplay(to: display.pixelSize, from: displayedPane, in: pane, centredOn: point)
+            } else {
+                uiState.viewport.contentSize = display.pixelSize
+            }
+            resizeAnchor = nil
+            displayedPane = pane
             uiState.pointer = display.clamping(uiState.pointer)
         }
         if restart, let session {
@@ -1501,6 +1520,7 @@ public final class SessionModel: Identifiable {
         displayRequestTask?.cancel()
         displayRequestTask = nil
         displayOnItsWay = nil
+        resizeAnchor = nil
         answeredDisplay = nil
         timerTask?.cancel()
         timerTask = nil
@@ -3532,31 +3552,71 @@ public final class SessionModel: Identifiable {
         if let savedDefaults { PinnedCommands.save(pinned, for: desktopKind, in: savedDefaults) }
     }
 
+    /// A different panel can occupy exactly the same space.
+    public struct StagePanel: Equatable, Sendable {
+        let page: DeckPage?
+        let keyboard: KeyboardChoice?
+        let more: Bool
+        let password: Bool
+        let width: Double?
+    }
+
+    public var stagePanel: StagePanel {
+        let page = deckPage
+        return StagePanel(page: page, keyboard: page == .keyboard ? uiState.keyboardChoice : nil,
+                          more: uiState.isMoreOpen, password: uiState.isPasswordEntryPresented, width: uiState.sidePanelWidth)
+    }
+
     /// The stage view's geometry, in its own coordinate space. `safeArea`: what the desktop keeps free of, the toolbar and
-    /// the open panel too.
+    /// the open panel too. `displayPane` and `alternatePanes` are the spaces with just the expanded toolbar
+    /// at its saved edge and at other available edges, before any animation.
     ///
     /// `goal` is where an animation of the insets ends. The desktop's own place there is decided once, so it doesn't depend on
     /// the steps between, and each of them shows it nearer.
-    public func stageLayoutChanged(size: CGSize, safeArea: ViewInsets, goal: ViewInsets? = nil, deviceScale: Double) {
+    public func stageLayoutChanged(size: CGSize, safeArea: ViewInsets, goal: ViewInsets? = nil, deviceScale: Double,
+                                   displayPane: CGSize? = nil, alternatePanes: [CGSize] = [], panel: StagePanel? = nil) {
         let shown = uiState.viewport, goal = goal ?? safeArea
         // Moved or zoomed on the way, it goes on from there.
         let last = stageMove.flatMap { $0.shown == shown ? $0 : nil }
         var end = last?.end ?? shown
+        let oldPane = stagePane, oldAlternate = self.alternatePanes
+        fittedPane = displayPane.map { ViewSize(width: $0.width, height: $0.height) }
+        self.alternatePanes = alternatePanes.map { ViewSize(width: $0.width, height: $0.height) }
+        let viewSize = ViewSize(width: size.width, height: size.height)
+        let panel = panel ?? stagePanel
+        let keepsPlace = end.mode == .free && sizer != nil && stageScreen != nil
+        let panelChanged = keepsPlace && (stagedControls.map { $0.panel != panel } ?? false)
+        let samePane = !panelChanged && end.viewSize == viewSize
+        let movesToolbar = keepsPlace && samePane && uiState.toolbarPlaces != stagedControls?.toolbar
+        stagedControls = (uiState.toolbarPlaces, panel)
+        var anchor = resizeAnchor.flatMap { samePane && $0.shown == shown ? $0.point : nil }
+        if movesToolbar, anchor == nil { anchor = end.resizeAnchor }
         let isCovered = goal != end.safeAreaInsets
-        end.viewSize = ViewSize(width: size.width, height: size.height)
+        end.viewSize = viewSize
         end.safeAreaInsets = goal
         end.deviceScale = deviceScale
-        // A panel that opens over a zoomed desktop leaves the pointer in sight.
-        if isCovered || last.map({ $0.pointer != uiState.pointer }) == true, acceptsInput, uiState.inputMode == .trackpad || deckPage != nil {
+        if movesToolbar, let anchor {
+            end.pan(by: end.availableRect.center - end.viewPoint(for: anchor))
+        }
+        // Moving just the toolbar leaves a deliberate pan away from the pointer alone.
+        let pointerMoved = last.map { $0.pointer != uiState.pointer } ?? false
+        let followsPointer = uiState.inputMode == .trackpad || panel.page != nil
+        let needsReveal = pointerMoved || (isCovered && !movesToolbar)
+        if acceptsInput, (panelChanged && isCovered) || (followsPointer && needsReveal) {
             end.reveal(uiState.pointer)
+            anchor = nil
         }
         let left = safeArea.distance(to: goal), before = shown.safeAreaInsets.distance(to: goal)
         let viewport = left > 0 && before > 0 && shown.viewSize == end.viewSize ? end.approached(from: shown, left: min(left / before, 1)) : end
         stageMove = left > 0 ? (end, viewport, uiState.pointer) : nil
-        guard viewport != shown else { return }
-        uiState.viewport = viewport
-        pushGeometry()
-        paneChanged()
+        resizeAnchor = fittedPane == displayedPane ? nil : anchor.map { ($0, viewport) }
+        if viewport != shown {
+            uiState.viewport = viewport
+            pushGeometry()
+        }
+        if stagePane != oldPane || oldAlternate != self.alternatePanes || viewport.viewSize != shown.viewSize || viewport.deviceScale != shown.deviceScale {
+            paneChanged()
+        }
     }
 
     /// See ``SessionUIState/isSidePanelResizable``.
@@ -3585,8 +3645,7 @@ public final class SessionModel: Identifiable {
     /// picture is only there.
     private var stagePane: ViewSize {
         if externalDisplayMode == .externalOnly, let externalScreen { return externalScreen.size }
-        // Bars and input panels change the local fit, never the resolution negotiated with the Mac.
-        return uiState.viewport.bounds.size
+        return fittedPane ?? uiState.viewport.bounds.size
     }
 
     private var stagePaneScale: Double {
@@ -3594,19 +3653,27 @@ public final class SessionModel: Identifiable {
         return uiState.viewport.deviceScale
     }
 
+    private var stageScreen: ViewSize? {
+        externalDisplayMode == .externalOnly || fittedPane == nil ? nil : uiState.viewport.bounds.size
+    }
+
     private func virtualDisplayProposal() -> VirtualDisplaySizer.Proposal? {
-        VirtualDisplaySizer.proposal(forPane: stagePane, deviceScale: stagePaneScale, limits: displayLimits, prefersRetina: computer.prefersRetina)
+        VirtualDisplaySizer.proposal(forPane: stagePane, deviceScale: stagePaneScale, limits: displayLimits, prefersRetina: computer.prefersRetina,
+                                     screen: stageScreen, alternatePanes: stageScreen == nil ? [] : alternatePanes)
     }
 
     private var displayLimits: DisplayConfigurationLimits {
         if computer.backendID == BackendID.tailRemote { return TailRemoteBackend.displayLimits }
-        return session?.capabilities.displayConfiguration.value?.limits
-            ?? DisplayConfigurationLimits(
-                maximumVirtualDisplays: 1,
-                minimumPointSize: PixelSize(width: 800, height: 600),
-                maximumPixelSize: PixelSize(width: 3840, height: 2160),
-                canSelectPhysicalDisplays: false
-            )
+        if let limits = session?.capabilities.displayConfiguration.value?.limits { return limits }
+        if stageScreen != nil, computer.backendID == BackendID.appleScreenSharing, let kind {
+            return AppleScreenSharingBackend.displayLimits(count: 1, usesStrips: kind == .omarchy)
+        }
+        return DisplayConfigurationLimits(
+            maximumVirtualDisplays: 1,
+            minimumPointSize: PixelSize(width: 800, height: 600),
+            maximumPixelSize: PixelSize(width: 3840, height: 2160),
+            canSelectPhysicalDisplays: false
+        )
     }
 
     /// Fit This Device with a secondary display, in a session that has two virtual displays.
@@ -3664,6 +3731,7 @@ public final class SessionModel: Identifiable {
         displayRequestSerial += 1
         let serial = displayRequestSerial
         displayOnItsWay = requests.first
+        let proposal = sizer?.lastProposal
         let previous = displayRequestTask
         displayRequestTask = Task {
             // Once the queue drains, the layout is authoritative again.
@@ -3679,9 +3747,16 @@ public final class SessionModel: Identifiable {
             guard !Task.isCancelled, serial == displayRequestSerial, requests != applied else { return applied }
             do {
                 try await configuration.setVirtualDisplays(requests)
-                if !Task.isCancelled { answeredDisplay = requests.first }
+                if !Task.isCancelled {
+                    answeredDisplay = requests.first
+                    requestedDisplay = proposal
+                }
                 return requests
             } catch {
+                if serial == displayRequestSerial, !Task.isCancelled {
+                    sizer?.markApplied(requestedDisplay)
+                    resizeAnchor = nil
+                }
                 if computer.backendID == BackendID.tailRemote, phase == .connected,
                    serial == displayRequestSerial, !Task.isCancelled {
                     show(SessionBanner(
@@ -3783,7 +3858,8 @@ public final class SessionModel: Identifiable {
             return
         }
         let clock = dependencies.clock
-        sizer?.paneChanged(to: stagePane, deviceScale: stagePaneScale, at: clock.uptime)
+        sizer?.paneChanged(to: stagePane, deviceScale: stagePaneScale, at: clock.uptime, screen: stageScreen,
+                           alternatePanes: stageScreen == nil ? [] : alternatePanes)
         sizerTask?.cancel()
         guard var deadline = sizer?.nextDeadline else { return }
         if let windowMovedAt { deadline = max(deadline, windowMovedAt + Self.screenChangeSettleTime) }
@@ -3793,11 +3869,11 @@ public final class SessionModel: Identifiable {
             // A new size, or the one there is: a pane that moved to another screen may need HDR, or
             // no longer have it, at any size.
             let keepsItsSize = self.keepsItsOwnSize
-            let proposal = self.sizer?.poll(at: clock.uptime)
-            guard let first = proposal?.request ?? self.sizer?.lastProposal?.request ?? self.requestedDisplay?.request else { return }
+            let proposal = self.sizer?.poll(at: clock.uptime) { !keepsItsSize && !self.isCloseEnough($0) }
+            if proposal == nil, self.displayOnItsWay == nil { self.resizeAnchor = nil }
+            guard let first = self.sizer?.lastProposal?.request ?? self.requestedDisplay?.request else { return }
             let requests = self.displayRequests(first: first)
-            let resizes = proposal.map { !keepsItsSize && !self.isCloseEnough($0.request) } ?? false
-            guard resizes || requests.map(\.wantsHDR) != self.requestedHDR else { return }
+            guard proposal != nil || requests.map(\.wantsHDR) != self.requestedHDR else { return }
             self.requestDisplays(requests, from: configuration)
         }
     }
@@ -3957,15 +4033,31 @@ public final class SessionModel: Identifiable {
         externalRenderer.setLocalPointer(display.id == pointerDisplay?.id ? uiState.pointer : nil)
     }
 
-    /// A resize takes the remote machine a second or two and blanks nothing but is still a
-    /// disturbance, so a pane that changed by a bar's height (a toolbar appearing, say) keeps the
-    /// display it has and letterboxes by those few points instead.
+    /// A small change in pixel count can still leave wide strips on an iPad. A resize takes a
+    /// second or two, so keep the display if it already fits within three points on each side.
     private func isCloseEnough(_ request: VirtualDisplayRequest) -> Bool {
         guard let display = selectedDisplay, display.kind == .virtual else { return false }
         // Against the display on its way, when one is: the layout still shows the one it replaces,
         // and a device turned back to that shape would be left with the other.
+        // TailRemote can report the video dimensions without the desktop's backing scale.
+        let acceptedScale = computer.backendID == BackendID.tailRemote ? requestedDisplay?.request.scale : nil
+        let scale = (displayOnItsWay?.scale ?? acceptedScale).map { Double($0) } ?? display.scale
+        if stageScreen != nil, Double(request.scale) != scale { return false }
         let current = displayOnItsWay.map { PixelSize(width: $0.pointSize.width * $0.scale, height: $0.pointSize.height * $0.scale) } ?? display.pixelSize
-        return Self.isClose(request, to: current)
+        let close = Self.isClose(request, to: current)
+        guard stageScreen != nil, !current.isEmpty else { return close }
+        let pane = stagePane
+        func gap(_ size: PixelSize) -> Double {
+            let width = Double(size.width), height = Double(size.height)
+            let fit = min(pane.width / width, pane.height / height)
+            return max(pane.width - width * fit, pane.height - height * fit) / 2
+        }
+        let strip = gap(current)
+        if close { return strip <= 3 || strip <= gap(request.pointSize) }
+        // A lower minimum learned at connection time can make a smaller display possible in a
+        // narrow window. Keep the sharper one we just asked for if it already fits.
+        return strip <= 3
+            && current.width >= request.pointSize.width * request.scale && current.height >= request.pointSize.height * request.scale
     }
 
     private static func isClose(_ request: VirtualDisplayRequest, to current: PixelSize) -> Bool {
