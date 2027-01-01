@@ -1631,6 +1631,6 @@ extension WorkspaceMapLayout {
     /// The height of the Apps page's apps above its keys in a deck this tall: the map's, or none
     /// where only the keys and the trackpad fit. `nil` where not even those do.
     public static func appsHeight(inDeckOf height: Double) -> Double? {
-        cardsHeight(inDeckOf: height) ?? (height >= actionsHeight + minimumTrackpad + 2 * rowSpacing ? 0 : nil)
+        cardsHeight(inDeckOf: height) ?? (height >= actionsHeight + DeckLayout.minimumPadHeight + 2 * rowSpacing ? 0 : nil)
     }
 }

@@ -6,11 +6,10 @@ import RemoteDesktopInteraction
 import SwiftUI
 import UIKit
 
-/// A map of a Mac's Spaces with its running apps below, above the deck's trackpad. A tap brings an app
+/// A row of a Mac's Spaces with its running apps below, above the deck's trackpad. A tap brings an app
 /// to the front, and holding one hides or quits it. All of that is asked for over SSH; without it the
-/// page says how to turn Remote Login on. The keys below work either way, on the app in front. A Mac
-/// that tells nothing of its Spaces has its apps on all of the page, under its battery and Sleep. A deck
-/// with room for only the keys has those two beside them.
+/// page says how to turn Remote Login on. The keys below work either way. A Mac that tells nothing of its
+/// Spaces has its apps on all of the page.
 struct MacAppsPage: View {
     let session: SessionModel
     /// The same whatever the page shows, so that the keys and the trackpad below stay put. Zero in a
@@ -19,8 +18,15 @@ struct MacAppsPage: View {
     private var settings = LaptopKeyboardSettings()
     @State private var presses = 0
     @State private var images = AppIconImages()
+    @State private var quitWidth: CGFloat = 0
+    @State private var askedAt: ContinuousClock.Instant?
     @Namespace private var front
+    @AccessibilityFocusState private var focus: Focus?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverOn
+    @Environment(\.accessibilitySwitchControlEnabled) private var isSwitchControlOn
+
+    fileprivate enum Focus { case quit, question }
 
     private static let spacing = CGFloat(WorkspaceMapLayout.rowSpacing)
 
@@ -54,7 +60,10 @@ struct MacAppsPage: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("mac-apps")
         .onAppear { session.macDesk.beginWatching() }
-        .onDisappear { session.macDesk.endWatching() }
+        .onDisappear {
+            session.macDesk.endWatching()
+            session.cancelQuit()
+        }
     }
 
     /// The page has the Spaces, or is about to. Wherever there is room for the Mac's apps while it can
@@ -70,8 +79,8 @@ struct MacAppsPage: View {
         let map = cardsHeight > 0 && session.macDesk.state != nil ? session.macDesk.map : nil
         // With the Mac's shortcuts for them off, the map's buttons only say so.
         let hasSteps = map.map { !$0.showsEverySpace && $0.canStep } ?? false
-        // Over SSH, Hide and Quit are for an app and not its keys, which can still be wanted.
-        let keys = shortcuts(for: session, cardsHeight: cardsHeight).filter { session.macDesk.state == nil || ![.hide, .quit].contains($0) }
+        // Over SSH, Quit is for an app and not its keys, which can still be wanted.
+        let keys = shortcuts(for: session, cardsHeight: cardsHeight).filter { session.macDesk.state == nil || $0 != .quit }
         return (keys.map(\.shortcut) + (hasSteps ? MacSpaceStep.allCases.map(\.shortcut) : []))
             .map(SessionCommand.shortcut)
     }
@@ -80,7 +89,7 @@ struct MacAppsPage: View {
     /// switches between them.
     static func shortcuts(for session: SessionModel, cardsHeight: CGFloat) -> [MacShortcut] {
         (session.macDesk.state == nil || !showsMap(of: session, cardsHeight: cardsHeight) ? [.appSwitcher] : [])
-            + [.hide, .quit, .spotlight, .missionControl]
+            + [.spotlight, .missionControl, .quit]
     }
 
     // MARK: Spaces
@@ -95,6 +104,7 @@ struct MacAppsPage: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(height: hasNames ? MacMapLayout.rowHeight : nil)
             // In less the row at the top of the panel is all there is of them.
             if hasNames {
                 panel(state)
@@ -137,17 +147,8 @@ struct MacAppsPage: View {
     // MARK: Apps
 
     private func apps(_ state: MacState) -> some View {
-        VStack(spacing: 0) {
-            MacStatusLine(session: session, battery: state.battery)
-                .frame(height: WorkspaceMapLayout.headerHeight)
-                .padding(.horizontal, 10)
-            ScrollView {
-                tiles(state.apps, front: state.frontApp)
-                    .padding(.horizontal, 6)
-                    .padding(.bottom, 6)
-            }
+        ScrollView { tiles(state.apps, front: state.frontApp).padding(6) }
             .scrollBounceBehavior(.basedOnSize)
-        }
     }
 
     private func tile(_ app: MacState.App, isFront: Bool) -> some View {
@@ -239,29 +240,72 @@ struct MacAppsPage: View {
 
     // MARK: Keys
 
-    /// The battery and Sleep are here unless they are above the apps.
     private var actions: some View {
+        let question = session.quitQuestion
         // Beside the picture there is only room for the icons. A name on only some of the keys looks broken.
-        ViewThatFits(in: .horizontal) {
+        return ViewThatFits(in: .horizontal) {
             actions(named: true)
             actions(named: false)
         }
+        .allowsHitTesting(question == nil)
+        .accessibilityHidden(question != nil)
+        .overlay {
+            if let question {
+                ask(question).transition(reduceMotion ? .opacity : .move(edge: .trailing))
+            }
+        }
         .buttonStyle(KeyCapButtonStyle())
         .frame(height: WorkspaceMapLayout.actionsHeight)
+        .clipShape(.rect(cornerRadius: KeyTone.cornerRadius))
+        .animation(reduceMotion ? .easeOut(duration: 0.18) : .snappy(duration: 0.26), value: question)
+        .task(id: question) {
+            guard question != nil, !isVoiceOverOn, !isSwitchControlOn else { return }
+            try? await Task.sleep(for: .seconds(5))
+            if !Task.isCancelled { session.cancelQuit() }
+        }
+        .onChange(of: question) { old, new in
+            // Whatever ended it, it does not come back by itself.
+            if new == nil { session.cancelQuit() }
+            focus = new != nil ? .question : old != nil ? .quit : nil
+        }
     }
 
     private func actions(named: Bool) -> some View {
-        let state = session.macDesk.state
-        let hasStatus = state != nil && (showsMap || cardsHeight == 0)
-        return HStack(spacing: Self.spacing) {
-            if hasStatus, let battery = state?.battery {
-                // One key more than under the map leaves less width for it.
-                let isStacked = !showsMap
-                MacBattery(battery: battery, showsState: false, isStacked: isStacked).padding(.horizontal, isStacked ? 0 : 4).fixedSize()
-            }
+        HStack(spacing: Self.spacing) {
             ForEach(Self.shortcuts(for: session, cardsHeight: cardsHeight), id: \.self) { action($0, isNamed: named) }
-            if hasStatus { MacSleepButton(session: session) { keyLabel("Sleep", icon: "moon.zzz", isNamed: named) } }
         }
+    }
+
+    /// Quit's question, over the keys. Cancel is as wide as Quit was and in its place, where a second tap may land.
+    private func ask(_ question: SessionModel.QuitQuestion) -> some View {
+        HStack(spacing: Self.spacing) {
+            Group {
+                if let app = question.app { Text("Quit \(app.name)?") } else { Text("Quit the app in front?") }
+            }
+            .font(.footnote.weight(.semibold))
+            .lineLimit(2)
+            .minimumScaleFactor(0.8)
+            .padding(.leading, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityFocused($focus, equals: .question)
+            .accessibilityIdentifier("quit-question")
+            Button {
+                // On its way in, it passes under the finger.
+                guard askedAt.map({ $0.duration(to: .now) > .milliseconds(350) }) ?? true else { return }
+                act { session.quit(question) }
+            } label: {
+                Text("Quit").font(.footnote.weight(.semibold)).foregroundStyle(.white)
+            }
+            .buttonStyle(QuitButtonStyle())
+            .frame(width: 74)
+            .accessibilityIdentifier("quit-confirm")
+            Button { session.cancelQuit() } label: { Text("Cancel").font(.footnote.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8) }
+                .frame(width: max(quitWidth, 76))
+                .accessibilityIdentifier("quit-cancel")
+        }
+        .background(Color(uiColor: .secondarySystemBackground))
+        .accessibilityElement(children: .contain)
+        .accessibilityAction(.escape) { session.cancelQuit() }
     }
 
     private func face(of shortcut: MacShortcut) -> (title: LocalizedStringKey, icon: String) {
@@ -276,7 +320,13 @@ struct MacAppsPage: View {
 
     private func action(_ shortcut: MacShortcut, isNamed: Bool) -> some View {
         let (title, icon) = face(of: shortcut)
-        return Button { act { session.perform(shortcut) } } label: {
+        return Button {
+            act {
+                guard shortcut == .quit else { return session.perform(shortcut) }
+                askedAt = .now
+                session.askToQuit()
+            }
+        } label: {
             // Not while the app in front is only being found out, as after every switch.
             keyLabel(title, icon: icon, isNamed: isNamed).opacity(session.frontApp != nil && !session.canPerform(shortcut) ? 0.35 : 1)
         }
@@ -284,6 +334,8 @@ struct MacAppsPage: View {
         .accessibilityLabel(shortcut.shortcut.title)
         .accessibilityShowsLargeContentViewer { Label(shortcut.shortcut.title, systemImage: icon) }
         .accessibilityIdentifier("mac-apps-\(shortcut)")
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { if shortcut == .quit { quitWidth = $0 } }
+        .modifier(FocusesQuit(isQuit: shortcut == .quit, focus: $focus))
     }
 
     private func keyLabel(_ title: LocalizedStringKey, icon: String, isNamed: Bool) -> some View {
@@ -301,78 +353,37 @@ struct MacAppsPage: View {
     }
 }
 
-/// The Mac's battery, where it has one, and Sleep.
-private struct MacStatusLine: View {
-    let session: SessionModel
-    let battery: MacState.Battery?
+private struct FocusesQuit: ViewModifier {
+    let isQuit: Bool
+    let focus: AccessibilityFocusState<MacAppsPage.Focus?>.Binding
 
-    var body: some View {
-        HStack(spacing: 8) {
-            if let battery { MacBattery(battery: battery, showsState: true) }
-            Spacer(minLength: 0)
-            MacSleepButton(session: session) {
-                Label("Sleep", systemImage: "moon.zzz").labelStyle(.titleAndIcon).frame(minHeight: 30).contentShape(.rect)
-            }
-            .tint(.primary)
-            .buttonStyle(StripButtonStyle())
-        }
-        .font(.footnote.weight(.medium))
-        .lineLimit(1)
+    func body(content: Content) -> some View {
+        if isQuit { content.accessibilityFocused(focus, equals: .quit) } else { content }
     }
 }
 
-/// Puts the Mac to sleep, once confirmed.
-private struct MacSleepButton<Label: View>: View {
-    let session: SessionModel
-    @ViewBuilder let label: Label
-    @State private var isConfirming = false
-
-    var body: some View {
-        Button { isConfirming = true } label: { label }
-            .disabled(!session.canSleepMac)
-            .accessibilityLabel("Sleep")
-            .accessibilityShowsLargeContentViewer { SwiftUI.Label("Sleep", systemImage: "moon.zzz") }
-            .accessibilityIdentifier("mac-sleep")
-            // On iPad, beside the button that asked.
-            .confirmationDialog("Put “\(session.title)” to Sleep?", isPresented: $isConfirming, titleVisibility: .visible) {
-                Button("Sleep") { session.sleepMac() }
-                    .accessibilityIdentifier("mac-sleep-confirm")
-            } message: {
-                Text("Its screen goes dark and the session ends.")
-            }
+private struct QuitButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(red: 0.84, green: 0.20, blue: 0.23).opacity(configuration.isPressed ? 0.7 : 1), in: .rect(cornerRadius: KeyTone.cornerRadius))
+            .contentShape(.rect)
     }
 }
 
-private struct MacBattery: View {
+/// How full a Mac's battery is.
+struct MacBattery: View {
     let battery: MacState.Battery
-    /// Says that it is charging in words, beside the symbol.
-    let showsState: Bool
-    /// The symbol is above the percentage.
-    var isStacked = false
 
     var body: some View {
-        HStack(spacing: 8) {
-            let symbol = Image(systemName: symbol(for: battery))
-            let percent = Text(Double(battery.percent) / 100, format: .percent).monospacedDigit()
-            Group {
-                if isStacked {
-                    VStack(spacing: 2) { symbol; percent }
-                } else {
-                    Label { percent } icon: { symbol }.labelIconToTitleSpacing(4)
-                }
-            }
+        Label { Text(Double(battery.percent) / 100, format: .percent).monospacedDigit() } icon: { Image(systemName: symbol(for: battery)) }
+            .labelIconToTitleSpacing(4)
+            .font(.footnote.weight(.medium))
+            .lineLimit(1)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Battery")
             .accessibilityValue(value(of: battery))
             .accessibilityIdentifier("mac-battery")
-            if showsState, battery.isCharging {
-                Text("Charging").foregroundStyle(Color.supportingText)
-            } else if showsState, battery.isOnPower {
-                Text("On Power").foregroundStyle(Color.supportingText)
-            }
-        }
-        .font(.footnote.weight(.medium))
-        .lineLimit(1)
     }
 
     private func symbol(for battery: MacState.Battery) -> String {

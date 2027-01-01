@@ -1350,6 +1350,85 @@ import Testing
         #expect(scripted.current.asked.filter { $0 == command }.count == 1)
     }
 
+    /// The question is about one app. Another in front ends it, and its answer then quits nothing.
+    @Test(arguments: [true, false]) func quitIsForTheAppThatTheQuestionNamed(byMiniBook: Bool) async throws {
+        let scripted = ScriptedMac()
+        let fixture = try Self.fixture(ssh: scripted)
+        let model = try await showingApps(fixture)
+        defer { model.disconnect() }
+        model.macDesk.beginWatching()
+        defer { model.macDesk.endWatching() }
+        try await waitUntil { model.frontApp != nil }
+        let front = try #require(model.frontApp)
+        func quits() -> [String] { scripted.current.asked.filter { $0.contains("terminate") } }
+
+        model.askToQuit()
+        let asked = try #require(model.quitQuestion)
+        #expect(asked.app == front)
+        model.cancelQuit()
+        #expect(model.quitQuestion == nil)
+        model.quit(asked)
+        model.askToQuit()
+        // The person switches, or the Mac does.
+        if byMiniBook { model.switchToApp("com.apple.mail") } else { scripted.change { $0.front = "com.apple.mail" } }
+        try await waitUntil { _ = await model.macDesk.look(); return model.frontApp?.id == "com.apple.mail" }
+        #expect(model.quitQuestion == nil)
+        // A tap already on its way.
+        model.quit(asked)
+        // Nor does the question come back with its app.
+        model.switchToApp(front.id)
+        #expect(model.quitQuestion == nil)
+        model.quit(asked)
+        try await settle()
+        #expect(quits().isEmpty)
+
+        try await waitUntil { _ = await model.macDesk.look(); return model.frontApp == front }
+        model.askToQuit()
+        model.quit(try #require(model.quitQuestion))
+        #expect(model.quitQuestion == nil)
+        try await waitUntil { !scripted.current.apps.contains { $0.id == front.id } }
+        #expect(quits() == [MacCommand.quit(front.id).commandLine] && keys(fixture.backend.sessions[0]).isEmpty)
+    }
+
+    /// Without SSH nobody knows which app that is, so the question goes as soon as MiniBook may have brought another forward.
+    @Test func withoutSSHQuitAsksAboutTheAppInFront() async throws {
+        let fixture = try Self.fixture(ssh: nil)
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        model.setDeckPage(.apps)
+        let session = fixture.backend.sessions[0]
+        let left = try #require(ShortcutCatalog.shortcut(withID: "system.spaceLeft"))
+        let changes: [@MainActor () -> Void] = [
+            { model.perform(MacShortcut.appSwitcher) }, { model.perform(left) }, { model.goToSpace(2) }, { model.switchToApp("com.apple.mail") },
+            {
+                // On another app's window, for all that is known.
+                model.pointerButtons(.primary, at: ViewPoint(x: 200, y: 200))
+                model.pointerButtons([], at: ViewPoint(x: 200, y: 200))
+            },
+        ]
+        for change in changes {
+            model.askToQuit()
+            let asked = try #require(model.quitQuestion)
+            #expect(asked.app == nil)
+            change()
+            #expect(model.quitQuestion == nil)
+            model.quit(asked)
+        }
+        #expect(!keys(session).contains(.q))
+        // ⌘Q of a keyboard asks nothing, and the question would be about the next app.
+        model.askToQuit()
+        let asked = try #require(model.quitQuestion)
+        model.perform(MacShortcut.quit)
+        #expect(model.quitQuestion == nil && keys(session).count { $0 == .q } == 1)
+        model.quit(asked)
+        #expect(keys(session).count { $0 == .q } == 1)
+        // Anything else leaves it.
+        model.askToQuit()
+        model.perform(MacShortcut.spotlight)
+        model.quit(try #require(model.quitQuestion))
+        #expect(model.quitQuestion == nil && keys(session).count { $0 == .q } == 2)
+    }
+
     /// Hide and Quit go to the app shown in front, and never as keys to one the Mac brought forward meanwhile.
     @Test func hideAndQuitNeverFallBackToKeysWhileTheAppsAreShown() async throws {
         let scripted = ScriptedMac()
@@ -2250,7 +2329,7 @@ import Testing
     @Test func aShortDeckKeepsTheKeys() {
         #expect(WorkspaceMapLayout.appsHeight(inDeckOf: 600) == WorkspaceMapLayout.cardsHeight(inDeckOf: 600))
         #expect(WorkspaceMapLayout.cardsHeight(inDeckOf: 234) == nil && WorkspaceMapLayout.appsHeight(inDeckOf: 234) == 0)
-        #expect(WorkspaceMapLayout.appsHeight(inDeckOf: 100) == nil)
+        #expect(WorkspaceMapLayout.appsHeight(inDeckOf: 120) == 0 && WorkspaceMapLayout.appsHeight(inDeckOf: 119) == nil)
     }
 }
 

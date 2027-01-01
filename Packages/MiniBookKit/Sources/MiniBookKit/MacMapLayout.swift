@@ -3,14 +3,14 @@
 
 public import RemoteDesktopInteraction
 
-/// How the cards of a Mac's Spaces share the map on the Apps page, and where on a card its windows
+/// How the cards of a Mac's Spaces share the one row they have on the Apps page, and where on a card its windows
 /// can be tapped.
 ///
-/// All of them are in view while they are big enough to read, and on a tall map to tap their windows. Beyond that
-/// they are on pages beside each other, each with whole rows and read like the first, with the edge of the next in view.
+/// All of them are in view while they are wide enough to read. Beyond that they are on pages beside each other,
+/// with the edge of the next in view.
 public struct MacMapLayout: Sendable, Hashable {
     /// Of a page.
-    public var columns: Int, rows: Int
+    public var columns: Int
     public var card: ViewSize
     public var pages: Int
     public var pageWidth: Double
@@ -21,70 +21,52 @@ public struct MacMapLayout: Sendable, Hashable {
     public static let target = 44.0
     /// The least that shows which windows are on a Space.
     public static let minimumCard = ViewSize(width: 104, height: 64)
-    /// The least of a card with a window's target above its foot.
-    static let tappableHeight = 2 * target
+    /// The row, where there is room: a card with a window's target above its foot.
+    public static let rowHeight = 2 * target
     /// The least in view of the page beside this one.
     public static let peek = 20.0
 
-    /// - Parameter aspect: The width of the Mac's display for each point of its height.
-    public init(spaces count: Int, aspect: Double, in size: ViewSize) {
-        let count = max(1, count)
-        // A display on its side, or a very wide one, still gets a card among the others.
-        let aspect = min(max(aspect, 1.3), 1.8)
-        func card(_ columns: Int, _ rows: Int, in width: Double) -> ViewSize {
+    public init(spaces count: Int, in size: ViewSize) {
+        let count = max(1, count), height = max(1, size.height)
+        func card(_ columns: Int, in width: Double) -> ViewSize {
             let width = max(1, (width - Self.spacing * Double(columns - 1)) / Double(columns))
-            let height = max(1, (size.height - Self.rowSpacing * Double(rows - 1)) / Double(rows))
             return ViewSize(width: min(width, height * 1.8), height: min(height, width / 1.1))
         }
-        // A lower map has too few rows of them to show how the Spaces lie. Where only two cards fit beside each other,
-        // lower ones would bring no more than a row into view.
-        let isNarrow = size.width < 3 * Self.minimumCard.width + 2 * Self.spacing
-        let leastRows = isNarrow ? 2.0 : 3
-        let hasRoom = size.height >= leastRows * Self.tappableHeight + (leastRows - 1) * Self.rowSpacing
-        let least = hasRoom ? Self.tappableHeight : Self.minimumCard.height
-        let whole = (1...count).map { columns in
-            let rows = (count + columns - 1) / columns
-            return (columns: columns, rows: rows, card: card(columns, rows, in: size.width))
-        }
-        .filter { count == 1 || $0.card.width >= Self.minimumCard.width && $0.card.height >= least }
-        .max { min($0.card.width, $0.card.height * aspect) < min($1.card.width, $1.card.height * aspect) }
-        if let whole {
-            (columns, rows, self.card, pages, pageWidth) = (whole.columns, whole.rows, whole.card, 1, size.width)
+        let whole = card(count, in: size.width)
+        if count == 1 || whole.width >= Self.minimumCard.width {
+            (columns, self.card, pages, pageWidth) = (count, whole, 1, size.width)
             return
         }
         let width = max(1, size.width - Self.peek - Self.spacing)
         columns = max(1, Int((width + Self.spacing) / (Self.minimumCard.width + Self.spacing)))
-        rows = max(1, Int((size.height + Self.rowSpacing) / (least + Self.rowSpacing)))
-        pages = (count + columns * rows - 1) / (columns * rows)
-        self.card = card(columns, rows, in: width)
+        pages = (count + columns - 1) / columns
+        self.card = card(columns, in: width)
         // No wider than its cards, which would keep the next page's out of view.
         pageWidth = self.card.width * Double(columns) + Self.spacing * Double(columns - 1)
     }
 
-    /// The places of the Spaces on a page, row by row.
-    public func rows(ofPage page: Int, spaces count: Int) -> [Range<Int>] {
-        (0..<rows).map { row in
-            let first = (page * rows + row) * columns
-            return min(first, count)..<min(first + columns, count)
-        }
-        .filter { !$0.isEmpty }
+    /// The places of the Spaces on a page.
+    public func places(onPage page: Int, spaces count: Int) -> Range<Int> {
+        min(page * columns, count)..<min((page + 1) * columns, count)
     }
 
-    public func page(of place: Int) -> Int { place / (columns * rows) }
+    public func page(of place: Int) -> Int { place / columns }
 
-    /// The height of the map and the apps under it, above the page's keys, in a deck this tall. `nil`
-    /// where there is no room for both with a trackpad.
+    /// The height of the Spaces, and of the apps with their names under them where there is room for a few rows, above
+    /// the page's keys in a deck this tall. The trackpad has the rest. `nil` where no Space would be big enough to tap.
     public static func height(inDeckOf deck: Double) -> Double? {
         let below = WorkspaceMapLayout.actionsHeight + rowSpacing
-        let page = min(deck - WorkspaceMapLayout.minimumTrackpad - rowSpacing, max(leastPage, deck * 0.62))
-        return page >= shortestPage ? page - below : nil
+        let room = deck - WorkspaceMapLayout.minimumTrackpad - rowSpacing - below
+        guard room >= target else { return nil }
+        let withApps = min(room, deck * 0.62 - below)
+        return withApps > 300 ? min(withApps, rowHeight + rowSpacing + mostApps) : min(room, rowHeight)
     }
 
-    private static let leastPage = 264.0, shortestPage = 180.0
+    /// Three rows of them.
+    private static let mostApps = 234.0
 
-    /// Of that height, what the apps have: a few rows with names where there is room, otherwise one
-    /// row of icons.
-    public static func appsHeight(of height: Double) -> Double { height > 300 ? 156 : 50 }
+    /// Of that height, what the apps have.
+    public static func appsHeight(of height: Double) -> Double { max(0, height - rowHeight - rowSpacing) }
 
     /// Where a card's windows can be tapped, as squares ``target`` points wide.
     public struct Targets: Sendable, Hashable {
@@ -159,7 +141,7 @@ public struct MacMapPaging: Sendable, Hashable {
     /// then: somebody is looking for another Space. So it does once they turned to it, until another Space is
     /// on screen: one more on another display is no reason. Pages of another size have to be lined up again.
     public func turn(from old: Self, isScrolling: Bool, isTurnedByHand: Bool) -> Turn? {
-        let isSameSize = old.layout.card == layout.card && old.layout.columns == layout.columns && old.layout.rows == layout.rows
+        let isSameSize = old.layout.card == layout.card && old.layout.columns == layout.columns
         if isScrolling { return isSameSize ? nil : .afterScrolling }
         if isTurnedByHand, isSameSize, old.space == space { return nil }
         return .now(isAnimated: old != self && old.layout == layout)

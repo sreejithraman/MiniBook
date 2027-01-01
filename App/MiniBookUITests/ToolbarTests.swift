@@ -149,10 +149,13 @@ final class ToolbarTests: XCTestCase {
     /// Full View covers the toolbar, and a nudge under it would be used up unseen.
     @MainActor
     func testANudgeWaitsUntilFullViewHasClosed() throws {
-        let app = XCUIApplication.minibook(nudgesToolbar: true, extra: ["-toolbar.nudges", "0"])
+        var app = XCUIApplication.minibook(nudgesToolbar: true, extra: ["-toolbar.nudges", "0"])
         let size = app.windowFrame.size
-        try XCTSkipUnless(size.width < 492 && size.height > size.width, "only on an iPhone held upright")
-        let computer = app.buttons["computer-Studio Mac"], keys = app.element("toolbar-key-strip"), panels = app.buttons["panels"]
+        try XCTSkipUnless(size.width < 492 && size.height > 800, "only on an iPhone held upright")
+        app.terminate()
+        // Only the workspaces have a Full View, in a panel too low for them.
+        app = XCUIApplication.minibook(scenario: "omarchy", nudgesToolbar: true, extra: ["-toolbar.nudges", "0"] + .keyboardReach(230, in: size, bottom: 34))
+        let computer = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'computer-'")).firstMatch, keys = app.element("toolbar-key-strip"), panels = app.buttons["panels"]
         let full = app.buttons["full-page"], done = app.buttons["full-page-done"]
         func place(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate { app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y)) }
         // The first session is to learn where things are. A look for them takes longer than a nudge waits.

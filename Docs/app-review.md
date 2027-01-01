@@ -29,8 +29,8 @@ Information → Notes** when a version with the feature is submitted.
 >
 > MiniBook then runs a short script on that Mac with the `osascript` tool that comes with macOS. It
 > reads which Spaces the Mac has, and the position and app of each window. It doesn't read window
-> titles or contents, installs nothing, and leaves nothing running. It runs only while the page is
-> open, or once more to finish a tap made just before it closed. Tapping a Space sends the Mac's own
+> titles or contents, installs nothing, and leaves nothing running. It runs only while the page,
+> the row of apps above another panel, or More is open, or once more to finish a tap made just before it closed. Tapping a Space sends the Mac's own
 > Control-Left or Control-Right shortcut. With more than one display, the pointer first moves to the
 > display that Space is on.
 >

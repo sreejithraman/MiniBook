@@ -13,6 +13,10 @@ made from the section for its version, so write entries as plain text for tester
 - On an iPhone Duo, the trackpad, the apps panel and MiniBook's keyboard no longer leave an empty strip below the camera.
   They now use the full width of the screen wherever they're clear of the camera and clock. To try it: close your Duo,
   hold it upright with the toolbar at the bottom, then open the trackpad.
+- The Mac's Apps panel is simpler. Your Spaces are in one row that you swipe sideways, and the keys below are Spotlight,
+  Mission Control and Quit. Quit now asks first, right where you tapped. Hide App, Sleep and the Mac's battery are in
+  More, and the Full View button is gone from this panel. To try it: with Show Apps on, open the apps panel and swipe
+  the Spaces, then tap Quit and Cancel.
 - When MiniBook types a password and leaves Return to you, a Return button appears if the keyboard is closed.
   It stays for six seconds, or longer with VoiceOver or Switch Control on. To try it, open the trackpad, select
   a password field on your Mac, tap Mac Password, then tap Return.

@@ -206,6 +206,17 @@ extension SessionCommandCatalog {
         ))
     }
 
+    /// What was a key under a Mac's apps before, unless the toolbar has it.
+    @Test func moreHidesAMacsAppAndPutsItToSleep() {
+        var mac = mac
+        #expect(Catalog.moreTiles(wide, in: mac, hasSleep: true).filter { [.hideApp, .sleep].contains($0) } == [.sleep])
+        mac.desktopPage = .apps
+        let more = Catalog.moreTiles(wide, in: mac, hasSleep: true)
+        #expect(more.firstIndex(of: .hideApp).map { more[$0 + 1] } == .sleep && !Catalog.moreTiles(wide, in: mac).contains(.sleep))
+        mac.pinned = [.shortcut(MacShortcut.hide.shortcut)]
+        #expect(!Catalog.moreTiles(wide, in: mac).contains(.hideApp) && Catalog.moreTiles(.collapsed, in: mac).contains(.hideApp))
+    }
+
     @Test func moreTakesWhatAShortToolbarHasNoRoomFor() {
         #expect(Catalog.moreTiles(shortest, in: mac) == tiles(.zoom, .fullScreen, .mute, .toggleInputMode, .paste) + [.passwords] + tiles(
             .files, .view, .remoteAction(.lockScreen), .curtain, .quality, .highDynamicRange, .desktopOnly, .pictureInPicture,

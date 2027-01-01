@@ -6,85 +6,46 @@ import Testing
 @testable import MiniBookKit
 
 @Suite struct MacMapLayoutTests {
-    /// An upright iPhone's map, above one row of apps.
-    private static let phone = ViewSize(width: 377, height: 158)
+    /// An upright iPhone's row of them.
+    private static let phone = ViewSize(width: 377, height: 88)
 
     @Test func aFewSpacesAreAllInView() {
-        let four = MacMapLayout(spaces: 4, aspect: 1.54, in: Self.phone)
-        #expect(four.columns == 2 && four.pages == 1 && four.card.height == 76)
-        let one = MacMapLayout(spaces: 1, aspect: 1.54, in: Self.phone)
-        #expect(one.columns == 1 && one.pages == 1 && one.card.height == 158 && one.card.width <= 158 * 1.8)
-        #expect(MacMapLayout(spaces: 6, aspect: 1.54, in: Self.phone).pages == 1)
-        // An iPad's panel has room for more.
-        #expect(MacMapLayout(spaces: 8, aspect: 1.54, in: ViewSize(width: 404, height: 420)).pages == 1)
+        let three = MacMapLayout(spaces: 3, in: Self.phone)
+        #expect(three.columns == 3 && three.pages == 1 && three.card.height == 88 && three.card.width > 120)
+        let one = MacMapLayout(spaces: 1, in: Self.phone)
+        #expect(one.columns == 1 && one.pages == 1 && one.card.height == 88 && one.card.width <= 88 * 1.8)
+        // An iPad's panel is wide enough for more.
+        #expect(MacMapLayout(spaces: 6, in: ViewSize(width: 800, height: 88)).pages == 1)
     }
 
-    @Test func manySpacesAreOnPagesOfWholeRows() {
-        let eight = MacMapLayout(spaces: 8, aspect: 1.54, in: Self.phone)
-        #expect(eight.columns == 3 && eight.rows == 2 && eight.pages == 2)
-        #expect(eight.rows(ofPage: 0, spaces: 8) == [0..<3, 3..<6] && eight.rows(ofPage: 1, spaces: 8) == [6..<8])
-        #expect((0..<8).map(eight.page) == [0, 0, 0, 0, 0, 0, 1, 1])
-        // On a folded iPhone Duo, one row.
-        let short = MacMapLayout(spaces: 8, aspect: 1.54, in: ViewSize(width: 377, height: 90))
-        #expect(short.columns == 3 && short.rows == 1 && short.pages == 3)
-        // As wide with a hundred.
-        #expect(MacMapLayout(spaces: 100, aspect: 1.54, in: Self.phone).card == eight.card)
-    }
-
-    @Test(arguments: [1, 2, 3, 5, 7, 8, 16, 40], [ViewSize(width: 377, height: 158), ViewSize(width: 351, height: 74), ViewSize(width: 300, height: 110), ViewSize(width: 640, height: 130), ViewSize(width: 404, height: 420), ViewSize(width: 800, height: 260), ViewSize(width: 359, height: 357), ViewSize(width: 351, height: 300), ViewSize(width: 304, height: 258)])
-    func cardsFitAndAreNeverTooSmall(count: Int, size: ViewSize) {
-        for aspect in [0.6, 1.54, 3.5] {
-            let layout = MacMapLayout(spaces: count, aspect: aspect, in: size)
-            let row = layout.card.width * Double(layout.columns) + MacMapLayout.spacing * Double(layout.columns - 1)
-            #expect(layout.card.height * Double(layout.rows) + MacMapLayout.rowSpacing * Double(layout.rows - 1) <= size.height + 0.01)
-            #expect(layout.card.width >= MacMapLayout.minimumCard.width && layout.card.height >= MacMapLayout.minimumCard.height)
-            // The edge of the next page's first card is in view, and only that.
-            if layout.pages == 1 {
-                #expect(layout.pageWidth == size.width && row <= size.width + 0.01)
-            } else {
-                let next = size.width - layout.pageWidth - MacMapLayout.spacing
-                #expect(abs(layout.pageWidth - row) < 0.01 && next > MacMapLayout.peek - 0.01 && next < layout.card.width)
-            }
-            // Each is on one page, in order.
-            #expect((0..<layout.pages).flatMap { layout.rows(ofPage: $0, spaces: count) }.flatMap(Array.init) == Array(0..<count))
-            for page in 0..<layout.pages { #expect(layout.rows(ofPage: page, spaces: count).joined().allSatisfy { layout.page(of: $0) == page }) }
+    /// However many there are, and however tall the map.
+    @Test(arguments: [1, 2, 3, 5, 7, 8, 16, 40], [ViewSize(width: 377, height: 88), ViewSize(width: 449, height: 88), ViewSize(width: 304, height: 46), ViewSize(width: 640, height: 88), ViewSize(width: 800, height: 260), ViewSize(width: 404, height: 420)])
+    func theyAreAlwaysInOneRow(count: Int, size: ViewSize) {
+        let layout = MacMapLayout(spaces: count, in: size)
+        let row = layout.card.width * Double(layout.columns) + MacMapLayout.spacing * Double(layout.columns - 1)
+        #expect(layout.card.height <= size.height && layout.card.height >= 44)
+        #expect(layout.card.width >= 82)
+        // The edge of the next page's first card is in view, and only that.
+        if layout.pages == 1 {
+            #expect(layout.columns == count && layout.pageWidth == size.width && row <= size.width + 0.01)
+        } else {
+            let next = size.width - layout.pageWidth - MacMapLayout.spacing
+            #expect(abs(layout.pageWidth - row) < 0.01 && next > MacMapLayout.peek - 0.01)
         }
+        // Each is on one page, in order.
+        #expect((0..<layout.pages).flatMap { layout.places(onPage: $0, spaces: count) } == Array(0..<count))
+        for page in 0..<layout.pages { #expect(layout.places(onPage: page, spaces: count).allSatisfy { layout.page(of: $0) == page }) }
     }
 
-    /// Two rows of them are enough where only two fit beside each other, and three where more do.
-    @Test(arguments: [(304.0, 182.0), (327, 258), (328, 276), (359, 276)]) func aPointLessIsTooLowForTheirWindows(width: Double, height: Double) {
-        func card(_ size: ViewSize) -> ViewSize { MacMapLayout(spaces: 12, aspect: 1.54, in: size).card }
-        #expect(card(.init(width: width, height: height)).height >= 88)
-        let smaller = height == 258 ? ViewSize(width: width + 1, height: height) : ViewSize(width: width, height: height - 1)
-        #expect(card(smaller).height < 88)
-    }
-
-    @Test func aLowMapKeepsMoreSpacesInView() {
-        let twelve = MacMapLayout(spaces: 12, aspect: 1.54, in: ViewSize(width: 800, height: 260))
-        #expect(twelve.pages == 1 && twelve.rows == 3 && twelve.card.height < 88)
-    }
-
-    @Test func thePageLeavesATrackpad() {
-        #expect(MacMapLayout.height(inDeckOf: 281) == nil)
-        for deck in stride(from: 282.0, through: 900, by: 7) {
-            let page = MacMapLayout.height(inDeckOf: deck).map { $0 + 50 }
-            #expect(page != nil && deck - page! - 6 >= 96)
+    /// The trackpad has what the row leaves, or the apps with their names where there is room for those.
+    @Test func theTrackpadHasTheRest() throws {
+        #expect(MacMapLayout.height(inDeckOf: 195) == nil)
+        for deck in stride(from: 196.0, through: 1100, by: 7) {
+            let height = try #require(MacMapLayout.height(inDeckOf: deck)), apps = MacMapLayout.appsHeight(of: height)
+            #expect(height >= 44 && deck - height - 50 - 6 >= 96 - 0.01)
+            #expect(apps == 0 && height <= 88 || apps >= 206 && apps <= 234 && abs(height - apps - 6 - 88) < 0.01, "\(deck)")
         }
-    }
-
-    /// The whole page of the smallest iPhone, and of the same with Display Zoom. Two windows side by side can each be
-    /// tapped above the Space's own foot, however many Spaces there are.
-    @Test(arguments: [2, 4, 5, 6, 7, 8, 9, 10, 12, 16, 40], [(ViewSize(width: 359, height: 357), 9), (ViewSize(width: 304, height: 258), 4)])
-    func aMapWithRoomHasCardsWhoseWindowsCanBeTapped(count: Int, map: (size: ViewSize, most: Int)) {
-        for aspect in [0.6, 1.54, 3.5] {
-            let layout = MacMapLayout(spaces: count, aspect: aspect, in: map.size)
-            let windows = [ViewRect(x: 0, y: 40, width: 900, height: 900), ViewRect(x: 920, y: 90, width: 400, height: 500)]
-            let targets = MacMapLayout.targets(for: windows, on: Self.display, in: layout.card)
-            #expect(targets.origins.count == 2 && targets.more == nil, "\(layout)")
-            check(targets, in: layout.card)
-            #expect(layout.pages == (count + map.most - 1) / map.most, "they are all in view while they fit")
-            #expect((0..<layout.pages).flatMap { layout.rows(ofPage: $0, spaces: count) }.joined().elementsEqual(0..<count))
-        }
+        #expect(MacMapLayout.height(inDeckOf: 240) == 88 && MacMapLayout.height(inDeckOf: 560) == 88)
     }
 
     // MARK: Targets
