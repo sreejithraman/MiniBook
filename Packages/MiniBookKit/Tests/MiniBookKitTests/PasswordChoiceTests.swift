@@ -251,15 +251,18 @@ import Testing
 
     // MARK: The computer's own password
 
+    // Only SSH tells us which app is in front.
+    private nonisolated static func changes(_ kinds: String...) -> [(kind: String, ssh: Bool)] {
+        kinds.flatMap { [($0, false), ($0, true)] } + [("another app", true)]
+    }
+
     /// Checks that the Mac still asks for the same thing before typing a saved password.
-    @Test(arguments: ["nothing", "another field", "another app", "no field", "lock"], [(false, false), (false, true), (true, false), (true, true)])
-    func aSavedPasswordIsTypedOnlyWhileTheMacAsksForTheSame(changed: String, _ way: (ssh: Bool, fromMenu: Bool)) async throws {
-        // Without SSH the Mac doesn't say which app is in front.
-        guard changed != "another app" || way.ssh else { return }
-        let owner = HeldOwner(), rig = try await rig(ssh: way.ssh, owner: owner), model = rig.model
+    @Test(arguments: changes("nothing", "another field", "no field", "lock"), [false, true])
+    func aSavedPasswordIsTypedOnlyWhileTheMacAsksForTheSame(_ change: (kind: String, ssh: Bool), fromMenu: Bool) async throws {
+        let owner = HeldOwner(), rig = try await rig(ssh: change.ssh, owner: owner), model = rig.model
         defer { model.disconnect() }
-        try await choose(rig, owner, fromMenu: way.fromMenu) {
-            switch changed {
+        try await choose(rig, owner, fromMenu: fromMenu) {
+            switch change.kind {
             case "another field":
                 rig.session.simulateNotice(.remoteSecureInput(false))
                 rig.session.simulateNotice(.remoteSecureInput(true))
@@ -273,8 +276,8 @@ import Testing
             default: break
             }
         }
-        #expect(rig.typed == (changed == "nothing" ? "demo" : "") && rig.returns == 0)
-        #expect(model.banner?.title == (changed == "nothing" ? nil : "Password Not Typed"))
+        #expect(rig.typed == (change.kind == "nothing" ? "demo" : "") && rig.returns == 0)
+        #expect(model.banner?.title == (change.kind == "nothing" ? nil : "Password Not Typed"))
     }
 
     @Test(arguments: [false, true], [false, true]) func aSavedPasswordForTheLockScreenIsCheckedBeforeTyping(ssh: Bool, fromMenu: Bool) async throws {
@@ -310,9 +313,8 @@ import Testing
     }
 
     /// Where the Mac tells of no password field, the person chose the place.
-    @Test(arguments: ["nothing", "another app", "a field", "lock"], [false, true])
+    @Test(arguments: changes("nothing", "a field", "lock"))
     func theMenusPasswordIsCheckedBeforeTyping(changed: String, ssh: Bool) async throws {
-        guard changed != "another app" || ssh else { return }
         let owner = HeldOwner(), rig = try await rig(ssh: ssh, owner: owner, asks: nil), model = rig.model
         defer { model.disconnect() }
         try await choose(rig, owner, fromMenu: true) {
@@ -404,9 +406,8 @@ import Testing
         #expect(session.receivedInput.contains(.text("another")) && !model.isReturnAwaited)
     }
 
-    @Test(arguments: ["nothing", "another app", "a field", "lock"], [false, true])
+    @Test(arguments: changes("nothing", "a field", "lock"))
     func anEntryWithoutARequestIsCheckedBeforeTyping(changed: String, ssh: Bool) async throws {
-        guard changed != "another app" || ssh else { return }
         let rig = try await rig(ssh: ssh, asks: nil), model = rig.model
         defer { model.disconnect() }
         try await open(rig)
@@ -601,6 +602,26 @@ import Testing
         #expect(rig.typed.isEmpty)
         model.answerLoginPasswordQuestion(types: true)
         try await waitUntil { rig.typed == "demo" }
+    }
+
+    /// Any computer but Omarchy.
+    @Test(arguments: [false, true]) func plainVNCIsAskedAbout(types: Bool) async throws {
+        var fixture = try Fixture([fastScenario(.genericVNC)])
+        fixture.computer.backendID = BackendID.vnc
+        fixture.repository.save(fixture.computer, now: Date())
+        fixture.vnc = RecordingBackend([fastScenario(.genericVNC)], id: BackendID.vnc)
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        #expect(model.commandContext.desktop == .other && model.hasLoginPassword)
+        model.pasteLoginPassword()
+        try await settle()
+        #expect(model.uiState.asksBeforeLoginPassword && model.loginPasswordsTyped == 0)
+        try await Task.sleep(for: .seconds(SessionModel.questionPatience))
+        model.answerLoginPasswordQuestion(types: types)
+        try await waitUntil { !model.isAnsweringUnlockOffer }
+        try await settle()
+        #expect(!model.uiState.asksBeforeLoginPassword && model.loginPasswordsTyped == (types ? 1 : 0))
+        #expect(model.banner?.title != "Password Not Typed")
     }
 
     // MARK: Whose field it is

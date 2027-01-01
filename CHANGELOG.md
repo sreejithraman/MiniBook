@@ -6,17 +6,25 @@ made from the section for its version, so write entries as plain text for tester
 
 ## 1.3.0
 
-- With TailRemote and Fit This Device, when MiniBook can tell a Space is on another display,
-  tapping it now explains why you can’t see it and leaves that display alone. Connection details
+- With TailRemote and Fit This Device, tapping a Space on another display now explains why you
+  can’t see it and leaves that display alone when MiniBook can identify it. Connection details
   now say TailRemote.
+- A computer saved without a name now shows its own name in Computers once MiniBook knows it, in place of its address.
+  A Mac or an Omarchy desktop with WayShare gives it when you connect, and one on your network can give it before that.
+  When you add a computer from Nearby, Name now starts empty too, so the list follows if that computer is renamed.
+  A name you type always wins, and clearing it brings back the computer's own. If a computer's own name matches
+  another computer's name, its address is shown too. Names you typed stay as they are. To try it: add a computer by its
+  address, leave Name empty, connect, then disconnect.
+- Fixed a pointer that could look large, blurry or the wrong shape after reconnecting. Try reconnecting and moving over text, a link and the desktop.
 - When a password field is open on your Mac, MiniBook now offers two choices: Mac Password types the one saved for this
   Mac, and Other… opens a box where you can pick one from Passwords or your password manager above the keyboard, or type
   it. If no password is saved for the Mac, there's one button, Enter Password…. You press Return yourself. If the field
   closes or changes while the box is open, nothing is typed. The box says so and takes no more keys until you tap OK. To
   try it: click a password field on your Mac, for example on a website, then tap Other….
-- MiniBook makes more checks before it types a saved password. Login Password in the Paste menu now asks first when
-  MiniBook can't tell that a password field is selected on your Mac. Tap Type Password to go on, or Cancel. To try it:
-  with no password field selected, hold Paste in the toolbar, choose Login Password, then tap Cancel.
+- MiniBook makes more checks before it types a saved password. On a Mac or a plain VNC computer, Login Password in the
+  Paste menu now asks first when MiniBook can't tell that a password field is selected there. Tap Type Password to go
+  on, or Cancel. To try it: with no password field selected, hold Paste in the toolbar, choose Login Password, then tap
+  Cancel.
 - Unlock now unlocks your computer in one step: tap it, pass Face ID or Touch ID if you require it, and MiniBook types
   the password and presses Return. It does that only while your computer confirms over SSH that your own lock screen is
   asking, so turn on Show Apps for a Mac or Show Windows for Omarchy. Otherwise you press Return yourself, as before, and
@@ -25,10 +33,10 @@ made from the section for its version, so write entries as plain text for tester
   Face ID for that computer's passwords. To try it: with Show Apps on, lock your Mac with Control-Command-Q, then tap
   Unlock.
 - In Computers, choose Set Up a Mac or Set Up Omarchy and tap TailRemote for setup instructions.
-  MiniBook checks for TailRemote when you add a computer by its Tailscale name or IP address.
-  Turn off Use TailRemote to use Apple Screen Sharing or WayShare. For saved computers, MiniBook checks
-  while connecting and can ask once on the next opening. Change your choice in Edit Computer.
-  You can also paste the full HTTPS address ending in .ts.net:7443 from TailRemote.
+  New Macs use Screen Sharing by default. When MiniBook finds TailRemote, choose it under
+  Connection Method in Add or Edit Computer to connect over Tailscale without your Mac password.
+  Switch back to Screen Sharing to use your saved settings. On Omarchy, turn off Use TailRemote
+  to use WayShare. You can also add a computer by pasting the full HTTPS address ending in .ts.net:7443.
 - Turn on Play Sound to hear the desktop and use Mute Sound
   during the session. Turn on Fit This Device to request a virtual display.
   If TailRemote can’t provide one, MiniBook opens the primary display and shows a brief notice.

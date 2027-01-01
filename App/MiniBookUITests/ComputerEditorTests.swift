@@ -8,6 +8,32 @@ final class ComputerEditorTests: XCTestCase {
         continueAfterFailure = false
     }
 
+    @MainActor
+    func testMacConnectionMethodKeepsTypingAndSettings() {
+        let app = XCUIApplication.minibook(scenario: "tailremote-mac")
+        app.buttons["add-computer"].waitToExist().tap()
+        let address = app.textFields["address"].waitToExist()
+        address.tap()
+        address.typeText("studio-mac")
+        let method = app.buttons["connection-method"].waitToExist()
+        XCTAssertEqual(method.label, "Connection Method")
+        XCTAssertEqual(method.value as? String, "Screen Sharing")
+        address.typeText(".tail1234.ts.net")
+        XCTAssertEqual(address.value as? String, "studio-mac.tail1234.ts.net")
+        let username = app.textFields["username"].waitToExist()
+        username.tap()
+        username.typeText("alex")
+        method.waitToExist().tap()
+        app.buttons["TailRemote"].waitToExist().tap()
+        XCTAssertTrue(username.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(method.label, "Connection Method")
+        XCTAssertEqual(method.value as? String, "TailRemote")
+        XCTAssertTrue(app.switches["Data Saver"].firstMatch.waitForExistence(timeout: 5))
+        method.tap()
+        app.buttons["Screen Sharing"].waitToExist().tap()
+        XCTAssertEqual(username.waitToExist().value as? String, "alex")
+    }
+
     /// Cancel with nothing edited closes the editor at once. With an edit it asks, and discarding
     /// leaves the computer as it was; Save changes it.
     @MainActor
@@ -52,6 +78,49 @@ final class ComputerEditorTests: XCTestCase {
         app.titleBarButton("Save").tap()
         app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'computer-' AND identifier CONTAINS 'Renamed'")).firstMatch.waitToExist()
         XCTAssertFalse(app.buttons[identifier].exists)
+    }
+
+    /// A computer saved by address goes by its own name once a session has learned it, and by a typed name
+    /// for as long as there is one.
+    @MainActor
+    func testAComputerSavedByAddressTakesItsOwnName() {
+        let app = XCUIApplication.minibook(scenario: "empty")
+        app.buttons["add-by-address"].waitToExist().tap()
+        let address = app.textFields["address"].waitToExist()
+        address.tap()
+        address.typeText("10.0.0.5")
+        app.titleBarButton("Add").tap()
+        app.buttons["computer-10.0.0.5"].waitToExist().tap()
+        let username = app.textFields["prompt-username"].waitToExist()
+        username.tap()
+        username.typeText("demo")
+        app.secureTextFields["prompt-password"].tap()
+        app.secureTextFields["prompt-password"].typeText("demo")
+        app.buttons["Connect"].tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        app.answerSavePasswordPrompt()
+        app.disconnectSession()
+
+        let learned = app.buttons["computer-Studio Mac"].waitToExist()
+        XCTAssertEqual(learned.label, "Studio Mac")
+        XCTAssertFalse(app.buttons["computer-10.0.0.5"].exists)
+
+        edit("Studio Mac", in: app)
+        let name = app.textFields["name"]
+        XCTAssertEqual(name.placeholderValue, "Studio Mac")
+        XCTAssertTrue(["", "Studio Mac"].contains(name.value as? String ?? ""), "an empty field may give its placeholder")
+        name.tap()
+        name.typeText("Desk")
+        app.titleBarButton("Save").tap()
+        app.buttons["computer-Desk"].waitToExist()
+
+        edit("Desk", in: app)
+        // At its end, as the text is trailing.
+        name.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: 0.5)).tap()
+        name.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4))
+        XCTAssertNotEqual(name.value as? String, "Desk")
+        app.titleBarButton("Save").tap()
+        learned.waitToExist()
     }
 
     /// What is typed on the SSH page is part of the editor's draft.

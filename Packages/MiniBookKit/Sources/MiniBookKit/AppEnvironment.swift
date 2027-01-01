@@ -50,6 +50,9 @@ public struct LaunchOptions: Sendable, Hashable {
     /// `-MiniBookLongDictation`: the scripted sentence takes 20.7 s, so that a test can stop it in time.
     /// Only in UI-test mode.
     public var wantsLongDictation = false
+    /// `-MiniBookSharedName`: the first seeded computer has no typed name, and once it is connected another one
+    /// calls itself the same, so that questions tell them apart by address (UI tests).
+    public var sharesName = false
     /// `-MiniBookDiagnostics`: the remote display's accessibility value carries what tests read
     /// (zoom, display size, input received), also against a real computer, and the Apple back end
     /// prints its trace to the console. Implied by UI-test mode.
@@ -80,6 +83,7 @@ public struct LaunchOptions: Sendable, Hashable {
             case "-MiniBookThumbnails": thumbnailFolder = iterator.next().map { URL(fileURLWithPath: $0, isDirectory: true) }
             case "-MiniBookHDRScreen": isHDRScreenOverride = true
             case "-MiniBookLongDictation": wantsLongDictation = true
+            case "-MiniBookSharedName": sharesName = true
             case "-MiniBookDiagnostics": wantsDiagnostics = true
             default: break
             }
@@ -270,7 +274,7 @@ public final class AppEnvironment {
         let keys = SSHKeyStore(secrets: secrets, hardware: SimulatedHardwareKeys())
         let clock: any AppClock = options.isUITestMode ? FixedClock() : SystemClock()
         let repository = ComputerRepository(container: try! ComputerRepository.makeContainer(inMemory: true))
-        await SeedData.seed(setup, into: repository, secrets: secrets, clock: clock, thumbnails: options.thumbnailFolder)
+        await SeedData.seed(setup, into: repository, secrets: secrets, clock: clock, thumbnails: options.thumbnailFolder, sharesName: options.sharesName)
         var sshServer = ScriptedSSHConnector.Server()
         sshServer.acceptsOnlyKeys = setup.sshNeedsKey
         sshServer.refusals = setup.sshRefusals

@@ -140,17 +140,17 @@ extension ConnectionFailure {
         case .unreachable(let host, let detail) where host.isEmpty:
             String(localized: "The computer didn’t respond. Check that it’s awake, on the network, and has Screen Sharing turned on.\(Self.suffix(detail))", bundle: #bundle)
         case .unreachable(let host, let detail):
-            String(localized: "“\(host)” didn’t respond. Check that it’s awake, on the network, and has Screen Sharing turned on.\(Self.suffix(detail))", bundle: #bundle)
+            String(localized: "“\(host.shownAsAddress)” didn’t respond. Check that it’s awake, on the network, and has Screen Sharing turned on.\(Self.suffix(detail))", bundle: #bundle)
         case .closed(let host):
             ConnectionFailure.unreachable(host: host, detail: String(localized: "The Mac closed the connection.", bundle: #bundle)).message
         case .refused(let host) where host.isEmpty:
             String(localized: "The computer refused the connection. Check that Screen Sharing is turned on.", bundle: #bundle)
         case .refused(let host):
-            String(localized: "“\(host)” refused the connection. Check that Screen Sharing is turned on.", bundle: #bundle)
+            String(localized: "“\(host.shownAsAddress)” refused the connection. Check that Screen Sharing is turned on.", bundle: #bundle)
         case .closedUnanswered(let host) where host.isEmpty:
             String(localized: "The computer closed the connection without showing its screen. Its display may be off. Press a key on the computer, then try again.", bundle: #bundle)
         case .closedUnanswered(let host):
-            String(localized: "“\(host)” closed the connection without showing its screen. Its display may be off. Press a key on the computer, then try again.", bundle: #bundle)
+            String(localized: "“\(host.shownAsAddress)” closed the connection without showing its screen. Its display may be off. Press a key on the computer, then try again.", bundle: #bundle)
         case .timedOut(let phase):
             phase.timedOutMessage
         case .authenticationFailed(let detail):
@@ -158,7 +158,7 @@ extension ConnectionFailure {
         case .permissionDenied(let detail):
             detail ?? String(localized: "This account isn’t allowed to share the computer’s screen.", bundle: #bundle)
         case .hostKeyRejected(let host):
-            String(localized: "The connection was stopped because the identity of “\(host)” wasn’t trusted.", bundle: #bundle)
+            String(localized: "The connection was stopped because the identity of “\(host.shownAsAddress)” wasn’t trusted.", bundle: #bundle)
         case .localNetworkDenied:
             Self.localNetworkMessage
         case .tunnelFailed(let detail) where detail.isEmpty, .tunnelServerUnreachable(let detail) where detail.isEmpty:
@@ -199,6 +199,7 @@ extension ConnectionFailure {
     /// ``message(connectingTo:tailscale:)`` with the computer called `name`, or not named at all.
     public func message(connectingTo computer: ComputerConfiguration, tailscale: TailscaleStatus = .unknown, naming name: String?) -> String {
         let plain = message(connectingTo: computer, tailscale: tailscale)
+        if tailRemoteDidNotRespond(on: computer) { return plain }
         // The hint depends on the address, so it is worked out before that goes.
         return naming(name).message + plain.dropFirst(message.count)
     }
@@ -207,6 +208,9 @@ extension ConnectionFailure {
     /// address often means that Tailscale is off on one side, so that is worth checking too;
     /// `tailscale` says which side when this device can tell.
     public func message(connectingTo computer: ComputerConfiguration, tailscale: TailscaleStatus = .unknown) -> String {
+        if tailRemoteDidNotRespond(on: computer) {
+            return String(localized: "TailRemote didn’t respond. Check that TailRemote is running on your Mac and that both devices are connected to Tailscale.", bundle: #bundle)
+        }
         guard mayInvolveTailscale(connectingTo: computer) else { return message }
         let hint = switch tailscale {
         case .unknown:
@@ -219,6 +223,18 @@ extension ConnectionFailure {
             String(localized: "Tailscale looks connected on this device. Check that it’s connected on the computer too.", bundle: #bundle)
         }
         return "\(message)\n\n\(hint)"
+    }
+
+    public func recoveryActions(for computer: ComputerConfiguration) -> [RecoveryAction] {
+        tailRemoteDidNotRespond(on: computer) ? [.retry, .editConnection] : recoveryActions
+    }
+
+    private func tailRemoteDidNotRespond(on computer: ComputerConfiguration) -> Bool {
+        guard computer.backendID == BackendID.tailRemote, computer.tailRemoteEndpoint != nil else { return false }
+        switch self {
+        case .unreachable, .closed, .refused, .timedOut(phase: .reachingHost): return true
+        default: return false
+        }
     }
 
     /// Whether Tailscale being off could explain the failure: nothing answered at an address that
@@ -348,7 +364,7 @@ extension HelpTopic {
             [
                 String(localized: "Connect both devices to the same Tailscale network. Check that HTTPS Certificates are enabled in the Tailscale admin console.", bundle: #bundle),
                 String(localized: "On your Mac, move TailRemote to Applications and open it. In System Settings, go to Privacy & Security and allow Screen Recording and Accessibility for TailRemote.", bundle: #bundle),
-                String(localized: "In Computers, tap + and enter your Mac’s Tailscale name or IP address. Leave Use TailRemote on and tap Add. For a saved Mac using a Tailscale address, MiniBook checks while connecting and can offer TailRemote the next time you open it.", bundle: #bundle),
+                String(localized: "In Computers, tap + and enter your Mac’s Tailscale name or IP address. Screen Sharing is selected by default. Under Connection Method, choose TailRemote and tap Add. You can change the method in Edit Computer.", bundle: #bundle),
                 String(localized: "If MiniBook can’t find TailRemote, copy the HTTPS address ending in .ts.net:7443 from TailRemote on your Mac and paste it into a new computer’s Address field.", bundle: #bundle),
                 String(localized: "If “TailRemote Display” remains after MiniBook closes, wait until everyone disconnects. In Terminal on your Mac, run “/Applications/TailRemote.app/Contents/MacOS/TailRemote display remove”.", bundle: #bundle),
             ]

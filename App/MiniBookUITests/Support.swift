@@ -520,7 +520,9 @@ extension XCUIApplication {
 
     // A hidden navigation bar can still be in the hierarchy. Its title is a button or static text.
     var sessionTitle: XCUIElement {
-        navigationBars.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Studio Mac")).firstMatch
+        // XCTest finds no navigation bar on an open Duo.
+        if Self.isOnDuo, !navigationBars.firstMatch.exists { return buttons["title-connection"] }
+        return navigationBars.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Studio Mac")).firstMatch
     }
 
     /// Presses one of the toolbar's pinned keys, on the toolbar itself or in the grid.

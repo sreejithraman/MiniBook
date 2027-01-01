@@ -119,7 +119,7 @@ public final class SessionModel: Identifiable {
     public private(set) var kind: ComputerKind?
     public private(set) var tailRemoteOffer: String?
     @ObservationIgnored var tailRemoteDisplays: TailRemoteBackend.MacDisplays?
-    @ObservationIgnored private var screenSharingRoute: String?
+    @ObservationIgnored private var screenSharingComputer: ComputerConfiguration?
     public private(set) var layout: DesktopLayout = .empty
     public private(set) var features = SessionFeatures()
     public private(set) var banner: SessionBanner?
@@ -543,10 +543,21 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored var onClose: ((SessionModel) -> Void)?
 
     /// `kind` is what the computer was seen to be, for one that is not saved. The demo is a Mac.
-    public init(computer: ComputerConfiguration, kind: ComputerKind? = nil, dependencies: Dependencies) {
+    public init(computer saved: ComputerConfiguration, kind: ComputerKind? = nil, advertisedName: String? = nil, dependencies: Dependencies) {
         id = UUID()
-        self.computer = computer
         self.dependencies = dependencies
+        self.advertisedName = advertisedName
+        let learned = dependencies.repository?.learnedName(of: saved) ?? advertisedName
+        let name = dependencies.repository?.shownName(of: saved, learned: learned) ?? saved.name(learned: learned)
+        title = name
+        ownName = learned
+        isNameGiven = dependencies.repository?.isNameGiven(by: saved) ?? false
+        var computer = saved.connection
+        if computer.backendID != saved.backendID {
+            screenSharingComputer = saved
+            computer.name = name
+        }
+        self.computer = computer
         self.kind = dependencies.repository?.record(id: computer.id)?.kind ?? kind ?? (computer.isDemo ? .mac : nil)
         audio = dependencies.makeAudioPlayer()
         switch computer.quality {
@@ -571,7 +582,8 @@ public final class SessionModel: Identifiable {
         padGestures.forwardsGestures = true
         deckTrackpad = TrackpadInterpreter(configuration: padGestures, zoomAnchor: .pointer)
         pointerInterpreter = PointerInterpreter(configuration: gestures)
-        prompts = PromptBroker(computer: computer, secrets: dependencies.secrets, access: dependencies.owner.makeAccess())
+        prompts = PromptBroker(computer: saved, secrets: dependencies.secrets, access: dependencies.owner.makeAccess())
+        prompts.computer = computer
         ownerCheck = dependencies.owner.availableCheck
         clipboard = ClipboardBridge(
             mode: preferences.clipboardMode,
@@ -650,6 +662,7 @@ public final class SessionModel: Identifiable {
             } else {
                 repository.save(self.computer, now: self.dependencies.clock.now)
                 repository.setKind(self.kind, id: self.computer.id)
+                if let name = self.advertisedName { repository.learnName(name, id: self.computer.id) }
                 self.prompts.isComputerSaved = true
             }
         }
@@ -680,7 +693,34 @@ public final class SessionModel: Identifiable {
 
     // MARK: Derived
 
-    public var title: String { computer.displayName }
+    /// What to call the computer. It changes only as a session learns the computer's own name.
+    public private(set) var title: String
+    /// What questions about its passwords and keys call it, next to the computers saved now: another one may have
+    /// started or stopped using the name since ``title`` was set.
+    public var asked: AskedComputer {
+        let computer = screenSharingComputer ?? self.computer
+        // An empty name is none. Without one the repository would look for a newer name than the title's.
+        let shown = dependencies.repository?.shownName(of: computer, learned: ownName ?? "") ?? computer.name(learned: ownName)
+        return computer.asked(as: shown, isNameGiven: isNameGiven)
+    }
+    /// The name learned for it, which ``title`` was made from.
+    private var ownName: String?
+    /// The computer gave its name in a connection, now or before, rather than being seen under it nearby.
+    private var isNameGiven: Bool
+
+    /// What a computer that isn't saved was seen under nearby.
+    private let advertisedName: String?
+
+    private func learnName(from outcome: ConnectionLadder.Outcome) -> String? {
+        // A VNC server's desktop name is not the name the computer advertises nearby. TailRemote gives
+        // only its address.
+        guard ![BackendID.vnc, BackendID.tailRemote].contains(outcome.step.backendID),
+              let name = ComputerName.cleaned(outcome.session.info.remoteName) else { return nil }
+        title = dependencies.repository?.shownName(of: computer, learned: name) ?? computer.name(learned: name)
+        (ownName, isNameGiven) = (name, true)
+        return name
+    }
+
     /// What to show the computer as. What the session offers goes by ``kind`` instead.
     public var shownKind: ComputerKind? { computer.chosenKind ?? kind }
     /// What it is, or until that is known, what the person says. For words about the computer itself.
@@ -792,8 +832,8 @@ public final class SessionModel: Identifiable {
         guard connectTask == nil, session == nil, tailRemoteOffer == nil else { return }
         owesConnectionFeedback = true
         let network = dependencies.network
-        guard let kind, let candidate = computer.tailRemoteCandidate,
-              let saved = savedComputer, saved.tailRemoteCandidate == candidate,
+        guard let kind, let candidate = computer.tailRemoteCandidate(for: kind),
+              let saved = savedComputer, saved.addresses == computer.addresses, saved.tailRemoteCandidate(for: kind) == candidate,
               saved.prefersTailRemote != false, network.hasTailscaleAddress() else {
             return beginConnecting(reconnectAttempt: nil)
         }
@@ -810,7 +850,7 @@ public final class SessionModel: Identifiable {
                 guard let result = await network.checkTailRemote(candidate, control: control),
                       result.kind?.isMac == kind.isMac, let repository,
                       let current = repository.record(id: id)?.configuration,
-                      current.tailRemoteCandidate == candidate, current.prefersTailRemote == nil,
+                      current.addresses == saved.addresses, current.tailRemoteCandidate == candidate, current.prefersTailRemote == nil,
                       current.observeOnly == !control else { return }
                 repository.tailRemoteOffers[id] = .init(isMac: kind.isMac, control: control)
             }
@@ -821,7 +861,7 @@ public final class SessionModel: Identifiable {
             guard let self, !Task.isCancelled else { return }
             connectTask = nil
             guard let result, result.kind?.isMac == kind.isMac, let current = savedComputer,
-                  current.tailRemoteCandidate == candidate, current.prefersTailRemote != false else {
+                  current.addresses == saved.addresses, current.tailRemoteCandidate(for: kind) == candidate, current.prefersTailRemote != false else {
                 return beginConnecting(reconnectAttempt: nil)
             }
             if current.prefersTailRemote == true {
@@ -835,7 +875,7 @@ public final class SessionModel: Identifiable {
     public func chooseTailRemote(_ useTailRemote: Bool) {
         guard tailRemoteOffer != nil else { return }
         tailRemoteOffer = nil
-        guard var saved = savedComputer, saved.tailRemoteCandidate == computer.tailRemoteCandidate else {
+        guard var saved = savedComputer, saved.addresses == computer.addresses, saved.tailRemoteCandidate == computer.tailRemoteCandidate, saved.prefersTailRemote == nil else {
             return disconnect()
         }
         dependencies.repository?.tailRemoteOffers[saved.id] = nil
@@ -846,11 +886,10 @@ public final class SessionModel: Identifiable {
     }
 
     private func connectWithTailRemote(on host: String) {
-        screenSharingRoute = computer.remoteDesktopRoute
-        let name = computer.displayName
+        screenSharingComputer = computer
         computer = computer.usingTailRemote(on: host)
-        computer.name = name
-        if quality == .full { quality = .adaptive }
+        computer.name = title
+        quality = computer.quality == .dataSaver ? .dataSaver : .adaptive
         prompts.computer = computer
         beginConnecting(reconnectAttempt: nil)
     }
@@ -877,6 +916,8 @@ public final class SessionModel: Identifiable {
         if reconnectAttempt == nil { setPasswordEntryPresented(false) }
         phase = reconnectAttempt.map { .reconnecting(attempt: max(1, $0)) } ?? .connecting(nil)
         var configuration = computer
+        // For what is said about the attempt.
+        configuration.name = title
         if let mode = modeOverride ?? demotion { configuration.mode = mode }
         let (broker, clock) = (prompts, dependencies.clock)
         let (streams, computerID) = (dependencies.recentStreams, computer.id)
@@ -1149,8 +1190,8 @@ public final class SessionModel: Identifiable {
         demotion = nil
         heldReconnect = nil
         noteDetectedProtocol(outcome)
-        // A VNC server's desktop name is not the name the computer advertises nearby, and plain VNC
-        // reaching a Mac says nothing about which Mac it is.
+        let ownName = learnName(from: outcome)
+        // Plain VNC reaching a Mac says nothing about which Mac it is.
         let shownKind = ComputerKind.shown(by: session.info, over: outcome.step.backendID)
         if let shownKind { kind = shownKind.replacing(kind) }
         var marks: [SecretKey] = []
@@ -1160,12 +1201,12 @@ public final class SessionModel: Identifiable {
             hasConnected = true
             heldMarks.formUnion(marks)
         }
-        if let screenSharingRoute, dependencies.repository?.record(id: computer.id)?.configuration.remoteDesktopRoute == screenSharingRoute {
+        if let screenSharingComputer, dependencies.repository?.record(id: computer.id)?.configuration.remoteDesktopRoute == screenSharingComputer.remoteDesktopRoute {
             dependencies.repository?.recordConnection(id: computer.id, mode: session.info.mode, at: dependencies.clock.now)
         } else if let saved = savedComputer {
             dependencies.repository?.recordConnection(
                 id: computer.id, mode: session.info.mode,
-                remoteName: outcome.step.backendID == BackendID.vnc ? nil : session.info.remoteName,
+                remoteName: ownName,
                 kind: shownKind, at: dependencies.clock.now
             )
             for mark in marks {
@@ -1926,8 +1967,8 @@ public final class SessionModel: Identifiable {
         show(SessionBanner(
             kind: .information, title: String(localized: "Command Copied", bundle: #bundle),
             message: setup.isForFiles
-                ? String(localized: "Run it in a terminal on “\(title)”, then open Files again.", bundle: #bundle)
-                : String(localized: "Run it in a terminal on “\(title)”, then tap Show Windows.", bundle: #bundle)
+                ? String(localized: "Run it in a terminal on “\(asked.text)”, then open Files again.", bundle: #bundle)
+                : String(localized: "Run it in a terminal on “\(asked.text)”, then tap Show Windows.", bundle: #bundle)
         ))
     }
 
@@ -2054,11 +2095,11 @@ public final class SessionModel: Identifiable {
                     other.tunnel.keyName = name
                     repository.save(other, now: dependencies.clock.now)
                 } else if other.tunnel.isEnabled || hasPassword(other.tunnelServer) {
-                    left.append(other.displayName)
+                    left.append(repository.shownName(of: other))
                 }
             } else if !other.tunnelServerIsComputer, computer.sshHosts.contains(other.host.lowercased()),
                       hasPassword(other.fileAccessTarget.server) {
-                left.append(other.displayName)
+                left.append(repository.shownName(of: other))
             }
         }
         guard !left.isEmpty else { return }
@@ -2216,13 +2257,6 @@ public final class SessionModel: Identifiable {
         macDesk.quit(app)
     }
 
-    var mainDisplayAdvice: String {
-        if screenSharingRoute != nil {
-            return String(localized: "To see the Mac’s main display, disconnect, edit this computer, choose Computer’s Displays under Display and reconnect.", bundle: #bundle)
-        }
-        return String(localized: "To see the Mac’s main display, disconnect, edit this computer, turn off Fit This Device and reconnect.", bundle: #bundle)
-    }
-
     /// Goes to one of the Mac's Spaces, and brings an app to the front there.
     public func goToSpace(_ space: MacMap.Space.ID, bringing app: MacState.App.ID? = nil) {
         guard acceptsInput else { return }
@@ -2235,7 +2269,8 @@ public final class SessionModel: Identifiable {
                 let main = id == screens.primary && target.frame.minX == 0 && target.frame.minY == 0
                 show(SessionBanner(
                     kind: .information, title: String(localized: "Space on Another Display", bundle: #bundle),
-                    message: main ? mainDisplayAdvice
+                    message: main
+                        ? String(localized: "To see the Mac’s main display, disconnect, edit this computer, turn off Fit This Device and reconnect.", bundle: #bundle)
                         : String(localized: "This Space is on another display, so MiniBook didn’t switch to it.", bundle: #bundle),
                     needsAttention: true
                 ))
@@ -5459,7 +5494,8 @@ public final class SessionModel: Identifiable {
     /// the saved one. The device owner is asked first if the password requires them. Return is not
     /// pressed: the person sends it.
     ///
-    /// On a Mac the person is asked first, unless it says that it has a password field open or is locked.
+    /// Except on Omarchy the person is asked first, unless the computer says that it has a password field open or is
+    /// locked.
     public func pasteLoginPassword() {
         guard acceptsInput, !uiState.asksBeforeLoginPassword else { return }
         if lockedUser != nil {
@@ -5469,7 +5505,7 @@ public final class SessionModel: Identifiable {
         }
         guard hasLoginPassword, loginPasswordTurn == nil, makeWayForPassword() else { return }
         let target = passwordTarget()
-        guard target.reason != .lockScreen, desktopKind == .mac else { return typeLoginPassword(for: target) }
+        guard target.reason != .lockScreen, desktopKind != .omarchy else { return typeLoginPassword(for: target) }
         guard let place = target.place else {
             return target.reason == nil ? askBeforeLoginPassword(at: nil) : typeLoginPassword(for: target)
         }

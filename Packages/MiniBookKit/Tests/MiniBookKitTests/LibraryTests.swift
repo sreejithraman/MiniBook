@@ -116,6 +116,65 @@ import Testing
         #expect(repository.record(id: configuration.id)?.remoteName == "Studio Mac")
         #expect(repository.record(id: configuration.id)?.kind == .mac)
     }
+
+    @Test func aStoreWithoutAdvertisedNamesOpens() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "MiniBookKitTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appending(path: "default.store")
+        let named = ComputerConfiguration(name: "Desk", host: "desk.local"), unnamed = ComputerConfiguration(host: "studio-mac.local")
+        do {
+            let old = try ModelContainer(for: StoreBeforeAdvertisedNames.SavedComputer.self, configurations: ModelConfiguration(url: url))
+            for (computer, remoteName, time) in [(named, "Studio Mac", 10.0), (unnamed, "localhost", 11)] {
+                old.mainContext.insert(
+                    StoreBeforeAdvertisedNames.SavedComputer(
+                        id: computer.id, name: computer.displayName, createdAt: Date(timeIntervalSince1970: time), remoteName: remoteName,
+                        kindRaw: ComputerKind.macMini.rawValue, configurationData: try JSONEncoder().encode(computer)
+                    )
+                )
+            }
+            try old.mainContext.save()
+        }
+        let repository = ComputerRepository(container: try ModelContainer(for: SavedComputer.self, configurations: ModelConfiguration(url: url)))
+        #expect(repository.records().map(\.configuration) == [named, unnamed])
+        #expect(repository.records().map(\.remoteName) == ["Studio Mac", "localhost"])
+        #expect(repository.records().map(\.advertisedName) == [nil, nil])
+        #expect(repository.records().map(\.kind) == [.macMini, .macMini])
+        #expect(try repository.directory().computers.map(\.name) == ["Desk", "studio-mac.local"])
+        repository.learnName("Attic Mac", id: unnamed.id)
+        #expect(repository.record(id: unnamed.id)?.advertisedName == "Attic Mac")
+        #expect(try repository.directory().computers.map(\.name) == ["Desk", "Attic Mac"], "what the older version kept is no name")
+        let library = LibraryModel(
+            repository: repository, secrets: InMemorySecretStore(), discovery: SimulatedDiscoveryProvider(computers: []), clock: FixedClock()
+        )
+        #expect(library.items.map(\.name) == ["Desk", "Attic Mac"])
+        #expect(library.editor(for: unnamed.id)?.namePlaceholder == "Attic Mac")
+    }
+}
+
+/// ``SavedComputer`` as stores written before it had `advertisedName` hold it.
+private enum StoreBeforeAdvertisedNames {
+    @Model
+    final class SavedComputer {
+        @Attribute(.unique) var id: UUID
+        var name: String
+        var createdAt: Date
+        var lastConnected: Date?
+        var lastModeRaw: String?
+        var remoteName: String?
+        var kindRaw: String?
+        var configurationData: Data
+        @Attribute(.externalStorage) var thumbnail: Data?
+
+        init(id: UUID, name: String, createdAt: Date, remoteName: String?, kindRaw: String?, configurationData: Data) {
+            self.id = id
+            self.name = name
+            self.createdAt = createdAt
+            self.remoteName = remoteName
+            self.kindRaw = kindRaw
+            self.configurationData = configurationData
+        }
+    }
 }
 
 /// ``SavedComputer`` as stores written before it had `remoteName` hold it.
@@ -285,6 +344,29 @@ private enum StoreBeforeRemoteNames {
         let saved = try #require(await other.save())
         #expect(library.items.first { $0.id == saved.id }?.isOnline == false)
         #expect(library.discovered == [second])
+    }
+
+    @Test func aMacUsingTailRemoteStillMatchesItsNearbyScreenSharingService() async throws {
+        let mac = DiscoveredComputer(name: "Studio", host: "studio.local", port: 5900, backendID: BackendID.appleScreenSharing)
+        var vm = mac
+        vm.port = 5901
+        let repository = ComputerRepository(container: try ComputerRepository.makeContainer(inMemory: true))
+        let library = LibraryModel(repository: repository, secrets: InMemorySecretStore(),
+            discovery: SimulatedDiscoveryProvider(computers: [mac, vm]), clock: InstantClock(),
+            network: .simulated(tailscale: .connected, tailRemoteMac: true))
+        let saved = library.save(mac)
+        var computer = saved
+        computer.awayHost = "studio-mac.tail1234.ts.net"
+        repository.save(computer, now: Date())
+        repository.setKind(.mac, id: saved.id)
+        let editor = try #require(library.editor(for: saved.id))
+        await editor.lookUpComputer()
+        editor.useDetectedTailRemote = true
+        #expect(await editor.save()?.connection.backendID == BackendID.tailRemote)
+        library.startDiscovery()
+        defer { library.stopDiscovery() }
+        try await waitUntil { !library.discovered.isEmpty }
+        #expect(library.items.first?.isOnline == true && library.discovered == [vm])
     }
 
     @Test func aMacSavedUnderItsTailscaleNameIsTheOneFoundNearby() async throws {

@@ -27,6 +27,8 @@ struct ComputerEditorView: View {
     @State private var ownerCheck = OwnerCheck.unavailable
     @State private var confirmsDiscard = false
     @State private var confirmsDelete = false
+    /// The computer's name as the question came up.
+    @State private var deletedName = ""
     @FocusState private var focus: Field?
     /// Someone types in the away address, also while an alert has the focus. It stays where it is as long.
     @State private var isTypingAwayAddress = false
@@ -58,14 +60,16 @@ struct ComputerEditorView: View {
                 basics
                 if model.isTailRemote {
                     Section {
-                        if !model.password.isEmpty || !model.tunnelPassword.isEmpty {
+                        if !model.showsConnectionMethod && (!model.password.isEmpty || !model.tunnelPassword.isEmpty) {
                             Button("Clear Entered Passwords") {
                                 model.password = ""
                                 model.tunnelPassword = ""
                             }
                         }
                         Toggle("Fit This Device", isOn: $model.fitsTailRemoteDisplay)
-                        Toggle("Play Sound", isOn: $model.configuration.audioEnabled)
+                        if model.showsTailRemoteSound {
+                            Toggle("Play Sound", isOn: $model.configuration.audioEnabled)
+                        }
                         Toggle("Share Clipboard", isOn: model.configuration.observeOnly ? .constant(false) : clipboardBinding)
                             .disabled(model.configuration.observeOnly || clipboardMode == .off)
                         Toggle("Observe Only", isOn: $model.configuration.observeOnly)
@@ -85,13 +89,13 @@ struct ComputerEditorView: View {
                 }
                 if !model.isNew {
                     Section {
-                        Button("Delete Computer", role: .destructive) { confirmsDelete = true }
+                        Button("Delete Computer", role: .destructive) { (deletedName, confirmsDelete) = (model.savedName, true) }
                     }
                 }
             }
             .formLayout()
             .disabled(model.isSaving)
-            .task(id: model.address) { await model.lookUpComputer() }
+            .task(id: model.lookup) { await model.lookUpComputer() }
             .task(id: model.awayAddress) { await model.lookUpTailscaleName(of: model.awayAddress) }
             .navigationTitle(model.title)
             .navigationBarTitleDisplayMode(.inline)
@@ -116,7 +120,7 @@ struct ComputerEditorView: View {
             } message: {
                 Text("Your edits to this computer will be lost.")
             }
-            .alert("Delete “\(model.savedName)”?", isPresented: $confirmsDelete) {
+            .alert("Delete “\(deletedName)”?", isPresented: $confirmsDelete) {
                 Button("Delete Computer", role: .destructive) { onDelete() }
                 Button("Cancel", role: .cancel) {}
             } message: {
@@ -126,6 +130,11 @@ struct ComputerEditorView: View {
                 Button("OK", role: .cancel) {}
             } message: { problem in
                 Text(problem)
+            }
+            .onChange(of: model.showsConnectionMethod) { _, available in
+                if available && !model.isSaving && !model.isTailRemote {
+                    AccessibilityNotification.Announcement(String(localized: "TailRemote is available under Connection Method.")).post()
+                }
             }
             .onChange(of: focus) { _, field in
                 // A password only the owner can read is shown once they agree to it.
@@ -177,7 +186,24 @@ struct ComputerEditorView: View {
                         .accessibilityIdentifier("address")
                 }
             }
-            if model.canChooseTailRemote {
+            if model.showsConnectionMethod {
+                Picker("Connection Method", selection: $model.useDetectedTailRemote) {
+                    Text("Screen Sharing").tag(false)
+                    Text(verbatim: "TailRemote").tag(true)
+                        .disabled(!model.isTailRemote && model.screenSharingProblem != nil)
+                }
+                .dynamicTypeSize(...DynamicTypeSize.accessibility3)
+                // The form supplies the title. Omit the picker’s extra label so the button speaks its name once.
+                .accessibilityLabel(Text(verbatim: ""))
+                .accessibilityValue(model.isTailRemote ? Text(verbatim: "TailRemote") : Text("Screen Sharing"))
+                .accessibilityIdentifier("connection-method")
+                if !model.isTailRemote, let problem = model.screenSharingProblem {
+                    Text(problem).foregroundStyle(Color.errorText)
+                }
+            } else if model.changedTailRemoteAddress {
+                Text("Screen Sharing is selected. MiniBook needs to check TailRemote for the new address.")
+                    .foregroundStyle(Color.supportingText)
+            } else if model.canChooseTailRemote {
                 Toggle("Use TailRemote", isOn: $model.useDetectedTailRemote)
                     .accessibilityIdentifier("use-tailremote")
             } else if model.showsSavedTailRemoteChoice {
@@ -189,7 +215,7 @@ struct ComputerEditorView: View {
             }
             if !model.isTailRemote, let name = model.suggestedFullName {
                 tailscaleSuggestion("Use Full Tailscale Name", name: name) { model.useFullName() }
-            } else if let name = model.suggestedAwayName {
+            } else if !model.isTailRemote, let name = model.suggestedAwayName {
                 tailscaleSuggestion("Use Tailscale Away from Home", name: name) { withAnimation { model.useAwayName() } }
             }
             if model.showsAwayAddressBelowAddress { awayAddress }
@@ -205,8 +231,20 @@ struct ComputerEditorView: View {
                 SummaryLabel("Appearance") { appearanceSummary }
             }
         } footer: {
-            if model.isTailRemote {
+            if let destination = model.tailRemoteDestination {
+                if model.isTailRemote {
+                    Text("TailRemote connects to \(destination.shownAsAddress) over Tailscale without your Mac password.")
+                } else {
+                    Text("With TailRemote, MiniBook connects to \(destination.shownAsAddress) over Tailscale without your Mac password.")
+                }
+                if model.usesScreenSharingFallback {
+                    Text("If TailRemote is unavailable, MiniBook uses your saved Screen Sharing settings.")
+                }
+            } else if model.isTailRemote {
                 Text("TailRemote uses Tailscale for access. No computer password is needed.")
+                if model.showsTailRemoteAddressWarning {
+                    Text("Adding this full address leaves out your other connection settings. Enter the computer’s name instead to keep them.")
+                }
             } else if model.showsSavedTailRemoteChoice, model.configuration.prefersTailRemote == true {
                 if model.automaticKind == .omarchy {
                     Text("MiniBook uses your WayShare settings below when TailRemote is unavailable.")

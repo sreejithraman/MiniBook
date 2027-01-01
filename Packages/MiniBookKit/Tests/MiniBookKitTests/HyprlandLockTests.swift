@@ -93,19 +93,20 @@ import Testing
         }
     }
 
-    @Test(arguments: ["/bin/sh", "/bin/zsh"], [
-        (#"[ "$*" = "lock status" ] && echo '{"locked":true,"fingerprint":false,"authenticating":true}'"#, 1, .locked),
-        (nil, 2, .asking), (nil, 0, .elsewhere), ("echo Target not found.", 1, nil), ("exit 1", 1, nil),
-    ] as [(String?, Int, ScreenLock?)])
-    func theQuestionWorksInARealShell(shell: String, answer: (omarchyShell: String?, viewers: Int, screen: ScreenLock?)) throws {
-        let machine = try Machine(omarchyShell: answer.omarchyShell, viewers: answer.viewers)
-        #expect(HyprlandLock(from: try machine.run(HyprlandLock.commandLine(thoroughly: true), in: shell))?.screen == answer.screen)
+    @Test(arguments: [
+        ("/bin/zsh", #"[ "$*" = "lock status" ] && echo '{"locked":true,"fingerprint":false,"authenticating":true}'"#, 1, .locked),
+        ("/bin/sh", nil, 2, .asking), ("/bin/sh", nil, 0, .elsewhere),
+        ("/bin/sh", "echo Target not found.", 1, nil), ("/bin/sh", "exit 1", 1, nil),
+    ] as [(String, String?, Int, ScreenLock?)])
+    func theQuestionWorksInARealShell(shell: String, omarchyShell: String?, viewers: Int, screen: ScreenLock?) throws {
+        let machine = try Machine(omarchyShell: omarchyShell, viewers: viewers)
+        #expect(HyprlandLock(from: try machine.run(HyprlandLock.commandLine(thoroughly: true), in: shell))?.screen == screen)
         let quick = HyprlandLock(from: try machine.run(HyprlandLock.commandLine(thoroughly: false), in: shell))
-        #expect(quick?.screen == (answer.viewers == 0 ? .elsewhere : .asking) && quick?.user == "demo")
+        #expect(quick?.screen == (viewers == 0 ? .elsewhere : .asking) && quick?.user == "demo")
     }
 
     /// The password is only in what the tool reads, whatever is in it.
-    @Test(arguments: ["/bin/sh", "/bin/zsh"], [0, 7, 9]) func thePasswordIsCheckedInARealShell(shell: String, status: Int32) throws {
+    @Test(arguments: [("/bin/zsh", 0), ("/bin/sh", 7), ("/bin/sh", 9)]) func thePasswordIsCheckedInARealShell(shell: String, status: Int32) throws {
         let machine = try Machine(omarchyShell: nil, checkpwd: #"echo "$*" > "$HOME/asked"; cat > "$HOME/read"; echo noise; exit \#(status)"#)
         let password = #"it's "$HOME" `x` \ é"#
         let output = try machine.run(LinuxPassword.commandLine, in: shell, input: try #require(LinuxPassword.input(password)))

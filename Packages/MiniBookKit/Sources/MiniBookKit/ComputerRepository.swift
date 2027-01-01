@@ -12,12 +12,15 @@ public import SwiftData
 @Model
 public final class SavedComputer {
     @Attribute(.unique) public var id: UUID
+    /// What it is called, for sorting.
     public var name: String
     public var createdAt: Date
     public var lastConnected: Date?
     public var lastModeRaw: String?
     /// The name the computer gave for itself when last connected.
     public var remoteName: String?
+    /// The name last advertised nearby at its address.
+    public var advertisedName: String?
     /// A ``ComputerKind``.
     public var kindRaw: String?
     public var configurationData: Data
@@ -35,8 +38,15 @@ public final class SavedComputer {
         set {
             guard let newValue, let data = try? JSONEncoder().encode(newValue) else { return }
             configurationData = data
-            name = newValue.displayName
+            name = newValue.name(learned: learnedName)
         }
+    }
+
+    var learnedName: String? { ComputerName.learned(remoteName, advertisedName) }
+
+    func learn(_ name: String, as source: ReferenceWritableKeyPath<SavedComputer, String?>) {
+        self[keyPath: source] = name
+        if let configuration { self.name = configuration.name(learned: learnedName) }
     }
 
     var record: ComputerRecord? {
@@ -47,6 +57,7 @@ public final class SavedComputer {
             lastConnected: lastConnected,
             lastMode: lastModeRaw.flatMap(SessionMode.init(rawValue:)),
             remoteName: remoteName,
+            advertisedName: advertisedName,
             kind: kindRaw.flatMap(ComputerKind.init(rawValue:))
         )
     }
@@ -141,7 +152,7 @@ public final class ComputerRepository {
 
     /// Updates `existing`, or inserts a computer without one. When it fails, everything stays as it was.
     func saveOrUndo(_ configuration: ComputerConfiguration, in existing: SavedComputer?, now: Date) throws {
-        let before = existing.map { ($0.configurationData, $0.name, $0.remoteName, $0.kindRaw) }
+        let before = existing.map { ($0.configurationData, $0.name, $0.remoteName, $0.advertisedName, $0.kindRaw) }
         let changedCandidate = existing?.configuration?.tailRemoteCandidate != configuration.tailRemoteCandidate
         let isMoved = existing.map { Self.isMoved($0, by: configuration) } ?? false
         let computer = set(configuration, in: existing, now: now)
@@ -149,7 +160,7 @@ public final class ComputerRepository {
             try commit(context)
         } catch {
             if let before {
-                (computer.configurationData, computer.name, computer.remoteName, computer.kindRaw) = before
+                (computer.configurationData, computer.name, computer.remoteName, computer.advertisedName, computer.kindRaw) = before
             } else {
                 context.delete(computer)
             }
@@ -161,7 +172,8 @@ public final class ComputerRepository {
     }
 
     private static func isMoved(_ computer: SavedComputer, by configuration: ComputerConfiguration) -> Bool {
-        computer.configuration?.remoteDesktopRoute != configuration.remoteDesktopRoute
+        guard let previous = computer.configuration else { return true }
+        return previous.remoteDesktopRoute != configuration.remoteDesktopRoute || configuration.redirectsTailRemote(from: previous)
     }
 
     private func set(_ configuration: ComputerConfiguration, in existing: SavedComputer?, now: Date) -> SavedComputer {
@@ -169,6 +181,7 @@ public final class ComputerRepository {
             if Self.isMoved(existing, by: configuration) {
                 // Another address may be another machine, with a name of its own.
                 existing.remoteName = nil
+                existing.advertisedName = nil
                 existing.kindRaw = nil
             }
             existing.configuration = configuration
@@ -193,9 +206,7 @@ public final class ComputerRepository {
         guard let existing = model(id: id) else { return }
         existing.lastConnected = date
         existing.lastModeRaw = mode.rawValue
-        if let name = remoteName?.trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters)), !name.isEmpty {
-            existing.remoteName = name
-        }
+        if let name = ComputerName.cleaned(remoteName) { existing.learn(name, as: \.remoteName) }
         if let kind {
             existing.kindRaw = kind.replacing(existing.kindRaw.flatMap(ComputerKind.init(rawValue:))).rawValue
         }
@@ -215,6 +226,40 @@ public final class ComputerRepository {
         setKind(kind, id: id)
         return kind
     }
+
+    /// Takes the name advertised at computer `id`'s own address, shown until the computer gives one itself.
+    func learnName(_ advertised: String, id: UUID) {
+        guard let name = ComputerName.cleaned(advertised), let existing = model(id: id), name != existing.advertisedName else { return }
+        existing.learn(name, as: \.advertisedName)
+        saveChanges()
+    }
+
+    /// The name learned for a computer saved at the address it has in `computer`.
+    func learnedName(of computer: ComputerConfiguration) -> String? {
+        guard let saved = model(id: computer.id), saved.configuration?.endpoint == computer.endpoint else { return nil }
+        return saved.learnedName
+    }
+
+    /// Whether a computer saved at the address it has in `computer` gave its name there itself, when connected.
+    func isNameGiven(by computer: ComputerConfiguration) -> Bool {
+        guard let saved = model(id: computer.id), saved.configuration?.endpoint == computer.endpoint else { return false }
+        return ComputerName.cleaned(saved.remoteName) != nil
+    }
+
+    /// What to call a computer in the interface: the name in `computer` if there is one, or else its own,
+    /// told apart from the other saved computers. `learned` is that name where the caller knows it.
+    func shownName(of computer: ComputerConfiguration, learned: String? = nil) -> String {
+        let learned = learned ?? learnedName(of: computer)
+        guard !computer.hasTypedName, let saved = try? fetchAll() else { return computer.name(learned: learned) }
+        var all = saved.compactMap { other in other.configuration.map { (configuration: $0, learned: other.learnedName) } }
+        // In its place, which its number goes by.
+        let index = all.firstIndex { $0.configuration.id == computer.id } ?? all.endIndex
+        all.replaceSubrange(index..<min(index + 1, all.endIndex), with: [(computer, learned)])
+        return ComputerName.shown(for: all)[index]
+    }
+
+    /// What computer `id` is called now, `nil` when it isn't saved.
+    func shownName(id: UUID) -> String? { model(id: id)?.configuration.map { shownName(of: $0) } }
 
     public func setKind(_ kind: ComputerKind?, id: UUID) {
         guard let existing = model(id: id), existing.kindRaw != kind?.rawValue else { return }

@@ -31,6 +31,15 @@ final class UnlockOfferTests: XCTestCase {
         XCTAssertTrue(unlock.waitForNonExistence(timeout: 5), "a password went for this request")
     }
 
+    /// Without VoiceOver's hints too. Voice Control goes by the words shown, which come first.
+    @MainActor
+    func testTheButtonsSayWhichOfTwoComputersWithOneName() {
+        for (scenario, label) in [("locked", "Unlock with Face ID"), ("password-field", "Mac Password with Face ID")] {
+            let app = XCUIApplication.minibook(scenario: scenario, autoConnect: true, extra: ["-MiniBookSharedName"])
+            XCTAssertEqual(app.buttons["unlock-offer"].waitToExist(30).label, "\(label), Studio Mac (studio-mac.local)")
+        }
+    }
+
     /// The Mac says over SSH that its lock screen is asking, so Return follows. Its password needs no Face ID yet.
     @MainActor
     private func unlockTheMacThatCanBeAsked() -> XCUIApplication {

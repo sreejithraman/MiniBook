@@ -188,7 +188,10 @@ extension ComputerConfiguration {
     /// The SSH logins this computer's SSH passwords are for: the tunnel's, and the computer's own
     /// for file access (the same server when the tunnel ends at the computer).
     var sshTargets: [SSHTarget] {
-        [tunnelTarget, fileAccessTarget] + (awayHost.isEmpty ? [] : [fileAccessTarget(at: awayHost)])
+        var targets = [tunnelTarget, fileAccessTarget]
+        if !awayHost.isEmpty { targets.append(fileAccessTarget(at: awayHost)) }
+        if let directTailRemoteHost { targets.append(usingTailRemote(on: directTailRemoteHost).fileAccessTarget) }
+        return targets
     }
 
     /// The computer's own SSH server at `host`, its saved address or the away one. Each has its
@@ -451,6 +454,13 @@ public struct DiscoveredComputer: Sendable, Hashable, Identifiable {
     }
 
     public var id: String { "\(backendID)|\(host)|\(port)" }
+
+    /// ``name`` made fit to show, if it can be.
+    public var advertisedName: String? { ComputerName.cleaned(name) }
+    /// The name, or else the address.
+    public var shownName: String { advertisedName ?? host.shownAsAddress }
+    /// The address to show, with a port that isn't the usual one.
+    public var shownAddress: String { port == 5900 ? host.shownAsAddress : Endpoint(host: host, port: port).forShowing.description }
 }
 
 public enum DiscoveryEvent: Sendable, Hashable {

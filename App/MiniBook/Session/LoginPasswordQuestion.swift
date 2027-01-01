@@ -43,13 +43,17 @@ struct LoginPasswordQuestion: View {
     }
 
     private var card: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Type the Password on “\(session.title)”?")
-                .font(.headline)
-                .foregroundStyle(.white)
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityFocused($isTitleFocused)
-            Text("“\(session.title)” hasn’t reported that a password field is selected. In any other field, the password will be visible.")
+        let asked = session.asked
+        return VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Type the Password on “\(asked.name)”?").font(.headline)
+                if let address = asked.address { Text(exact: address).font(.subheadline.weight(.medium)) }
+            }
+            .foregroundStyle(.white)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityFocused($isTitleFocused)
+            Text("“\(asked.name)” hasn’t reported that a password field is selected. In any other field, the password will be visible.")
                 .font(.subheadline)
                 .foregroundStyle(contrast == .increased ? .white : .white.opacity(0.8))
             ViewThatFits(in: .horizontal) {

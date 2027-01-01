@@ -49,6 +49,14 @@ final class PasteMenuTests: XCTestCase {
         app.expectRemoteDisplay(staysAt: "0 clipboard sends")
     }
 
+    @MainActor
+    func testLoginPasswordSaysTheNameAndAddressTogether() {
+        let app = connect(extra: ["-MiniBookSharedName"])
+        app.openPaste(.login).tap()
+        app.buttons["login-password-type"].waitToExist()
+        XCTAssertTrue(app.staticTexts["Type the Password on “Studio Mac”?, studio-mac.local"].exists)
+    }
+
     /// Of the keys only Escape answers.
     @MainActor
     func testLoginPasswordIsAskedAboutAndReturnDoesNotAnswer() throws {
@@ -82,6 +90,19 @@ final class PasteMenuTests: XCTestCase {
         app.expectRemoteDisplay(staysAt: "typed “”, 0 key presses, 0 clicks")
         app.expectRemoteDisplay(staysAt: "0 passwords")
         app.typeFirstHardwareKey()
+    }
+
+    @MainActor
+    func testLoginPasswordIsAskedAboutOnAPlainVNCComputerToo() {
+        let app = connect(scenario: "vnc")
+        app.openPaste(.login).tap()
+        let type = app.buttons["login-password-type"].waitToExist()
+        app.buttons["login-password-cancel"].tapAtRest()
+        XCTAssertTrue(type.waitForNonExistence(timeout: 5))
+        app.expectRemoteDisplay(staysAt: "0 passwords")
+        app.openPaste(.login).tap()
+        app.typeLoginPassword()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "1 passwords"), "\(app.remoteDisplay.value ?? "")")
     }
 
     @MainActor

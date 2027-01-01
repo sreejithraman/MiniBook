@@ -21,16 +21,16 @@ struct ComputerCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Thumbnail(data: item.record.thumbnail, kind: item.record.shownKind, tint: tint, isTunnelled: configuration.tunnel.isEnabled)
+            Thumbnail(data: item.record.thumbnail, kind: item.record.shownKind, tint: tint, isTunnelled: configuration.connection.tunnel.isEnabled)
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 .overlay(alignment: .topTrailing) { badge }
                 .matchedTransitionSource(id: item.id, in: previews) { $0.clipShape(.rect(cornerRadius: Thumbnail.cornerRadius)) }
             VStack(alignment: .leading, spacing: 2) {
                 // What the computer is leads its name, set in the text so that it wraps and
                 // scales with it: the picture above is of its screen, not of the machine.
-                Text("\(kindIcon) \(configuration.displayName)", comment: "A saved computer’s name, after a picture of what kind of computer it is.")
+                Text("\(kindIcon) \(item.name)", comment: "A saved computer’s name, after a picture of what kind of computer it is.")
                     .font(.headline)
-                    .lineLimit(lineLimit)
+                    .lineLimit(item.hasAddressInName ? nil : lineLimit)
                 // Being near is on the badge alone: a line for it here would move the cards below as
                 // computers come and go.
                 Text(subtitle)
@@ -45,7 +45,7 @@ struct ComputerCard: View {
         // The words reach the lower corners, which the system's own shape rounds off.
         .contentShape(.contextMenuPreview, .rect(topLeadingRadius: Thumbnail.cornerRadius, topTrailingRadius: Thumbnail.cornerRadius))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(configuration.displayName)
+        .accessibilityLabel(item.name)
         .accessibilityValue(
             [item.record.shownKind?.name, subtitle, status == .nearby ? String(localized: "On this network") : nil].compactMap(\.self).joined(separator: ", ")
         )
@@ -103,7 +103,8 @@ struct ComputerCard: View {
             formatter.unitsStyle = .full
             return String(localized: "Connected \(formatter.localizedString(for: date, relativeTo: now))")
         }
-        return configuration.name.isEmpty ? String(localized: "Never connected") : configuration.host
+        let address = configuration.connection.host.shownAsAddress
+        return item.name == address ? String(localized: "Never connected") : address
     }
 }
 
@@ -118,10 +119,10 @@ struct DiscoveredRow: View {
                 ComputerTile(kind: computer.kind)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(computer.name)
+                Text(computer.shownName)
                     .font(.headline)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
-                Text(computer.port == 5900 ? computer.host : Endpoint(host: computer.host, port: computer.port).description)
+                Text(computer.shownAddress)
                     .font(.subheadline)
                     .foregroundStyle(Color.supportingText)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)

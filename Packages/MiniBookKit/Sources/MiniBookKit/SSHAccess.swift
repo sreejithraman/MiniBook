@@ -176,7 +176,7 @@ public struct SSHServices: Sendable {
         if let keyName = target.keyName {
             // A key that has been deleted, or that the owner did not unlock, is simply not offered;
             // the password remains.
-            let reason = String(localized: "Sign in to “\(target.server.host)” with the key “\(keyName)”.", bundle: #bundle)
+            let reason = String(localized: "Sign in to “\(target.server.host.shownAsAddress)” with the key “\(keyName)”.", bundle: #bundle)
             switch await keys.loginKey(named: keyName, access: access, reason: reason) {
             case .file(let key): login.privateKey = key
             case .signer(let signer): login.signer = signer
@@ -246,21 +246,21 @@ extension SSHConnectionError {
         case .unreachable(.localNetworkDenied):
             .localNetworkDenied
         case .unreachable(.timedOut):
-            .tunnelServerUnreachable(detail: String(localized: "The SSH server at \(server) didn’t answer.", bundle: #bundle))
+            .tunnelServerUnreachable(detail: String(localized: "The SSH server at \(server.forShowing) didn’t answer.", bundle: #bundle))
         case .unreachable(.refused):
-            .tunnelServerUnreachable(detail: String(localized: "The SSH server at \(server) refused the connection. Check that SSH is turned on. On a Mac, that’s Remote Login.", bundle: #bundle))
+            .tunnelServerUnreachable(detail: String(localized: "The SSH server at \(server.forShowing) refused the connection. Check that SSH is turned on. On a Mac, that’s Remote Login.", bundle: #bundle))
         case .unreachable(.unreachable(let detail)):
             .tunnelServerUnreachable(detail: detail.isEmpty
-                ? String(localized: "The SSH server at \(server) couldn’t be reached.", bundle: #bundle)
-                : String(localized: "The SSH server at \(server) couldn’t be reached (\(detail)).", bundle: #bundle))
+                ? String(localized: "The SSH server at \(server.forShowing) couldn’t be reached.", bundle: #bundle)
+                : String(localized: "The SSH server at \(server.forShowing) couldn’t be reached (\(detail)).", bundle: #bundle))
         case .unreachable(let error) where error.explanation.isEmpty:
-            .tunnelServerUnreachable(detail: String(localized: "The SSH server at \(server) couldn’t be reached.", bundle: #bundle))
+            .tunnelServerUnreachable(detail: String(localized: "The SSH server at \(server.forShowing) couldn’t be reached.", bundle: #bundle))
         case .unreachable(let error):
-            .tunnelServerUnreachable(detail: String(localized: "The SSH server at \(server) couldn’t be reached. \(error.explanation)", bundle: #bundle))
+            .tunnelServerUnreachable(detail: String(localized: "The SSH server at \(server.forShowing) couldn’t be reached. \(error.explanation)", bundle: #bundle))
         case .hostKeyRejected:
             .hostKeyRejected(host: server.host)
         case .authenticationFailed:
-            .authenticationFailed(detail: String(localized: "The SSH server at “\(server.host)” didn’t accept the sign-in.", bundle: #bundle))
+            .authenticationFailed(detail: String(localized: "The SSH server at “\(server.host.shownAsAddress)” didn’t accept the sign-in.", bundle: #bundle))
         case .cancelled:
             .cancelled
         case .failed(let detail):
@@ -274,17 +274,17 @@ extension SSHConnectionError {
         case .unreachable(.localNetworkDenied):
             ConnectionFailure.localNetworkMessage
         case .unreachable(.refused) where kind == .omarchy:
-            String(localized: "“\(server.host)” refused the SSH connection. On Omarchy, turn on SSH in the Omarchy menu: Setup › Security › SSHD.", bundle: #bundle)
+            String(localized: "“\(server.host.shownAsAddress)” refused the SSH connection. On Omarchy, turn on SSH in the Omarchy menu: Setup › Security › SSHD.", bundle: #bundle)
         case .unreachable where kind == .omarchy:
-            String(localized: "“\(server.host)” didn’t answer over SSH. On Omarchy, turn on SSH in the Omarchy menu: Setup › Security › SSHD.", bundle: #bundle)
+            String(localized: "“\(server.host.shownAsAddress)” didn’t answer over SSH. On Omarchy, turn on SSH in the Omarchy menu: Setup › Security › SSHD.", bundle: #bundle)
         case .unreachable(.refused):
-            String(localized: "“\(server.host)” refused the SSH connection. Check that Remote Login is turned on.", bundle: #bundle)
+            String(localized: "“\(server.host.shownAsAddress)” refused the SSH connection. Check that Remote Login is turned on.", bundle: #bundle)
         case .unreachable:
-            String(localized: "“\(server.host)” didn’t answer over SSH. Check that Remote Login is turned on.", bundle: #bundle)
+            String(localized: "“\(server.host.shownAsAddress)” didn’t answer over SSH. Check that Remote Login is turned on.", bundle: #bundle)
         case .hostKeyRejected:
-            String(localized: "Sign-in was stopped because the identity of “\(server.host)” wasn’t trusted.", bundle: #bundle)
+            String(localized: "Sign-in was stopped because the identity of “\(server.host.shownAsAddress)” wasn’t trusted.", bundle: #bundle)
         case .authenticationFailed:
-            String(localized: "“\(server.host)” didn’t accept the sign-in.", bundle: #bundle)
+            String(localized: "“\(server.host.shownAsAddress)” didn’t accept the sign-in.", bundle: #bundle)
         case .cancelled:
             String(localized: "Sign-in was cancelled.", bundle: #bundle)
         case .failed(let detail):
