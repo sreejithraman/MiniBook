@@ -103,7 +103,7 @@ public struct DeckLayout: Sendable, Hashable {
     }
 
     /// The keys of MiniBook's own keyboard, all of them whatever the height, and the trackpad the person chose with them.
-    /// - Parameter functionRow: Off where the row of workspaces has its place.
+    /// - Parameter functionRow: Off where the row of workspaces or apps has its place.
     public init(keysIn size: ViewSize, trackpad: KeyboardTrackpad, functionRow: Bool, systemKeys: Set<MacSystemKey> = []) {
         let whole = ViewRect(size: ViewSize(width: max(0, size.width), height: max(0, size.height)))
         let keyboard = functionRow ? MacKeyboardLayout.ansi(systemKeys: systemKeys) : .ansiCompact

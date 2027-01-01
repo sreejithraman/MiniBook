@@ -272,8 +272,14 @@ struct PinnedKeysButton: View {
             }
             .padding(.horizontal, 4)
             ScrollIfNeeded {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.spacing), count: columns), spacing: Self.spacing) {
-                    ForEach(shown, id: \.self, content: key)
+                VStack(alignment: .leading, spacing: 12) {
+                    // First, as nothing else has them.
+                    let macKeys = page == .functionKeys ? session.macKeys : []
+                    if !macKeys.isEmpty {
+                        Text("Mac Keys").font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader).padding(.horizontal, 4)
+                        grid(macKeys, columns: columns)
+                    }
+                    grid(shown, columns: columns)
                 }
             }
             Picker("Keys", selection: $page) {
@@ -294,6 +300,12 @@ struct PinnedKeysButton: View {
         .environment(\.colorScheme, .dark)
     }
 
+    private func grid(_ commands: [SessionCommand], columns: Int) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.spacing), count: columns), spacing: Self.spacing) {
+            ForEach(commands, id: \.self, content: key)
+        }
+    }
+
     private func key(_ command: SessionCommand) -> some View {
         let isLarge = textSize.isAccessibilitySize
         let isOn = session.isOn(command)
@@ -310,7 +322,7 @@ struct PinnedKeysButton: View {
         }
         return Button {
             guard held == nil else { return }
-            if case .key = command {
+            if command.isKeyOrStep {
                 session.press(command, shownOn: isOn)
             } else {
                 // Anything else has changed what is on screen.
@@ -383,6 +395,8 @@ private extension ModifierLatch.State {
 }
 
 private extension SessionCommand {
+    var isKeyOrStep: Bool { if case .key = self { true } else { isStep } }
+
     var toolbarCap: String {
         if case .modifier(let modifier) = self { modifier.symbol } else { keyCap ?? title }
     }

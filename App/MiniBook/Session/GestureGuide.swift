@@ -91,9 +91,17 @@ struct GestureGuide: View {
                 topic("magnifyingglass", "Zoom", "Pinch the desktop to zoom. The choice that fits the whole desktop is in More.", .fingers(2, .pinch))
             }
             if session.acceptsInput, session.hasAppRow {
-                topic(isOmarchy ? "number.square" : "macwindow", isOmarchy ? "Switch Workspaces" : "Switch Apps", isOmarchy
-                    ? "The workspaces are at the top of the trackpad, and above the keyboard where there’s room. Tap one to go there."
-                    : "The Mac’s apps are at the top of the trackpad, and above the keyboard where there’s room. Tap one to bring it to the front, or hold it to hide or quit it.")
+                // MiniBook's own keyboard has the row in any case, and iOS's where there is room.
+                let hasOwnKeyboard = session.uiState.hasOwnKeyboard
+                if isOmarchy {
+                    topic("number.square", "Switch Workspaces", hasOwnKeyboard
+                        ? "The workspaces are at the top of the trackpad and the keyboard. Tap one to go there."
+                        : "The workspaces are at the top of the trackpad, and above the keyboard where there’s room. Tap one to go there.")
+                } else {
+                    topic("macwindow", "Switch Apps", hasOwnKeyboard
+                        ? "The Mac’s apps are at the top of the trackpad and the keyboard. Tap one to bring it to the front, or hold it to hide or quit it."
+                        : "The Mac’s apps are at the top of the trackpad, and above the keyboard where there’s room. Tap one to bring it to the front, or hold it to hide or quit it.")
+                }
             }
             if !isDocked {
                 topic("arrow.up.and.down.and.arrow.left.and.right", "Move the Toolbar",

@@ -35,6 +35,29 @@ public struct SessionLayout: Sendable, Hashable {
         }
     }
 
+    /// Whether the row of apps has the place of Escape and the function keys of MiniBook's own keyboard, and starts with Escape,
+    /// or stands above them. The same whichever panel is open.
+    public struct TopRow: Sendable, Hashable {
+        public let replacesKeys: Bool
+        /// What was asked about: the screen but for the desktop's shape, and the toolbar's place on it.
+        let screen: Screen
+        let place: ControlStripPosition
+
+        init(replacesKeys: Bool, screen: Screen, place: ControlStripPosition) {
+            self.replacesKeys = replacesKeys
+            self.screen = Self.general(screen)
+            self.place = place
+        }
+
+        func isOf(_ screen: Screen, place: ControlStripPosition) -> Bool { self.screen == Self.general(screen) && self.place == place }
+
+        private static func general(_ screen: Screen) -> Screen {
+            var screen = screen
+            screen.aspect = 1.6
+            return screen
+        }
+    }
+
     public enum Panel: Sendable, Hashable, CaseIterable { case page, keyboard, trackpad, more }
 
     public struct Screen: Sendable, Hashable {
@@ -52,7 +75,8 @@ public struct SessionLayout: Sendable, Hashable {
         public var keyboard: CGFloat
         /// It is MiniBook's own, which is a panel like the others: beside a toolbar at a side, never under it.
         public var hasOwnKeyboard: Bool
-        /// The row of apps has the place of its function keys, and costs nothing.
+        /// The row of workspaces always has the place of its function keys, and costs nothing. A Mac's apps only do where there
+        /// is no room for both, see ``TopRow``.
         public var keyboardHasRow: Bool
         /// What the keyboard covers now, once the system has said so. None of it with a hardware keyboard.
         public var risen: CGFloat?
@@ -127,6 +151,8 @@ public struct SessionLayout: Sendable, Hashable {
     public let panel: CGRect?
     /// The row of apps is at the top of the panel.
     public let showsAppRow: Bool
+    /// `nil` without MiniBook's own keyboard, or with no row or panel.
+    public let topRow: TopRow?
     /// What is left for the desktop.
     public let desktop: CGRect
     /// What the toolbar can be dragged over.
@@ -145,15 +171,24 @@ public struct SessionLayout: Sendable, Hashable {
     public static let appRow: CGFloat = 50
     /// Beside a keyboard the keys go to a row of their own once fewer than this many fit.
     private static let fewestKeys: CGFloat = 3
+    /// How much wider for its height the desktop has to be than what just fits before the function keys come back: at the border
+    /// a small change of its shape would bring and take them each time. One Mac's display modes differ by less.
+    static let returnMargin: CGFloat = 0.005
+    /// How much of its width a desktop may lose for a Mac to have its apps and MiniBook's function keys too, as one of a MacBook
+    /// with a notch does on an upright open Duo.
+    static let bothRowsCost: CGFloat = 0.04
 
     /// `position`: where the person put the toolbar. `nil`: where it costs the desktop least.
-    /// `hasAppRow`: the computer tells which apps or workspaces it has.
+    /// `hasAppRow`: the computer tells which apps or workspaces it has. `last`: the ``topRow`` of the layout before this one.
     public init(_ screen: Screen, panel: Panel?, position: ControlStripPosition? = nil, collapsed: Bool = false, contents: ToolbarContents,
-                hasAppRow: Bool = false, panelWidth: CGFloat? = nil) {
+                hasAppRow: Bool = false, panelWidth: CGFloat? = nil, last: TopRow? = nil) {
         let place = position ?? Self.automaticPosition(on: screen, contents: contents)
-        let hasRow = hasAppRow && panel != nil && !screen.keyboardHasRow && Self.hasRoomForApps(on: screen, place: place, contents: contents)
-        self.init(screen, panel: panel, place: place, collapsed: collapsed, contents: contents, hasAppRow: hasAppRow,
-                  raisesPanels: hasRow, panelWidth: panelWidth)
+        let hasRow = hasAppRow && panel != nil
+        var asked = screen
+        if let last, last.replacesKeys, last.isOf(screen, place: place) { asked.aspect *= 1 - Self.returnMargin }
+        let isRaised = hasRow && !screen.keyboardHasRow && Self.hasRoomForApps(on: asked, place: place, contents: contents)
+        self.init(screen, panel: panel, place: place, collapsed: collapsed, contents: contents, hasAppRow: hasAppRow, raisesPanels: isRaised,
+                  topRow: hasRow && screen.hasOwnKeyboard ? TopRow(replacesKeys: !isRaised, screen: screen, place: place) : nil, panelWidth: panelWidth)
     }
 
     /// At the bottom of an upright screen. Otherwise at the edge that costs the desktop least, and at the bottom when that is close. Not by this computer's own
@@ -175,7 +210,8 @@ public struct SessionLayout: Sendable, Hashable {
         return beside > below * 1.05 ? side : bottom
     }
 
-    /// The keyboard's row of apps is only there where the desktop keeps its size.
+    /// iOS's keyboard has the row of apps above it only where the desktop keeps its size. Above MiniBook's, which has the apps in
+    /// any case, the desktop may be a little smaller.
     private static func hasRoomForApps(on screen: Screen, place: ControlStripPosition, contents: ToolbarContents) -> Bool {
         var usual = screen
         usual.risen = nil
@@ -183,13 +219,15 @@ public struct SessionLayout: Sendable, Hashable {
             SessionLayout(usual, panel: .keyboard, place: place, collapsed: false, contents: contents, hasAppRow: true, raisesPanels: raised, panelWidth: nil)
                 .fittedWidth(aspect: screen.aspect)
         }
-        return width(raised: true) >= width(raised: false) - 1
+        let (raised, usually) = (width(raised: true), width(raised: false))
+        return raised >= (screen.hasOwnKeyboard ? usually * (1 - bothRowsCost) : usually - 1)
     }
 
     private func fittedWidth(aspect: CGFloat) -> CGFloat { min(desktop.width, desktop.height * aspect) }
 
     private init(_ screen: Screen, panel kind: Panel?, place: ControlStripPosition, collapsed: Bool, contents: ToolbarContents, hasAppRow: Bool,
-                 raisesPanels: Bool, panelWidth: CGFloat?) {
+                 raisesPanels: Bool, topRow: TopRow? = nil, panelWidth: CGFloat?) {
+        self.topRow = topRow
         let (width, height, safe) = (screen.size.width, screen.size.height, screen.safe)
         let isWide = screen.isWide
         // What is free of the system and of what has been placed so far, and what the desktop has of it.
@@ -346,7 +384,7 @@ public struct SessionLayout: Sendable, Hashable {
         panel = panelFrame
         isPanelBeside = isBeside
         panelWidths = widths
-        showsAppRow = hasAppRow && panelFrame != nil && kind != .more && (kind != .keyboard || raisesPanels || screen.keyboardHasRow)
+        showsAppRow = hasAppRow && panelFrame != nil && kind != .more && (kind != .keyboard || raisesPanels || topRow != nil)
         desktop = CGRect(x: picture.left, y: picture.top, width: max(0, picture.right - picture.left), height: max(0, picture.bottom - picture.top))
         bar = collapsed ? Self.pill(in: slot, edge: edge, contents: contents, isLeftToRight: screen.isLeftToRight) : slot
     }

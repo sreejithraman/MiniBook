@@ -140,14 +140,57 @@ import Testing
         #expect(session.receivedInput.compactMap(\.key).suffix(2).map(\.key) == [.f7, .f7])
     }
 
+    /// Without the top row, fn and the number row are F1 to F12.
+    @Test func withoutTheTopRowFnAndTheNumbersAreFKeys() async throws {
+        let (model, _, fixture) = try await macKeyboard()
+        defer { model.disconnect() }
+        let layout = DeckLayout(keysIn: ViewSize(width: 950, height: 260), trackpad: .none, functionRow: false, systemKeys: model.systemKeys)
+        model.setDeckLayout(layout, showsKeys: true)
+        #expect(!layout.keyFrames.contains { $0.key.id == "escape" || $0.key.id == "f1" })
+        let session = fixture.backend.sessions[0]
+        var time = 1.0
+        for id in (1...9).map({ "digit\($0)" }) + ["digit0", "hyphen", "equal"] {
+            try tap(model, layout, id: "function", time: &time)
+            try tap(model, layout, id: id, time: &time)
+        }
+        try await waitUntil { session.receivedInput.compactMap(\.key).count >= 24 }
+        #expect(session.receivedInput.compactMap(\.key).filter { $0.phase == .down }.map(\.key) == [.f1, .f2, .f3, .f4, .f5, .f6, .f7, .f8, .f9, .f10, .f11, .f12])
+    }
+
+    /// What only the top row has is in Shortcuts and in More too, where the Mac takes it.
+    @Test func macKeysAreOfferedOnlyWhereTheMacTakesThem() async throws {
+        let (model, _, fixture) = try await macKeyboard()
+        defer { model.disconnect() }
+        #expect(model.macKeys.map(\.title) == ["Brightness Down", "Brightness Up", "Dictation", "Do Not Disturb"])
+        #expect(model.macKeys.map(\.isStep) == [true, true, false, false])
+        #expect(model.macKeys.allSatisfy { $0.pinnedImage(isOn: false) != nil })
+        for key in model.macKeys { #expect(model.run(key) == .done) }
+        let session = fixture.backend.sessions[0]
+        try await waitUntil { session.receivedInput.compactMap(\.key).count >= 8 }
+        #expect(session.receivedInput.compactMap(\.key).filter { $0.phase == .down }.map(\.key) == [.brightnessDown, .brightnessUp, .dictation, .doNotDisturb])
+
+        var clear = fastScenario(), plainVNC = fastScenario(), omarchy = fastScenario()
+        clear.takesMacKeyCodes = false
+        plainVNC.takesMacKeys = false
+        omarchy.desktopEnvironment = .hyprland
+        for scenario in [clear, plainVNC, omarchy] {
+            let (other, _, _) = try await macKeyboard(scenario: scenario)
+            #expect(other.macKeys.isEmpty)
+            other.disconnect()
+        }
+    }
+
     /// VoiceOver names a top-row key by what it sends: its F-key while fn is in effect.
     @Test func voiceOverNamesTheKeyByWhatItSends() async throws {
         let (model, layout, _) = try await macKeyboard()
         defer { model.disconnect() }
         let doNotDisturb = try #require(layout.keyboard.key(withID: "f6"))
-        #expect(model.deckAccessibilityName(for: doNotDisturb) == "Do Not Disturb")
+        let plain = try #require(layout.keyboard.key(withID: "f7"))
+        #expect(model.deckAccessibilityName(for: doNotDisturb) == "Do Not Disturb" && !model.isInFunctionLayer(doNotDisturb))
         model.tapModifier(.function)
         #expect(model.deckAccessibilityName(for: doNotDisturb) == "F6")
+        // It looks changed, and one that sends the same as ever does not.
+        #expect(model.isInFunctionLayer(doNotDisturb) && !model.isInFunctionLayer(plain))
         model.tapModifier(.function)
         #expect(model.uiState.modifiers.activeModifiers.contains(.function), "locked")
         #expect(model.deckAccessibilityName(for: doNotDisturb) == "F6")

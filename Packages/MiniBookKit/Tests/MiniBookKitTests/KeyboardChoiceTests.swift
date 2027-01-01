@@ -23,6 +23,28 @@ import Testing
         }
     }
 
+    /// Which rows a Mac's keyboard has is for the next layout to go by, also after the panels were closed.
+    @Test func theRowOnTopIsRememberedForTheNextLayout() throws {
+        let model = try Fixture().makeModel()
+        func layout(aspect: CGFloat, panel: SessionLayout.Panel? = .keyboard) -> SessionLayout {
+            let keyboard = DeckLayout.keyboardReach(in: ViewSize(width: 669, height: 951), bottomInset: 34, choice: .keyboard)
+            let screen = SessionLayout.Screen(size: CGSize(width: 669, height: 951), safe: ViewInsets(top: 82, bottom: 34), keyboard: keyboard,
+                                              aspect: aspect, hasOwnKeyboard: true)
+            return SessionLayout(screen, panel: panel, contents: ToolbarContents(), hasAppRow: true, last: model.uiState.topRow)
+        }
+        // Just wide enough for both rows, unless the function keys have gone.
+        #expect(model.uiState.topRow == nil && layout(aspect: 1.525).topRow?.replacesKeys == false)
+        for aspect in [0.7, 1.525] as [CGFloat] {
+            model.keepTopRow(layout(aspect: aspect).topRow)
+            #expect(model.uiState.topRow?.replacesKeys == true)
+        }
+        #expect(layout(aspect: 1.525, panel: nil).topRow == nil)
+        model.keepTopRow(layout(aspect: 1.525, panel: nil).topRow)
+        #expect(layout(aspect: 1.525).topRow?.replacesKeys == true)
+        model.keepTopRow(layout(aspect: 1.6).topRow)
+        #expect(layout(aspect: 1.525).topRow?.replacesKeys == false)
+    }
+
     @Test func anIPhoneKeepsTheIOSKeyboard() throws {
         let model = try Fixture().makeModel()
         model.setKeyboardChoice(.keyboardAndTrackpad)

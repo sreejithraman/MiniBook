@@ -599,6 +599,11 @@ private struct MorePageView: View {
                 ForEach(group.commands, id: \.self) { commandRow($0, title: $0.shortcutTitle(on: desktop)) }
             }
         }
+        if !session.macKeys.isEmpty {
+            Section("Mac Keys") {
+                ForEach(session.macKeys, id: \.self) { commandRow($0, title: session.title(of: $0)) }
+            }
+        }
         ForEach(SessionCommandCatalog.keyPages, id: \.title) { page in
             Section(page.title) {
                 ForEach(page.keys, id: \.self) { commandRow($0, title: session.title(of: $0)) }
@@ -608,7 +613,9 @@ private struct MorePageView: View {
 
     private func commandRow(_ command: SessionCommand, title: String) -> some View {
         let isOn = session.isOn(command)
-        return Button(title) { leave { session.press(command, shownOn: isOn) } }
+        return Button(title) {
+            if command.isStep { session.press(command, shownOn: isOn) } else { leave { session.press(command, shownOn: isOn) } }
+        }
             .foregroundStyle(.primary)
             .disabled(!SessionCommandCatalog.isEnabled(command, in: session.commandContext))
     }

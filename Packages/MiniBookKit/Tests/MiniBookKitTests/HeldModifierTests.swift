@@ -37,6 +37,11 @@ import Testing
             touch(.ended, id, finger: finger)
         }
 
+        /// The keyboard without its top row, as where a row of apps has its place.
+        func takeFunctionRow() {
+            model.setDeckLayout(DeckLayout(in: ViewSize(width: 657, height: 420), docked: true, functionRow: false), showsKeys: true)
+        }
+
         /// Puts a finger on a modifier and waits until the computer has it down.
         func hold(_ id: String, _ key: KeyCode, finger: Int = 1) async throws {
             touch(.began, id, finger: finger)
@@ -153,6 +158,151 @@ import Testing
         #expect(deck.down.isEmpty && deck.model.uiState.modifiers.isEmpty)
         deck.tap("leftArrow")
         #expect(deck.keys.last?.key == .leftArrow)
+    }
+
+    private static let fnLegends: [(id: String, legend: String, name: String, sent: KeyCode)] = [
+        ("digit1", "F1", "F1", .f1), ("digit2", "F2", "F2", .f2), ("digit3", "F3", "F3", .f3), ("digit4", "F4", "F4", .f4),
+        ("digit5", "F5", "F5", .f5), ("digit6", "F6", "F6", .f6), ("digit7", "F7", "F7", .f7), ("digit8", "F8", "F8", .f8),
+        ("digit9", "F9", "F9", .f9), ("digit0", "F10", "F10", .f10), ("hyphen", "F11", "F11", .f11), ("equal", "F12", "F12", .f12),
+        ("leftArrow", "home", "Home", .home), ("rightArrow", "end", "End", .end), ("upArrow", "pg up", "Page Up", .pageUp),
+        ("downArrow", "pg dn", "Page Down", .pageDown), ("deleteBackward", "⌦", "Forward Delete", .deleteForward),
+        ("returnOrEnter", "enter", "Keypad Enter", .keypadEnter),
+    ]
+
+    /// While fn is on, each key says what it then sends, on a Mac and on Omarchy, and its own name again once fn is off.
+    @Test(arguments: [nil, .hyprland] as [DesktopEnvironment?], ["next key", "locked", "held"])
+    func withFnOnTheKeysSayWhatTheySend(desktop: DesktopEnvironment?, fn: String) async throws {
+        var scenario = fastScenario()
+        scenario.desktopEnvironment = desktop
+        let deck = try await Deck(scenario, kind: desktop == nil ? .macBook : nil)
+        defer { deck.model.disconnect() }
+        let keys = MacKeyboardLayout.ansi.rows.flatMap(\.keys), plain = keys.map { deck.model.deckLegend(for: $0) }
+        func key(_ id: String) throws -> MacKeyboardLayout.Key { try #require(keys.first { $0.id == id }) }
+        func turnOn() async throws {
+            switch fn {
+            case "next key": deck.tap("function")
+            case "locked": deck.tap("function"); deck.tap("function")
+            default: deck.touch(.began, "function", finger: 1)
+            }
+            try await waitUntil { deck.model.isFunctionOn }
+        }
+        if fn != "next key" { try await turnOn() }
+        for expected in Self.fnLegends {
+            if fn == "next key" { try await turnOn() }
+            let key = try key(expected.id)
+            #expect(deck.model.deckLegend(for: key) == expected.legend && deck.model.deckAccessibilityName(for: key) == expected.name)
+            deck.tap(expected.id)
+            #expect(deck.keys.last { $0.phase == .down }?.key == expected.sent, "\(expected.id)")
+            #expect(deck.model.isInFunctionLayer(key) == (fn != "next key"))
+        }
+        // The rest have what they had, and none that changes is missing above.
+        if fn == "next key" { try await turnOn() }
+        #expect(keys.filter { deck.model.isInFunctionLayer($0) }.map(\.id).sorted() == Self.fnLegends.map(\.id).sorted())
+        for (key, legend) in zip(keys, plain) where !deck.model.isInFunctionLayer(key) { #expect(deck.model.deckLegend(for: key) == legend) }
+        switch fn {
+        case "held": deck.touch(.ended, "function", finger: 1)
+        case "locked": deck.tap("function")
+        default: deck.tap("a")
+        }
+        #expect(!deck.model.isFunctionOn && keys.map { deck.model.deckLegend(for: $0) } == plain)
+        #expect(deck.model.deckAccessibilityName(for: try key("digit1")) == "1")
+    }
+
+    /// The key that went down comes up, and no other, whatever the key under the finger says by then.
+    @Test(arguments: ["next key", "locked", "held"])
+    func aKeyHeldAsFnGoesOffComesUpAsWhatItWas(fn: String) async throws {
+        let deck = try await Deck()
+        defer { deck.model.disconnect() }
+        let digit = try #require(MacKeyboardLayout.ansi.key(withID: "digit1"))
+        switch fn {
+        case "next key": deck.tap("function")
+        case "locked": deck.tap("function"); deck.tap("function")
+        default:
+            deck.touch(.began, "function", finger: 1)
+            try await waitUntil { deck.model.isFunctionOn }
+        }
+        #expect(deck.model.deckLegend(for: digit) == "F1")
+        try await deck.hold("digit1", .f1, finger: 2)
+        switch fn {
+        case "locked": deck.tap("function")
+        case "held": deck.touch(.ended, "function", finger: 1)
+        default: break
+        }
+        // For the next key only, it is on until that key comes up.
+        #expect(deck.model.isFunctionOn == (fn == "next key") && deck.down == [.f1])
+        #expect(deck.model.deckLegend(for: digit) == (fn == "next key" ? "F1" : "1"))
+        deck.touch(.ended, "digit1", finger: 2)
+        #expect(!deck.model.isFunctionOn && deck.model.deckLegend(for: digit) == "1")
+        #expect(deck.down.isEmpty && Set(deck.keys.compactMap(\.key)) == [.f1])
+        #expect(deck.keys.last?.phase == .up && deck.model.uiState.deckPressedKeys.isEmpty)
+    }
+
+    /// Before fn has been down for long enough to be held, a key tapped under it goes with it and says so. A tap on fn shows the same
+    /// from the touch until fn is off again.
+    @Test func inAQuickChordTheKeySaysWhatItSends() async throws {
+        let deck = try await Deck()
+        defer { deck.model.disconnect() }
+        let digit = try #require(MacKeyboardLayout.ansi.key(withID: "digit1"))
+        var legend: String { deck.model.deckLegend(for: digit) }
+        deck.touch(.began, "function", finger: 1)
+        #expect(!deck.model.isFunctionOn && legend == "F1")
+        deck.touch(.began, "digit1", finger: 2)
+        #expect(legend == "F1" && deck.model.deckAccessibilityName(for: digit) == "F1" && deck.keys.isEmpty)
+        deck.touch(.ended, "digit1", finger: 2)
+        #expect(deck.keys.map(\.key) == [.f1, .f1])
+        deck.touch(.ended, "function", finger: 1)
+        #expect(legend == "1" && deck.down.isEmpty)
+
+        for after in ["F1", "F1", "1"] {
+            deck.touch(.began, "function", finger: 1)
+            #expect(legend == "F1")
+            deck.touch(.ended, "function", finger: 1)
+            #expect(legend == after)
+        }
+        deck.touch(.began, "function", finger: 1)
+        deck.touch(.cancelled, "function", finger: 1)
+        #expect(legend == "1")
+    }
+
+    @Test func twoKeysDownAtOnceWithFnEachComeUpAsWhatTheyWere() async throws {
+        let deck = try await Deck()
+        defer { deck.model.disconnect() }
+        deck.touch(.began, "function", finger: 1)
+        try await waitUntil { deck.model.isFunctionOn }
+        try await deck.hold("digit1", .f1, finger: 2)
+        try await deck.hold("digit2", .f2, finger: 3)
+        #expect(deck.down == [.f1, .f2])
+        deck.touch(.ended, "digit1", finger: 2)
+        #expect(deck.down == [.f2])
+        deck.touch(.ended, "function", finger: 1)
+        deck.touch(.ended, "digit2", finger: 3)
+        #expect(deck.down.isEmpty && Set(deck.keys.compactMap(\.key)) == [.f1, .f2])
+    }
+
+    @Test func aKeyGoesOnRepeatingWhatItWasAfterFnGoesOff() async throws {
+        let deck = try await Deck()
+        defer { deck.model.disconnect() }
+        deck.tap("function")
+        deck.tap("function")
+        try await deck.hold("digit1", .f1, finger: 2)
+        deck.tap("function")
+        #expect(!deck.model.isFunctionOn)
+        let before = deck.keys.count
+        try await waitUntil { deck.keys.count >= before + 3 }
+        #expect(deck.keys.dropFirst(before).allSatisfy { $0.key == .f1 && $0.isRepeat && $0.phase == .down })
+        deck.touch(.ended, "digit1", finger: 2)
+        #expect(deck.down.isEmpty && Set(deck.keys.compactMap(\.key)) == [.f1])
+    }
+
+    /// Its row can go under the finger, as a desktop's new shape gives the apps its place.
+    @Test func aKeyHeldAsItsRowGoesComesUp() async throws {
+        let deck = try await Deck()
+        defer { deck.model.disconnect() }
+        try await deck.hold("f7", .f7)
+        deck.takeFunctionRow()
+        #expect(deck.down == [.f7])
+        deck.touch(.ended, "f7", finger: 1)
+        #expect(deck.down.isEmpty && Set(deck.keys.compactMap(\.key)) == [.f7] && deck.model.uiState.deckPressedKeys.isEmpty)
     }
 
     @Test func aModifierTappedStillGoesWithTheNextKeyOnly() async throws {
