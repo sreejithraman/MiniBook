@@ -2557,7 +2557,7 @@ public final class SessionModel: Identifiable {
         }
         guard !isSwitchingApps, keyboard.modifiers.subtracting(.command).isEmpty else {
             show(SessionBanner(kind: .information, title: String(localized: "Quit App", bundle: #bundle),
-                               message: String(localized: "Release the modifier keys and finish switching apps, then tap Quit again.", bundle: #bundle)))
+                               message: String(localized: "Release the modifier keys and finish switching apps. Turn off Caps Lock if it’s on, then tap Quit again.", bundle: #bundle)))
             return false
         }
         return true
