@@ -66,16 +66,9 @@ public final class FileDragModel {
     /// Advances when the screen disconnects or the person ends the session, but not when drags come or go.
     @ObservationIgnored private var endedSessions = 0
     /// Drops of which nothing was sent before their session ended, until the next one says so.
-    @ObservationIgnored private var lostDrops: [LostDrop] = []
+    @ObservationIgnored private var lostDrops: (count: Int, unreadable: Int, name: String?)?
     /// What was dropped in the sessions before this one is not mentioned: the person ended them.
     @ObservationIgnored private var firstSessionToMention = 0
-
-    private struct LostDrop {
-        let count: Int
-        let unreadable: Int
-        /// What the one file dropped is called, if that is known.
-        let name: String?
-    }
 
     @ObservationIgnored private var watcher: Task<Void, Never>?
     /// The buttons the session was last told are down.
@@ -113,18 +106,16 @@ public final class FileDragModel {
     /// Files over SSH may have accepted more drops since the screen disconnected.
     func cancelPendingDrops() {
         endedSessions += 1
-        lostDrops = []
+        lostDrops = nil
         firstSessionToMention = endedSessions
     }
 
-    var hasLostDrops: Bool { !lostDrops.isEmpty }
+    var hasLostDrops: Bool { lostDrops != nil }
 
     /// Says once what was not sent because its session ended. Waits for a session in which it is seen.
     func mentionLostDrops() {
-        guard let host, !lostDrops.isEmpty else { return }
-        let lost = lostDrops
-        lostDrops.removeAll()
-        let count = lost.reduce(0) { $0 + $1.count }, unreadable = lost.reduce(0) { $0 + $1.unreadable }
+        guard let host, let (count, unreadable, name) = lostDrops else { return }
+        lostDrops = nil
         guard count > 0 else { return noteUnreadable(unreadable) }
         let message = if unreadable > 0 {
             count == 1
@@ -132,7 +123,7 @@ public final class FileDragModel {
                 : String(localized: "\(count) other files weren’t sent because the connection closed. Drop them again.", bundle: #bundle)
         } else if count > 1 {
             String(localized: "\(count) files weren’t sent because the connection closed. Drop them again.", bundle: #bundle)
-        } else if let name = lost.first(where: { $0.count == 1 })?.name {
+        } else if let name {
             String(localized: "“\(DroppedFile.shortened(name))” wasn’t sent because the connection closed. Drop it again.", bundle: #bundle)
         } else {
             String(localized: "1 file wasn’t sent because the connection closed. Drop it again.", bundle: #bundle)
@@ -254,7 +245,10 @@ public final class FileDragModel {
     private func noteLost(_ names: [String], staged: Int, in session: Int) {
         guard session >= firstSessionToMention else { return }
         let name = names.count == 1 ? names.first.flatMap { DroppedFile.isUnnamed($0) ? nil : $0 } : nil
-        lostDrops.append(LostDrop(count: staged, unreadable: max(0, names.count - staged), name: name))
+        let count = (lostDrops?.count ?? 0) + staged
+        let unreadable = (lostDrops?.unreadable ?? 0) + max(0, names.count - staged)
+        let candidate = staged == 1 ? name : lostDrops?.name
+        lostDrops = (count, unreadable, count == 1 && unreadable == 0 ? candidate : nil)
         host?.showPendingFileNotices()
     }
 
