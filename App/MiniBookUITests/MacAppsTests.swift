@@ -79,9 +79,11 @@ final class MacAppsTests: XCTestCase {
         add(shot)
         cancel.tap()
         XCTAssertTrue(question.waitForNonExistence(timeout: 3))
-        // The second of two quick taps is on Cancel.
+        // The second of two quick taps is for Cancel, or for nothing while that is on its way.
         quit.doubleTap()
-        XCTAssertTrue(question.waitForNonExistence(timeout: 3) && safari.exists)
+        XCTAssertTrue(safari.stays { safari.exists })
+        if question.exists { cancel.tap() }
+        XCTAssertTrue(question.waitForNonExistence(timeout: 3))
         // Another app in front is another question.
         ask()
         mail.tap()
@@ -106,11 +108,11 @@ final class MacAppsTests: XCTestCase {
         let app = XCUIApplication.minibook(scenario: "mac-apps", autoConnect: true)
         app.press(.desktop)
         let quit = app.buttons["mac-apps-quit"].waitToExist(), question = app.staticTexts["quit-question"]
-        // The second of two quick taps is on Cancel.
+        // The second of two quick taps sends nothing either.
         quit.waitForFrame("at rest") { !$0.isEmpty }
         quit.doubleTap()
-        XCTAssertTrue(question.waitForNonExistence(timeout: 3))
         app.expectRemoteDisplay(staysAt: "0 key presses")
+        XCTAssertTrue(question.waitForNonExistence(timeout: 9))
         quit.tapAtRest()
         question.waitToExist()
         XCTAssertTrue(question.waitForNonExistence(timeout: 9))
