@@ -94,6 +94,8 @@ struct ScreenArrangement: Equatable {
     let screen: SessionLayout.Screen
     let contents: ToolbarContents
     let layout: SessionLayout
+    /// The panel goes up by this much more than its place in ``layout``.
+    let spareHeight: CGFloat
     private let hasColumnTitle: Bool
     private let position: ControlStripPosition?
     private let panel: SessionLayout.Panel?
@@ -112,7 +114,7 @@ struct ScreenArrangement: Equatable {
         // The fold is told in the coordinates of the safe area.
         let division = fold.pose == .book ? fold.division?.offsetBy(dx: safe.left, dy: 0) : nil
         let hasOwnKeyboard = ui.hasOwnKeyboard
-        screen = SessionLayout.Screen(
+        var screen = SessionLayout.Screen(
             size: size, safe: safe, isFullScreen: isFullScreen, isWindowed: ui.isWindowed, fold: division.map { $0.minX..<$0.maxX }, column: column,
             keyboard: hasOwnKeyboard ? DeckLayout.keyboardReach(in: window, bottomInset: safe.bottom, choice: ui.keyboardChoice)
                 : ui.keyboardReaches.reach(in: window, bottomInset: safe.bottom),
@@ -121,6 +123,8 @@ struct ScreenArrangement: Equatable {
             grip: UIDevice.current.userInterfaceIdiom == .pad ? SessionLayout.grip : 0, hasOwnKeyboard: hasOwnKeyboard,
             keyboardHasRow: session.showsWorkspaceStrip
         )
+        screen.hasTallPanels = screen.column != nil || Self.largeScreen(size) == .duo
+        self.screen = screen
         contents = session.toolbarContents()
         hasColumnTitle = screen.column != nil && !fold.isSimulated
         let place = ui.toolbarPlaces[screen.pose] ?? ToolbarPlace()
@@ -136,6 +140,7 @@ struct ScreenArrangement: Equatable {
             screen, panel: panel, position: position, collapsed: isCollapsed, contents: contents, hasAppRow: hasAppRow, panelWidth: panelWidth,
             last: lastRow, lastYielded: lastYielded
         )
+        spareHeight = layout.spareHeight(under: ui.viewport, on: screen)
     }
 
     /// Whether this has room for MiniBook's own keyboard.

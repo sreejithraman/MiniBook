@@ -96,6 +96,8 @@ public struct SessionLayout: Sendable, Hashable {
         /// The desktop's width over its height.
         public var aspect: CGFloat
         public var isLeftToRight: Bool
+        /// A panel below the desktop may have what that leaves empty above it, unless the toolbar is between the two. As on a Duo.
+        public var hasTallPanels = false
         /// The squares in the lower corners with which an iPad's window is resized, also the one that shows nothing. The system
         /// takes a finger there first.
         public var grip: CGFloat
@@ -178,6 +180,7 @@ public struct SessionLayout: Sendable, Hashable {
     /// How wide the panel beside the desktop can be dragged. `nil` for one that is below it, or half of a book, or where there
     /// is only room for the least.
     public let panelWidths: ClosedRange<CGFloat>?
+    public let isPanelTall: Bool
 
     /// The toolbar across its length, and with the room between it and what is beside it.
     public static let thickness: CGFloat = 52
@@ -460,6 +463,8 @@ public struct SessionLayout: Sendable, Hashable {
         keys = keysFrame
         panel = panelFrame
         isPanelBeside = isBeside
+        // Under a toolbar at the bottom it would have to take that along, and the keyboard has its own height.
+        isPanelTall = screen.hasTallPanels && isBelow && edge != .bottom && kind != .keyboard
         panelWidths = widths
         showsAppRow = hasAppRow && panelFrame != nil && kind != .more && (kind != .keyboard || raisesPanels || topRow != nil)
         desktop = CGRect(x: picture.left, y: picture.top, width: max(0, picture.right - picture.left), height: max(0, picture.bottom - picture.top))
@@ -562,6 +567,21 @@ public struct SessionLayout: Sendable, Hashable {
         }
         return CGPoint(x: max(min(point.x, room.maxX - half.width), room.minX + half.width),
                        y: max(min(point.y, room.maxY - half.height), room.minY + half.height))
+    }
+
+    /// How much higher up the panel can begin than it has to: as far as the desktop, where that leaves room below it. Goes by where
+    /// the desktop comes to rest, and changes neither its place nor its size.
+    public func spareHeight(under viewport: ViewportModel, on screen: Screen) -> CGFloat {
+        guard isPanelTall, let panel, !viewport.contentSize.isEmpty,
+              viewport.viewSize == ViewSize(width: screen.size.width, height: screen.size.height) else { return 0 }
+        var resting = viewport
+        resting.safeAreaInsets = insets(in: screen.size)
+        var top = max(resting.contentFrame.maxY + Self.gap, desktop.minY)
+        // In the column it stays as far below the camera and the clock.
+        if let column = screen.column, column.edge == .right ? panel.maxX > screen.size.width - column.width : panel.minX < column.width {
+            top = max(top, column.free.lowerBound + Self.gap)
+        }
+        return max(0, panel.minY - top)
     }
 
     /// What the desktop keeps free of at each side of a screen of `size`.

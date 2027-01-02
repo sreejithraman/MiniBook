@@ -12,6 +12,7 @@ struct WorkspaceMap: View {
     let session: SessionModel
     /// The same whatever the map shows, so that the buttons and the trackpad below stay put.
     let cardsHeight: CGFloat
+    var inDeck = false
     private var settings = LaptopKeyboardSettings()
     @State private var presses = 0
     @State private var drag: WindowDrag?
@@ -55,7 +56,8 @@ struct WorkspaceMap: View {
             // As on the desktop's own bar. A window's menu can still send it to one that is not in use.
             let layout = WorkspaceMapLayout(
                 workspaces: state.shownWorkspaces, current: state.currentWorkspace,
-                empty: Set(state.shownWorkspaces.filter { state.windows[$0]?.isEmpty != false }), in: ViewSize(width: proxy.size.width, height: proxy.size.height)
+                empty: Set(state.shownWorkspaces.filter { state.windows[$0]?.isEmpty != false }), in: ViewSize(width: proxy.size.width, height: proxy.size.height),
+                inDeck: inDeck
             )
             ZStack(alignment: .topLeading) {
                 ForEach(layout.cards) { card in

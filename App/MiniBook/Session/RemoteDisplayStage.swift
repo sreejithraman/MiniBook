@@ -89,12 +89,12 @@ struct RemoteDisplayStage: View {
     }
 
     /// From the safe area to the desktop, in reading order.
-    private func clearance(of picture: ViewInsets, safe: ViewInsets, layout: SessionLayout) -> EdgeInsets {
+    private func clearance(of picture: ViewInsets, safe: ViewInsets, layout: SessionLayout, spareHeight: CGFloat) -> EdgeInsets {
         let pill = isDocked || session.uiState.isPasswordEntryPresented || !layout.isCollapsed || layout.isInColumn ? 0 : SessionLayout.thickness
         let left = max(0, picture.left - safe.left) + (layout.edge == .left ? pill : 0), right = max(0, picture.right - safe.right) + (layout.edge == .right ? pill : 0)
         let isLeftToRight = layoutDirection == .leftToRight
         return EdgeInsets(top: max(0, picture.top - safe.top) + (layout.edge == .top ? pill : 0), leading: isLeftToRight ? left : right,
-                          bottom: max(0, picture.bottom - safe.bottom) + (layout.edge == .bottom ? pill : 0), trailing: isLeftToRight ? right : left)
+                          bottom: max(0, picture.bottom + spareHeight - safe.bottom) + (layout.edge == .bottom ? pill : 0), trailing: isLeftToRight ? right : left)
     }
 
     var body: some View {
@@ -109,7 +109,7 @@ struct RemoteDisplayStage: View {
             let size = stage.size, insets = stage.insets, safe = stage.safe, layout = stage.layout
             let picture = pictureInsets(size: size, safe: safe, layout: layout)
             // Words and buttons keep to the desktop's part of the screen, clear of the fold, the panel and the pill.
-            let clearance = clearance(of: picture, safe: safe, layout: layout)
+            let clearance = clearance(of: picture, safe: safe, layout: layout, spareHeight: stage.spareHeight)
             ZStack {
                 ScreenHDRReader { session.windowScreenChanged(showsHDR: $0 || launchOptions.isHDRScreenOverride, screen: $1, maximumFPS: $2) }
                 // Behind the picture: the system takes the window's content from here.
@@ -275,6 +275,7 @@ private struct StageMeasurement {
     /// As laid out from left to right in every language.
     let screen: SessionLayout.Screen
     let layout: SessionLayout
+    let spareHeight: CGFloat
     let panel: SessionModel.StagePanel
     let panes: (size: CGSize, alternatives: [CGSize])?
 
@@ -289,6 +290,7 @@ private struct StageMeasurement {
         screen.isLeftToRight = true
         self.screen = screen
         layout = arrangement.layout
+        spareHeight = arrangement.spareHeight
         panel = session.stagePanel
         panes = fold.pose == .docked ? nil : arrangement.displayPanes(titleTop: titleTop)
     }

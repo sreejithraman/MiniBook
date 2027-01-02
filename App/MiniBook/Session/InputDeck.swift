@@ -44,7 +44,9 @@ struct InputDeck: View {
             // The new arrangement can mount before the session has finished undocking.
             let isMore = session.controls.isMoreOpen, isGivingWay = session.uiState.isMoreGivingWay
             let showsMore = isMore || isGivingWay
-            let frame = !isDocked && (session.uiState.hasOverlayDeck || showsMore) && !fold.isAwaitingOcclusions ? layout.panel : nil
+            let least = !isDocked && (session.uiState.hasOverlayDeck || showsMore) && !fold.isAwaitingOcclusions ? layout.panel : nil
+            let spare = arrangement.spareHeight
+            let frame = least.map { CGRect(x: $0.minX, y: $0.minY - spare, width: $0.width, height: $0.height + spare) }
             // Not by whether it can be dragged: there may be no room for that.
             let isBeside = layout.isPanelBeside
             let opensKeyboard = session.uiState.isKeyboardRequested && !session.uiState.hasHardwareKeyboard
@@ -72,6 +74,7 @@ struct InputDeck: View {
                             DeckPanel(session: session, surface: surface, showsRow: isMore ? session.hasAppRow : layout.showsAppRow,
                                       rowReplacesKeys: layout.topRow?.replacesKeys ?? session.showsWorkspaceStrip,
                                       hasKeyboardsPlace: session.uiState.hasOwnKeyboard && !isBeside, isFlush: isFlush, margins: margins,
+                                      basePanelHeight: layout.isPanelTall ? least?.height : nil,
                                       keyboardTrackpad: DeckLayout.trackpad(for: session.uiState.keyboardChoice, in: ViewSize(width: screen.width, height: screen.height)))
                                 .accessibilityHidden(isMore)
                                 .allowsHitTesting(!isMore)
@@ -110,7 +113,8 @@ struct InputDeck: View {
             .animation(reduceMotion ? nil : .controls(), value: surface != nil || showsMore)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isMore)
             .allowsHitTesting(isDocked || surface != nil || isMore)
-            .animation(reduceMotion || isDragged ? nil : .controls(), value: frame)
+            // A pinch or a pan takes the top of the panel along as it goes.
+            .animation(reduceMotion || isDragged ? nil : .controls(), value: Place(panel: least, desktop: arrangement.screen.hasTallPanels ? layout.desktop : .zero))
             .overlay {
                 TouchGate(move: move).ignoresSafeArea().accessibilityHidden(true)
                 if let place = tapped?.place {
@@ -173,6 +177,11 @@ struct InputDeck: View {
         move?.end(at: time)
         session.controls.moreGaveWay()
     }
+}
+
+private struct Place: Equatable {
+    var panel: CGRect?
+    var desktop: CGRect
 }
 
 private struct Shown: Equatable {
@@ -284,6 +293,8 @@ private struct DeckPanel: View {
     var isFlush = true
     /// What nothing to press may be in.
     var margins = SessionLayout.PanelMargins.zero
+    /// Before growing into spare space. Zooming must not change which rows fit.
+    var basePanelHeight: CGFloat?
     /// With MiniBook's own keyboard on a screen that is not folded.
     var keyboardTrackpad = DeckLayout.KeyboardTrackpad.none
     @AppStorage(TrackpadHint.usedKey) private var hasUsedTrackpad = false
@@ -294,12 +305,14 @@ private struct DeckPanel: View {
             let wantsMap = surface == .trackpad && session.trackpadPage.isAboveTrackpad
             let isApps = session.trackpadPage == .apps
             // The map says all that the row does, and has its place.
-            let workspacesHeight = wantsMap && !isApps ? WorkspaceMapLayout.workspacesHeight(inDeckOf: area.size.height) : nil
-            let keepsAppRow = !wantsMap || !isApps || WorkspaceMapLayout.keepsAppRow(inDeckOf: area.size.height)
+            let least = basePanelHeight.map { max(0, $0 - 16 - margins.bottom) } ?? area.size.height
+            let spareHeight = max(0, area.size.height - least)
+            let workspacesHeight = wantsMap && !isApps ? WorkspaceMapLayout.workspacesHeight(inDeckOf: least, spare: spareHeight) : nil
+            let keepsAppRow = !wantsMap || !isApps || WorkspaceMapLayout.keepsAppRow(inDeckOf: least)
             let showsRow = showsRow && workspacesHeight == nil && keepsAppRow
             let hasKeys = (surface == .keyboard || docked || hasKeyboardsPlace) && rowReplacesKeys
             let rowGap = session.showsWorkspaceStrip || hasKeys ? WorkspaceRowLayout.gapBelow : AppRow.height - WorkspaceStrip.height
-            let height = area.size.height - (showsRow ? WorkspaceStrip.height + rowGap : 0)
+            let height = least - (showsRow ? WorkspaceStrip.height + rowGap : 0)
             let isCompact = !docked && wantsMap && isApps && WorkspaceMapLayout.cardsHeight(inDeckOf: height) == nil
             let compactApps = isCompact ? DeckLayout.compactAppsHeight(inDeckOf: height) : nil
             let cardsHeight = !wantsMap ? nil : !isApps ? workspacesHeight
@@ -378,7 +391,7 @@ private struct DeckPanel: View {
                         } else if let cardsHeight, session.trackpadPage == .apps {
                             MacAppsPage(session: session, cardsHeight: cardsHeight)
                         } else if let cardsHeight {
-                            WorkspaceMap(session: session, cardsHeight: cardsHeight)
+                            WorkspaceMap(session: session, cardsHeight: cardsHeight, inDeck: true)
                         } else {
                             // Faded out, the keys stay: one that is held when the trackpad grows
                             // over it is let go by its own finger. The deck's capture view reads all
@@ -404,6 +417,7 @@ private struct DeckPanel: View {
                     deckLayout: layout,
                     deckShowsKeys: sharesSurface,
                     deckPanel: surface,
+                    followsDesktop: basePanelHeight != nil,
                     trackpadFrames: trackpad.map(CGRect.init)
                 )
                 if isShort {

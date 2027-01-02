@@ -65,7 +65,7 @@ public struct WorkspaceMapLayout: Sendable, Hashable {
     /// The room for the sign of a workspace's layout after its number.
     public static let layoutWidth = 14.0
 
-    /// No deck gives the workspaces as much as this (``workspacesHeight(inDeckOf:)``), however narrow its window. Full View does.
+    /// The upper limit before adding any spare height below the desktop.
     static let highestInADeck = leastWorkspaces + DeckLayout.minimumPadHeight + rowSpacing
 
     /// The height of an Omarchy desktop's workspaces on a deck this tall. On a short one they and their buttons have all of
@@ -76,6 +76,12 @@ public struct WorkspaceMapLayout: Sendable, Hashable {
         let beside = room - rowSpacing
         guard beside - DeckLayout.minimumPadHeight >= leastWorkspaces else { return room }
         return min(mostHeight, max(leastWorkspaces, beside - workspacesTrackpad))
+    }
+
+    /// The same on a deck that is `spare` taller than it has to be. The trackpad has that, or the workspaces where there is none:
+    /// under them it would be too low to use, and come and go as the desktop is zoomed.
+    public static func workspacesHeight(inDeckOf height: Double, spare: Double) -> Double? {
+        workspacesHeight(inDeckOf: height).map { $0 + actionsHeight + rowSpacing < height ? $0 : $0 + spare }
     }
 
     /// The height of a Mac's apps on a deck this tall, or `nil` where there is no room for them with
@@ -89,9 +95,9 @@ public struct WorkspaceMapLayout: Sendable, Hashable {
 
     /// - Parameter empty: Those without windows. The current one is as large as if it had some: it is lit, and may have the
     ///   button for the windows put away.
-    public init(workspaces: [Int], current: Int?, empty: Set<Int> = [], in size: ViewSize) {
+    public init(workspaces: [Int], current: Int?, empty: Set<Int> = [], in size: ViewSize, inDeck: Bool = false) {
         guard !workspaces.isEmpty, size.width > 0, size.height > 0 else { return }
-        if size.height > Self.highestInADeck, size.height > size.width, let rows = Self.tallRows(of: workspaces, empty: empty, in: size) {
+        if !inDeck, size.height > Self.highestInADeck, size.height > size.width, let rows = Self.tallRows(of: workspaces, empty: empty, in: size) {
             cards = Self.cards(in: rows, widest: nil, small: empty, of: size)
             return
         }

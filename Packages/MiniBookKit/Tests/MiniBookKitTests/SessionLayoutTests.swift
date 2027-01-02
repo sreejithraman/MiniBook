@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import Foundation
+import RemoteDesktopCore
 import RemoteDesktopInteraction
 import Testing
 @testable import MiniBookKit
@@ -921,6 +922,94 @@ private extension CGRect {
                 }
             }
         }
+    }
+
+    // MARK: The panel's spare height
+
+    /// A Duo with the toolbar at the left, in full screen, and its desktop at rest.
+    private func tall(_ device: Device, _ panel: SessionLayout.Panel?, toolbar: DisplayEdge = .left, content: PixelSize = PixelSize(width: 2560, height: 1600),
+                      apps: Bool = true, isLeftToRight: Bool = true) -> (layout: SessionLayout, screen: SessionLayout.Screen, viewport: ViewportModel) {
+        var screen = device.screen
+        (screen.isFullScreen, screen.hasTallPanels, screen.isLeftToRight) = (true, true, isLeftToRight)
+        if screen.column != nil { screen.safe.top = 0; screen.column?.covered = 66 }
+        screen.aspect = CGFloat(content.width) / CGFloat(content.height)
+        let layout = SessionLayout(screen, panel: panel, position: .init(edge: toolbar), contents: mac, hasAppRow: apps)
+        var viewport = ViewportModel(viewSize: ViewSize(width: screen.size.width, height: screen.size.height), contentSize: content)
+        viewport.safeAreaInsets = layout.insets(in: screen.size)
+        return (layout, screen, viewport)
+    }
+
+    /// The trackpad and the apps begin right below the desktop, which stays where it is and as big as it is.
+    @Test(arguments: [Device.shutDuo, .openDuo.own], [true, false])
+    fileprivate func aPanelHasWhatTheDesktopLeavesAboveIt(device: Device, isLeftToRight: Bool) throws {
+        for toolbar in [DisplayEdge.left, .right, .top] {
+            var spares: [CGFloat] = []
+            for panel in [SessionLayout.Panel.trackpad, .page, .more] {
+                let (layout, screen, viewport) = tall(device, panel, toolbar: toolbar, isLeftToRight: isLeftToRight), frame = try #require(layout.panel)
+                let spare = layout.spareHeight(under: viewport, on: screen)
+                // Across the top of an open one the toolbar leaves it next to nothing.
+                #expect(spare > (toolbar == .top ? 0 : 30) && abs(frame.minY - spare - viewport.contentFrame.maxY - 8) < 0.01, "\(device) \(toolbar) \(panel) \(spare)")
+                let raised = CGRect(x: frame.minX, y: frame.minY - spare, width: frame.width, height: frame.height + spare)
+                #expect(!raised.covers(layout.slot) && !raised.covers(CGRect(viewport.contentFrame)))
+                for covered in device.covered { #expect(!raised.covers(covered)) }
+                // On the way there too, when the desktop is still somewhere else.
+                var moving = viewport
+                moving.safeAreaInsets = ViewInsets(top: 20, bottom: 20)
+                #expect(layout.spareHeight(under: moving, on: screen) == spare)
+                spares.append(spare)
+            }
+            // From one to another nothing moves.
+            #expect(Set(spares).count == 1)
+        }
+    }
+
+    @Test func wherePanelsHaveNothingToGainTheyStayAsTheyAre() {
+        func spare(_ device: Device, _ panel: SessionLayout.Panel?, _ toolbar: DisplayEdge = .left, content: PixelSize = PixelSize(width: 2560, height: 1600), off: Bool = false) -> CGFloat {
+            var (layout, screen, viewport) = tall(device, panel, toolbar: toolbar, content: content)
+            if off {
+                screen.hasTallPanels = false
+                layout = SessionLayout(screen, panel: panel, position: .init(edge: toolbar), contents: mac, hasAppRow: true)
+            }
+            return layout.spareHeight(under: viewport, on: screen)
+        }
+        #expect(spare(.shutDuo, nil) == 0 && spare(.shutDuo, .keyboard) == 0 && spare(.openDuo.own, .keyboard) == 0)
+        // The toolbar at the bottom is between the two.
+        #expect(spare(.shutDuo, .trackpad, .bottom) == 0)
+        // Beside the desktop it has all of the height already.
+        #expect(spare(.sidewaysDuo.own, .trackpad) == 0 && spare(.shutSideways, .trackpad) == 0 && spare(.book.own, .trackpad) == 0)
+        // A tall desktop leaves nothing.
+        #expect(spare(.shutDuo, .trackpad, content: PixelSize(width: 1000, height: 1600)) == 0)
+        #expect(spare(.shutDuo, .trackpad, content: .zero) == 0)
+        #expect(spare(.shutDuo, .trackpad, off: true) == 0)
+        // A low one leaves more than there is below the camera.
+        let (layout, screen, viewport) = tall(.shutDuo, .trackpad, content: PixelSize(width: 5000, height: 300))
+        #expect(layout.panel.map { $0.minY - layout.spareHeight(under: viewport, on: screen) >= 174 } == true)
+    }
+
+    /// A pinch takes the top of the panel along without a jump, and no part of the desktop goes under it.
+    @Test(arguments: [Device.shutDuo, .openDuo.own], [DisplayEdge.left, .top])
+    fileprivate func thePanelGivesWayToAZoomedDesktop(device: Device, toolbar: DisplayEdge) throws {
+        let (layout, screen, start) = tall(device, .trackpad, toolbar: toolbar), panel = try #require(layout.panel)
+        var viewport = start, last = layout.spareHeight(under: start, on: screen)
+        let first = last
+        for _ in 0..<80 {
+            viewport.zoom(by: 1.02, around: viewport.availableRect.center)
+            let spare = layout.spareHeight(under: viewport, on: screen)
+            #expect(spare <= last && last - spare < 12)
+            #expect(spare == 0 || panel.minY - spare >= viewport.contentFrame.maxY + 7.99)
+            last = spare
+        }
+        #expect(last == 0)
+        // All the way to either end of it.
+        for dy in [-3000.0, 3000] {
+            viewport.pan(by: ViewVector(dx: 0, dy: dy))
+            #expect(layout.spareHeight(under: viewport, on: screen) == 0)
+        }
+        viewport.zoom(by: 0.1, around: viewport.availableRect.center)
+        #expect(abs(viewport.scale - start.scale) < 0.0001)
+        #expect(abs(layout.spareHeight(under: viewport, on: screen) - first) < 0.01)
+        viewport.setMode(.fit)
+        #expect(layout.spareHeight(under: viewport, on: screen) == first)
     }
 
     // MARK: The panel's width

@@ -25,6 +25,9 @@ made from the section for its version, so write entries as plain text for tester
 - Dragging the toolbar is steadier. It stays small and under your finger until you let go, and an outline shows only when
   you're near a place where it can land. Let go on the outline and it lands there. Let go anywhere else and it goes back.
   To try it: open the trackpad, hold the toolbar's handle and drag it to each side.
+- On an iPhone Duo held upright with the toolbar at a side or the top, the trackpad and the apps panel now start right below the desktop,
+  so there's no empty gap between them. The trackpad gets the extra height, and gives it back when you zoom in. To try it:
+  drag the toolbar to the left edge, open the trackpad, then zoom in and out.
 - When MiniBook types a password and leaves Return to you, a Return button appears if the keyboard is closed.
   It stays for six seconds, or longer with VoiceOver or Switch Control on. To try it, open the trackpad, select
   a password field on your Mac, tap Mac Password, then tap Return.

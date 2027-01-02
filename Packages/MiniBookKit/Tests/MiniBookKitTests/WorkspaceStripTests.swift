@@ -2080,11 +2080,16 @@ private final class HeldFiles: FileTransfer {
         }
     }
 
-    /// No deck gives the workspaces that height, so nothing of this changes the map in one, in the narrowest window either.
+    /// Even when a panel grows taller than it is wide, only Full View can add rows.
     @Test func onlyATallMapHasThoseRows() {
         func rows(_ size: ViewSize) -> Int { Set(WorkspaceMapLayout(workspaces: Array(1...5), current: 1, empty: [5], in: size).cards.map(\.frame.y)).count }
         for deck in stride(from: 0.0, through: 1500, by: 0.5) {
             #expect((WorkspaceMapLayout.workspacesHeight(inDeckOf: deck) ?? 0) <= WorkspaceMapLayout.highestInADeck)
+        }
+        for height in [235.0, 236, 387, 620] {
+            let cards = WorkspaceMapLayout(workspaces: Array(1...5), current: 1, empty: [5],
+                                           in: ViewSize(width: 386, height: height), inDeck: true).cards
+            #expect(Set(cards.map(\.frame.y)).count == 2)
         }
         #expect(rows(ViewSize(width: 200, height: 235)) == 2)
         #expect(Self.maps.allSatisfy { $0.width > $0.height && rows($0) <= 2 })
@@ -2169,6 +2174,16 @@ private final class HeldFiles: FileTransfer {
         #expect(WorkspaceMapLayout.workspacesHeight(inDeckOf: 286) == 166 && pad(286) == 64)
         #expect(WorkspaceMapLayout.workspacesHeight(inDeckOf: 333) == 197 && pad(333) == 80)
         #expect(WorkspaceMapLayout.workspacesHeight(inDeckOf: 900) == 214)
+        // What a panel is taller than that is for the one of them that is at the bottom.
+        for spare in [0.0, 27, 70, 120] {
+            for deck in [216.0, 277, 285] {
+                let cards = WorkspaceMapLayout.workspacesHeight(inDeckOf: deck, spare: spare) ?? 0
+                #expect(cards == deck - 50 + spare)
+                #expect(DeckLayout(in: ViewSize(width: 386, height: deck + spare), mapHeight: cards + 50).trackpadRegions.isEmpty)
+            }
+            #expect(WorkspaceMapLayout.workspacesHeight(inDeckOf: 286, spare: spare) == 166)
+            #expect(WorkspaceMapLayout.workspacesHeight(inDeckOf: 215, spare: spare) == nil)
+        }
     }
 
     /// Beside each other where one above the other doesn't fit, before any is only counted.
