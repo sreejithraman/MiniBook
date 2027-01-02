@@ -822,23 +822,77 @@ private extension CGRect {
     // MARK: The panel's margins
 
     /// The camera and what is reserved beside it are at the same side of the device in every language. What there is to press in
-    /// a panel keeps out of there, wherever the toolbar is, and has the usual margin on the other side.
-    @Test(arguments: [true, false], [DisplayEdge.left, .right]) func aPanelsKeysKeepClearOfTheCamera(isLeftToRight: Bool, camera: DisplayEdge) throws {
-        let own = Device.sidewaysDuo.own.screen
-        var safe = own.safe
-        (safe.left, safe.right) = camera == .left ? (84, 0) : (0, 84)
-        let screen = SessionLayout.Screen(size: own.size, safe: safe, column: .init(edge: camera, width: 84, free: 124..<657), keyboard: own.keyboard,
-                                          isLeftToRight: isLeftToRight, hasOwnKeyboard: true)
-        for position in [nil, .init(edge: .bottom), .init(edge: .top), .init(edge: .left), .init(edge: .right)] as [ControlStripPosition?] {
-            let frame = try #require(SessionLayout(screen, panel: .keyboard, position: position, contents: mac).panel)
-            let margins = SessionLayout.PanelMargins(of: frame, on: screen)
-            let left = frame.minX + (isLeftToRight ? margins.leading : margins.trailing), right = frame.maxX - (isLeftToRight ? margins.trailing : margins.leading)
-            #expect(left == max(frame.minX, safe.left) && right == min(frame.maxX, screen.size.width - safe.right), "\(String(describing: position))")
-            #expect(margins.bottom == 20, "\(margins)")
+    /// a panel keeps out of there only where the panel is as high up or as low down as they are, wherever the toolbar is.
+    @Test(arguments: [true, false], [DisplayEdge.left, .right])
+    func aPanelsKeysKeepClearOfTheCamera(isLeftToRight: Bool, camera: DisplayEdge) throws {
+        for isCameraLow in [false, true] {
+            let own = Device.sidewaysDuo.own.screen
+            var safe = own.safe
+            (safe.left, safe.right) = camera == .left ? (84, 0) : (0, 84)
+            let screen = SessionLayout.Screen(size: own.size, safe: safe, column: .init(edge: camera, width: 84, free: isCameraLow ? 0..<545 : 124..<657),
+                                              keyboard: own.keyboard, isLeftToRight: isLeftToRight, hasOwnKeyboard: true)
+            let margin: CGFloat = isCameraLow ? 84 : 1
+            for position in [nil, .init(edge: .bottom), .init(edge: .top), .init(edge: .left), .init(edge: .right)] as [ControlStripPosition?] {
+                let frame = try #require(SessionLayout(screen, panel: .keyboard, position: position, contents: mac).panel)
+                let margins = SessionLayout.PanelMargins(of: frame, on: screen)
+                let left = frame.minX + (isLeftToRight ? margins.leading : margins.trailing), right = frame.maxX - (isLeftToRight ? margins.trailing : margins.leading)
+                let (first, last) = (camera == .left ? margin : 0, screen.size.width - (camera == .right ? margin : 0))
+                #expect(left == max(frame.minX, first) && right == min(frame.maxX, last), "\(String(describing: position))")
+                #expect(margins.bottom == 20, "\(margins)")
+            }
+            let whole = try #require(SessionLayout(screen, panel: .keyboard, position: .init(edge: .bottom), contents: mac).panel)
+            let margins = SessionLayout.PanelMargins(of: whole, on: screen)
+            #expect((margins.leading, margins.trailing) == ((camera == .left) == isLeftToRight ? (margin, 0) : (0, margin)))
         }
-        let whole = try #require(SessionLayout(screen, panel: .keyboard, position: .init(edge: .bottom), contents: mac).panel)
-        let margins = SessionLayout.PanelMargins(of: whole, on: screen)
-        #expect((margins.leading, margins.trailing) == ((camera == .left) == isLeftToRight ? (84, 0) : (0, 84)))
+    }
+
+    /// What there is to press in an open panel, less the room around it.
+    private func contents(of panel: CGRect, on screen: SessionLayout.Screen) -> CGRect {
+        let isFlush = panel.maxY >= screen.size.height - 1, margins = isFlush ? SessionLayout.PanelMargins(of: panel, on: screen) : .zero
+        let (left, right) = screen.isLeftToRight ? (margins.leading, margins.trailing) : (margins.trailing, margins.leading)
+        return CGRect(x: panel.minX + 8 + left, y: panel.minY + 8, width: panel.width - 16 - left - right, height: panel.height - 16 - margins.bottom)
+    }
+
+    /// A shut Duo held upright has its camera and clock far above the panels, which go on to the side of the screen.
+    @Test(arguments: [true, false], [false, true]) func belowTheCameraAPanelIsAsWideAsTheScreen(isLeftToRight: Bool, isFullScreen: Bool) throws {
+        for toolbar in [DisplayEdge.bottom, .top, .left] {
+            for panel in [SessionLayout.Panel.page, .keyboard, .trackpad, .more] {
+                var device = Device.shutDuo
+                (device.screen.isLeftToRight, device.screen.isFullScreen) = (isLeftToRight, isFullScreen)
+                if isFullScreen { device.screen.column?.covered = 66 }
+                let frame = try #require(layout(device, panel, at: .init(edge: toolbar), apps: true).panel), place: Comment = "\(toolbar) \(panel)"
+                let pressed = contents(of: frame, on: device.screen)
+                #expect(device.screen.size.width - pressed.maxX <= 16, place)
+                if toolbar != .left || panel == .keyboard { #expect(pressed.minX == 8 && pressed.maxX == 457, place) }
+            }
+        }
+    }
+
+    /// Nothing to press in any panel is under the camera, the clock, the home indicator or a round corner of a Duo's screen.
+    @Test(arguments: Device.all + Device.large.flatMap { [$0.own, $0.own(.keyboardAndTrackpad), $0.own(.keyboard, hasRow: true)] }, [true, false])
+    fileprivate func nothingToPressIsUnderTheCameraOrInACorner(_ device: Device, isLeftToRight: Bool) throws {
+        var device = device
+        device.screen.isLeftToRight = isLeftToRight
+        let size = device.screen.size
+        // The side of a shut Duo that has the hinge is nearly square.
+        let isOpen = min(size.width, size.height) >= 600
+        let radii: (left: CGFloat, right: CGFloat) = !device.name.contains("Duo") ? (0, 0) : isOpen ? (55, 55) : device.screen.isUpright ? (8, 59) : (8, 8)
+        for position in positions {
+            for panel in panels.compactMap(\.self) {
+                for apps in [false, true] {
+                    guard let frame = layout(device, panel, at: position, apps: apps).panel else { continue }
+                    let pressed = contents(of: frame, on: device.screen), place: Comment = "\(String(describing: position)) \(panel) \(apps) \(pressed)"
+                    for covered in device.covered { #expect(!pressed.covers(covered), place) }
+                    // iOS's own keys have the rest of its keyboard.
+                    if panel == .keyboard, !device.screen.hasOwnKeyboard { continue }
+                    #expect(pressed.maxY <= size.height - (device.screen.safe.bottom > 0 ? 14 : 8), place)
+                    for (radius, x) in [(radii.left, pressed.minX), (radii.right, size.width - pressed.maxX)] {
+                        let (dx, dy) = (radius - x, radius - (size.height - pressed.maxY))
+                        #expect(dx <= 0 || dy <= 0 || hypot(dx, dy) <= radius, place)
+                    }
+                }
+            }
+        }
     }
 
     // MARK: The panel's width

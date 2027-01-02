@@ -13,6 +13,10 @@ made from the section for its version, so write entries as plain text for tester
 - On computers that support resizing, Fit This Device now fills the space around the toolbar.
   Try moving the toolbar from the bottom to the top or a side, then open and close the keyboard.
   Text may look smaller in windows where Retina won't fit at every toolbar position.
+- On an iPhone Duo, panels no longer leave an empty strip below the camera. The trackpad, the apps panel and the row of apps
+  above iOS's keyboard now use the full width of the screen wherever they're clear of the camera and clock. On an open Duo
+  held sideways, so does MiniBook's keyboard. To try it: close your Duo, hold it upright with the toolbar at the bottom,
+  then open the trackpad.
 - When MiniBook types a password and leaves Return to you, a Return button appears if the keyboard is closed.
   It stays for six seconds, or longer with VoiceOver or Switch Control on. To try it, open the trackpad, select
   a password field on your Mac, tap Mac Password, then tap Return.
