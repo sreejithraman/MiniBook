@@ -201,14 +201,36 @@ extension SessionCommandCatalog {
     /// Mission Control is pinned, and the connection is on top of More.
     @Test func moreOnAWideToolbar() {
         #expect(Catalog.moreTiles(wide, in: mac) == tiles(.zoom, .fullScreen, .mute) + [.passwords] + tiles(
-            .files, .view, .remoteAction(.lockScreen), .curtain, .quality, .highDynamicRange, .desktopOnly, .pictureInPicture,
+            .files, .view, .remoteAction(.lockScreen), .curtain
+        ) + [.hideApp] + tiles(
+            .quality, .highDynamicRange, .desktopOnly, .pictureInPicture,
             .keyboardShortcuts, .editToolbar, .gestureGuide
         ))
     }
 
+    /// What was a key under a Mac's apps before, unless the toolbar has it.
+    @Test func moreHidesAMacsAppAndPutsItToSleep() throws {
+        var mac = mac
+        mac.desktopPage = nil
+        #expect(Catalog.moreTiles(wide, in: mac, hasMacState: true).filter { [.hideApp, .sleep].contains($0) } == [.sleep])
+        mac.desktopPage = .apps
+        let more = Catalog.moreTiles(wide, in: mac, hasMacState: true)
+        #expect(more.firstIndex(of: .hideApp).map { more[$0 + 1] } == .sleep && !Catalog.moreTiles(wide, in: mac).contains(.sleep))
+        let recorded = try #require(RecordedShortcut(.h, modifiers: .leftCommand))
+        for id in ["windows.hide", recorded.command.id] {
+            mac.pinned = PinnedCommands(ids: [id]).commands
+            #expect(mac.pinned?.first?.combination == SessionCommand.shortcut(MacShortcut.hide.shortcut).combination)
+            #expect(!Catalog.moreTiles(wide, in: mac).contains(.hideApp))
+            #expect(Catalog.moreTiles(.collapsed, in: mac).contains(.hideApp))
+            #expect(Catalog.moreTiles(wide, in: mac, hasMacState: true).contains(.hideApp))
+        }
+    }
+
     @Test func moreTakesWhatAShortToolbarHasNoRoomFor() {
         #expect(Catalog.moreTiles(shortest, in: mac) == tiles(.zoom, .fullScreen, .mute, .toggleInputMode, .paste) + [.passwords] + tiles(
-            .files, .view, .remoteAction(.lockScreen), .curtain, .quality, .highDynamicRange, .desktopOnly, .pictureInPicture,
+            .files, .view, .remoteAction(.lockScreen), .curtain
+        ) + [.hideApp] + tiles(
+            .quality, .highDynamicRange, .desktopOnly, .pictureInPicture,
             .keyboardShortcuts, .editToolbar, .gestureGuide
         ))
     }

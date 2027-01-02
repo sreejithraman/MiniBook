@@ -806,11 +806,11 @@ final class ScreenshotTests: XCTestCase {
     func testMacAppsOnAShortDeck() {
         capture("60c-session-mac-apps-short-deck", scenario: "mac-apps", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"]) { app in
             app.press(.desktop)
-            app.buttons["mac-apps-hide"].waitToExist()
+            app.buttons["mac-apps-quit"].waitToExist()
             app.openMoreRows()
             app.tapMoreRow(app.element("show-windows"))
             app.buttons["Trust"].firstMatch.waitToExist().tap()
-            app.element("mac-battery").waitToExist()
+            XCTAssertTrue(app.macApp("com.apple.Safari").waitToExist().waitForValue(containing: "In front", timeout: 10))
         }
     }
 
@@ -870,7 +870,7 @@ final class ScreenshotTests: XCTestCase {
                 // Half of the outer display has room for the page's keys only. The inner one has more.
                 if pose == "docked", app.windowFrame.height < 800 {
                     app.press(.desktop)
-                    app.buttons["mac-apps-hide"].waitToExist()
+                    app.buttons["mac-apps-quit"].waitToExist()
                 } else {
                     showSpaces(of: "mac-spaces-eight", in: app)
                 }

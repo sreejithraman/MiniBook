@@ -295,17 +295,18 @@ private struct DeckPanel: View {
             let isApps = session.trackpadPage == .apps
             // The map says all that the row does, and has its place.
             let workspacesHeight = wantsMap && !isApps ? WorkspaceMapLayout.workspacesHeight(inDeckOf: area.size.height) : nil
-            let showsRow = showsRow && workspacesHeight == nil
+            let keepsAppRow = !wantsMap || !isApps || WorkspaceMapLayout.keepsAppRow(inDeckOf: area.size.height)
+            let showsRow = showsRow && workspacesHeight == nil && keepsAppRow
             let hasKeys = (surface == .keyboard || docked || hasKeyboardsPlace) && rowReplacesKeys
             let rowGap = session.showsWorkspaceStrip || hasKeys ? WorkspaceRowLayout.gapBelow : AppRow.height - WorkspaceStrip.height
             let height = area.size.height - (showsRow ? WorkspaceStrip.height + rowGap : 0)
-            let compactApps = !docked && wantsMap && isApps && WorkspaceMapLayout.cardsHeight(inDeckOf: height) == nil
-                ? DeckLayout.compactAppsHeight(inDeckOf: height) : nil
+            let isCompact = !docked && wantsMap && isApps && WorkspaceMapLayout.cardsHeight(inDeckOf: height) == nil
+            let compactApps = isCompact ? DeckLayout.compactAppsHeight(inDeckOf: height) : nil
             let cardsHeight = !wantsMap ? nil : !isApps ? workspacesHeight
-                : compactApps ?? spacesHeight(inDeckOf: height) ?? WorkspaceMapLayout.appsHeight(inDeckOf: height)
+                : spacesHeight(inDeckOf: height) ?? compactApps ?? WorkspaceMapLayout.appsHeight(inDeckOf: height)
             VStack(spacing: rowGap) {
                 if showsRow { AppRow(session: session, hasKeys: hasKeys) }
-                touchSurface(cardsHeight: cardsHeight, isCompactApps: compactApps != nil, isShort: wantsMap && cardsHeight == nil && !docked, showsRow: showsRow)
+                touchSurface(cardsHeight: cardsHeight, isCompactApps: compactApps != nil, isShort: wantsMap && !isApps && cardsHeight == nil && !docked, showsRow: showsRow)
             }
             .animation(reduceMotion ? nil : .controls(), value: workspacesHeight != nil)
             // As the device turns, the panel moves as one. Moving by themselves, the map's buttons would stop on their way.
@@ -321,9 +322,10 @@ private struct DeckPanel: View {
         }
     }
 
-    /// The Apps page is taller while it has the Mac's Spaces, or is signing in to ask for them.
+    /// The Mac's Spaces have one row, as soon as it is signed in to ask for them.
     private func spacesHeight(inDeckOf height: Double) -> Double? {
-        session.showsWindows || session.isOpeningWindows ? MacMapLayout.height(inDeckOf: height) : nil
+        let hasSpaces = (session.showsWindows || session.isOpeningWindows) && (session.macDesk.map != nil || !session.macDesk.hasMapReply)
+        return hasSpaces && !CompactAppsPage.hasNotice(for: session) ? MacMapLayout.height(inDeckOf: height) : nil
     }
 
     /// What there is a key or a button for between the toolbar and the trackpad.
@@ -368,7 +370,7 @@ private struct DeckPanel: View {
             ZStack(alignment: .topLeading) {
                 if sharesSurface {
                     ForEach(layout.trackpadRegions, id: \.self) { region in
-                        TrackpadSurface(hasHint: region.width >= 240, notch: isCompactApps ? DeckLayout.fullPageNotch : nil).placed(at: region)
+                        TrackpadSurface(hasHint: region.width >= 240).placed(at: region)
                     }
                     Group {
                         if let cardsHeight, isCompactApps {
@@ -404,12 +406,12 @@ private struct DeckPanel: View {
                     deckPanel: surface,
                     trackpadFrames: trackpad.map(CGRect.init)
                 )
-                if isCompactApps || isShort, let pad = isShort ? whole : layout.trackpadRegions.first {
+                if isShort {
                     FullPageButton(session: session) { samples in
                         session.setDeckLayout(layout, showsKeys: sharesSurface)
                         session.pointing { session.handleTouches(samples, on: .deck, hitTested: true, panel: surface) }
                     }
-                        .placed(at: DeckLayout.fullPageButton(in: pad))
+                        .placed(at: DeckLayout.fullPageButton(in: whole))
                         .opacity(1 - growth)
                 }
             }

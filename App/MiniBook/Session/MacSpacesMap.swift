@@ -6,8 +6,8 @@ import RemoteDesktopInteraction
 import SwiftUI
 
 /// A Mac's Spaces as cards with their windows where they are, marked with their apps' icons. A tap goes
-/// to a Space, or to a window's app on it. Where they do not all fit they are on pages, turned
-/// sideways. Where the Mac tells only what is on screen, that is one card for each display, between
+/// to a Space, or to a window's app on it. They are in one row, and where they do not all fit it is turned
+/// sideways, a page at a time. Where the Mac tells only what is on screen, that is one card for each display, between
 /// buttons for the Spaces beside it.
 struct MacSpacesMap: View {
     let session: SessionModel
@@ -26,7 +26,7 @@ struct MacSpacesMap: View {
     var body: some View {
         GeometryReader { proxy in
             let size = ViewSize(width: proxy.size.width, height: proxy.size.height)
-            if map.showsEverySpace { grid(in: size) } else { onScreen(in: size) }
+            if map.showsEverySpace { row(in: size) } else { onScreen(in: size) }
         }
         .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: map)
         .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: session.macDesk.destination)
@@ -44,10 +44,9 @@ struct MacSpacesMap: View {
 
     private struct PageID: Hashable { var page: Int }
 
-    private func grid(in size: ViewSize) -> some View {
+    private func row(in size: ViewSize) -> some View {
         let places = map.displays.flatMap { display in display.spaces.map { Place(display: display, space: $0) } }
-        let display = map.displays[0].size
-        let layout = MacMapLayout(spaces: places.count, aspect: display.width / display.height, in: size)
+        let layout = MacMapLayout(spaces: places.count, in: size)
         let followed = session.followedDisplay(on: map).id
         let shown = places.firstIndex { $0.display.id == followed && session.macDesk.isShown($0.space.id, on: $0.display) }
         let aim = MacMapPaging(space: shown.map { places[$0].id }, layout: layout, page: shown.map(layout.page) ?? 0)
@@ -55,7 +54,7 @@ struct MacSpacesMap: View {
             ScrollView(.horizontal) {
                 HStack(alignment: .top, spacing: MacMapLayout.spacing) {
                     ForEach((0..<layout.pages).map(PageID.init), id: \.self) { page in
-                        self.page(layout.rows(ofPage: page.page, spaces: places.count).map { Array(places[$0]) }, in: layout)
+                        self.page(Array(places[layout.places(onPage: page.page, spaces: places.count)]), in: layout)
                             // Read whole before the next.
                             .accessibilityElement(children: .contain)
                     }
@@ -92,17 +91,12 @@ struct MacSpacesMap: View {
         withAnimation(animated && !reduceMotion ? .snappy : nil) { reader.scrollTo(PageID(page: aim.page), anchor: .leading) }
     }
 
-    private func page(_ rows: [[Place]], in layout: MacMapLayout) -> some View {
-        VStack(spacing: MacMapLayout.rowSpacing) {
-            ForEach(rows, id: \.first?.id) { row in
-                HStack(spacing: MacMapLayout.spacing) {
-                    ForEach(row) { place in card(place.space, on: place.display, size: layout.card) }
-                    // A last row that is not full lines up with the others.
-                    if layout.pages > 1, row.count < layout.columns { Spacer(minLength: 0) }
-                }
-            }
+    private func page(_ places: [Place], in layout: MacMapLayout) -> some View {
+        HStack(spacing: MacMapLayout.spacing) {
+            ForEach(places) { place in card(place.space, on: place.display, size: layout.card) }
         }
-        .frame(width: layout.pageWidth)
+        // The last one ends with its last card.
+        .frame(width: places.count < layout.columns ? nil : layout.pageWidth)
     }
 
     private func onScreen(in size: ViewSize) -> some View {

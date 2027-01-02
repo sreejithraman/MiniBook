@@ -792,9 +792,13 @@ import Testing
         let model = try await fixture.connectedModel()
         defer { model.disconnect() }
         model.setDeckPage(.apps)
-        #expect(!model.hasAppRow, "Show Apps is off")
+        func offersSleep() -> Bool {
+            SessionCommandCatalog.moreTiles(.collapsed, in: model.commandContext, hasMacState: model.hasMacState).contains(.sleep)
+        }
+        #expect(!model.hasAppRow && !offersSleep(), "Show Apps is off")
         model.setShowsWindows(true)
         try await waitUntil { model.prompts.pending != nil }
+        #expect(!offersSleep())
         model.prompts.reply(.trustHostKey(remember: true))
         try await waitUntil { model.showsWindows }
         #expect(model.hasAppRow, "while it is asked")
@@ -802,7 +806,7 @@ import Testing
         defer { model.macDesk.endWatching() }
         // Without an answer of use the session stops asking, and the answer is gone with that.
         try await waitUntil { !model.isOpeningWindows }
-        #expect(model.hasAppRow == answers)
+        #expect(model.hasAppRow == answers && offersSleep() == answers)
         model.setShowsWindows(false)
         #expect(!model.hasAppRow)
     }
@@ -820,7 +824,7 @@ import Testing
         model.prompts.reply(.trustHostKey(remember: true))
         try await waitUntil { !model.isOpeningWindows }
         #expect(model.showsWindows)
-        #expect(!model.hasAppRow)
+        #expect(!model.hasAppRow && !model.hasMacState)
     }
 
     /// A session showing the Mac's apps, signed in over SSH.
@@ -1348,6 +1352,364 @@ import Testing
         _ = await model.macDesk.look()
         #expect(!scripted.current.apps.contains { $0.id == front && !$0.isHidden })
         #expect(scripted.current.asked.filter { $0 == command }.count == 1)
+    }
+
+    private func expectQuitDismissal(_ model: SessionModel, named: Bool, by change: () -> Void) throws {
+        model.askToQuit()
+        let old = try #require(model.quitQuestion)
+        #expect((old.app != nil) == named)
+        change()
+        #expect(model.quitQuestion == nil)
+        model.quit(old)
+    }
+
+    @Test(arguments: [true, false]) func leavingAppsEndsTheQuitQuestion(named: Bool) async throws {
+        let mac = ScriptedMac()
+        let fixture = try Self.fixture(ssh: named ? mac : nil)
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        if named { try await showApps(in: model) }
+        model.setDeckDocked(true)
+        model.setDeckPage(.apps)
+        model.macDesk.beginWatching()
+        defer { model.macDesk.endWatching() }
+        if named { try await waitUntil { model.frontApp != nil } }
+        let hide = try #require(ShortcutCatalog.shortcut(withID: "windows.hide"))
+        try expectQuitDismissal(model, named: named) { model.openMore(); model.controls.dropMore() }
+        try expectQuitDismissal(model, named: named) { model.setDeckPage(.trackpad); model.setDeckPage(.apps) }
+        try expectQuitDismissal(model, named: named) { model.setDeckPage(.keyboard); model.setDeckPage(.apps) }
+        try expectQuitDismissal(model, named: named) { model.perform(hide) }
+        try await settle()
+        #expect(keys(fixture.backend.sessions[0]).filter { $0 == .h || $0 == .q } == [.h])
+        #expect(!mac.current.asked.contains { $0.contains("terminate") })
+    }
+
+    @Test(arguments: [true, false]) func quitCannotWaitBehindAnAppSwitch(askFirst: Bool) async throws {
+        let fixture = try Self.fixture(ssh: nil)
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        model.setDeckPage(.apps)
+        let sync = HeldClipboard(succeeds: true)
+        model.clipboard.connected(sync, isEncrypted: true)
+        model.paste("first", changeCount: nil)
+        try await waitUntil { sync.isHoldingASend }
+        if !askFirst { model.perform(MacShortcut.appSwitcher) }
+        model.askToQuit()
+        let question = try #require(model.quitQuestion)
+        if askFirst { model.perform(MacShortcut.appSwitcher) }
+        model.quit(question)
+        #expect(model.quitQuestion == nil)
+        model.insertText("last")
+        sync.finishSend()
+        let session = fixture.backend.sessions[0]
+        try await waitUntil { session.receivedInput.last == .text("last") }
+        #expect(keys(session).filter { $0 == .v || $0 == .tab || $0 == .q } == [.v, .tab])
+        model.quit(question)
+        #expect(!keys(session).contains(.q))
+        model.askToQuit()
+        model.quit(try #require(model.quitQuestion))
+        #expect(keys(session).count { $0 == .q } == 1)
+    }
+
+    @Test(arguments: [true, false]) func aClickOrSwipeDeliveredAfterAskingEndsQuit(swipe: Bool) async throws {
+        let fixture = try Self.fixture(ssh: nil)
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        model.setDeckPage(.apps)
+        let session = fixture.backend.sessions[0], sync = HeldClipboard(succeeds: true)
+        model.clipboard.connected(sync, isEncrypted: true)
+        model.paste("first", changeCount: nil)
+        try await waitUntil { sync.isHoldingASend }
+        if swipe {
+            model.setDeckLayout(DeckLayout(in: ViewSize(width: 657, height: 420)), showsKeys: false)
+            for (phase, dx, time) in [(TouchSample.Phase.began, 0.0, 1.0), (.moved, -60, 1.1), (.ended, -60, 1.2)] {
+                model.handleTouches((1...3).map {
+                    TouchSample(id: $0, phase: phase, location: ViewPoint(x: 200 + Double($0) * 50 + dx, y: 200), timestamp: time)
+                }, on: .deck)
+            }
+        } else {
+            model.pointerButtons(.primary, at: ViewPoint(x: 200, y: 200))
+            model.pointerButtons([], at: ViewPoint(x: 200, y: 200))
+        }
+        func arrived() -> Bool {
+            swipe ? keys(session).contains(.rightArrow) : session.receivedInput.contains { $0.pointer?.buttons == .primary }
+        }
+        #expect(!arrived())
+        model.askToQuit()
+        let old = try #require(model.quitQuestion)
+        model.insertText("last")
+        sync.finishSend()
+        try await waitUntil { session.receivedInput.last == .text("last") }
+        #expect(arrived() && model.quitQuestion == nil)
+        model.quit(old)
+        #expect(!keys(session).contains(.q))
+        model.askToQuit()
+        model.quit(try #require(model.quitQuestion))
+        #expect(keys(session).count { $0 == .q } == 1)
+    }
+
+    @Test(arguments: [true, false]) func quitEndsWhenTheLastCommandReleasesTheSwitcher(releaseAll: Bool) async throws {
+        let fixture = try Self.fixture(ssh: nil)
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        model.setDeckPage(.apps)
+        let session = fixture.backend.sessions[0]
+        model.keyDown(.rightCommand, source: .hardware)
+        model.keyDown(.leftCommand, source: .hardware)
+        model.pressKey(.tab)
+        #expect(keys(session).contains(.tab))
+        model.askToQuit()
+        model.quit(try #require(model.quitQuestion))
+        #expect(!keys(session).contains(.q))
+        model.keyUp(.leftCommand, source: .hardware)
+        try expectQuitDismissal(model, named: false) {
+            if releaseAll { model.releaseAllInput() } else { model.keyUp(.rightCommand, source: .hardware) }
+        }
+        #expect(!keys(session).contains(.q))
+        model.askToQuit()
+        model.quit(try #require(model.quitQuestion))
+        #expect(keys(session).count { $0 == .q } == 1)
+    }
+
+    @Test func inlineQuitNeverAddsOtherModifiersToCommandQ() async throws {
+        let fixture = try Self.fixture(ssh: nil)
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        model.setDeckPage(.apps)
+        let session = fixture.backend.sessions[0]
+        func chords() -> [KeyModifiers] {
+            session.receivedInput.compactMap(\.key).filter { $0.key == .q && $0.phase == .down }.map(\.modifiers)
+        }
+        model.keyDown(.rightControl, source: .hardware)
+        model.askToQuit()
+        model.quit(try #require(model.quitQuestion))
+        #expect(chords().isEmpty && model.quitQuestion == nil)
+        model.keyUp(.rightControl, source: .hardware)
+        for locked in [false, true] {
+            model.askToQuit()
+            let question = try #require(model.quitQuestion)
+            model.tapModifier(.shift)
+            if locked { model.tapModifier(.shift) }
+            #expect(model.uiState.modifiers.state(of: .shift) == (locked ? .locked : .oneShot))
+            model.quit(question)
+            #expect(chords().isEmpty && model.quitQuestion == nil)
+            model.releaseAllInput()
+        }
+        model.dismissBanner()
+        model.setCapsLock(true)
+        model.releaseAllInput()
+        model.askToQuit()
+        let question = try #require(model.quitQuestion)
+        model.quit(question)
+        #expect(chords().isEmpty && model.quitQuestion == nil)
+        #expect(model.banner?.message.contains("Turn off Caps Lock") == true)
+        model.setCapsLock(false)
+        model.quit(question)
+        #expect(chords().isEmpty)
+        model.askToQuit()
+        model.quit(try #require(model.quitQuestion))
+        #expect(chords() == [.leftCommand])
+        model.keyDown(.rightCommand, source: .hardware)
+        model.keyDown(.q, source: .hardware)
+        model.keyUp(.q, source: .hardware)
+        model.keyUp(.rightCommand, source: .hardware)
+        model.perform(try #require(ShortcutCatalog.shortcut(withID: "windows.quit")))
+        #expect(chords() == [.leftCommand, .rightCommand, .leftCommand])
+    }
+
+    @Test(arguments: [true, false]) func aLateAnswerLeavesTheNewQuestionAlone(named: Bool) async throws {
+        let mac = ScriptedMac()
+        let fixture = try Self.fixture(ssh: named ? mac : nil)
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        model.setDeckPage(.apps)
+        if named { try await showApps(in: model) }
+        model.macDesk.beginWatching()
+        defer { model.macDesk.endWatching() }
+        if named { try await waitUntil { model.frontApp != nil } }
+        model.askToQuit()
+        let first = try #require(model.quitQuestion)
+        #expect(first.timed(voiceOver: false, switchControl: false) == first)
+        #expect(first.timed(voiceOver: true, switchControl: false) == nil)
+        #expect(first.timed(voiceOver: false, switchControl: true) == nil)
+        #expect(first.timed(voiceOver: false, switchControl: false) == first)
+        model.cancelQuit(first)
+        model.askToQuit()
+        let second = try #require(model.quitQuestion)
+        #expect(first != second)
+        model.cancelQuit(first)
+        #expect(model.quitQuestion == second)
+        model.quit(first)
+        #expect(model.quitQuestion == second)
+        if named {
+            model.switchToApp("com.apple.mail")
+            try await waitUntil { _ = await model.macDesk.look(); return model.frontApp?.id == "com.apple.mail" }
+            model.askToQuit()
+            let mail = try #require(model.quitQuestion)
+            model.cancelQuit(first)
+            model.quit(first)
+            #expect(model.quitQuestion == mail)
+        }
+        try await settle()
+        #expect(!keys(fixture.backend.sessions[0]).contains(.q))
+        #expect(!mac.current.asked.contains { $0.contains("terminate") })
+    }
+
+    @Test(.enabled(if: MacSpacesScript.source != nil)) func changingSpacesWithTheSameAppEndsTheQuestion() async throws {
+        let mac = ScriptedMac(.eightSpaces)
+        let fixture = try Self.fixture(ssh: mac)
+        let model = try await showingApps(fixture)
+        defer { model.disconnect() }
+        model.macDesk.beginWatching()
+        defer { model.macDesk.endWatching() }
+        try await waitUntil { await model.macDesk.lookAtMap(); return model.macDesk.map?.isCurrent(1) == true && model.frontApp != nil }
+        model.askToQuit()
+        let question = try #require(model.quitQuestion)
+        mac.change { $0.displays[0].spaces[0].windows[0].frame.0 += 10 }
+        await model.macDesk.lookAtMap()
+        #expect(model.quitQuestion == question)
+        for id in [5, 1] {
+            mac.change { $0.displays[0].current = id }
+            try await waitUntil { await model.macDesk.lookAtMap(); return model.macDesk.map?.isCurrent(id) == true }
+            #expect(model.frontApp == question.app && model.quitQuestion == nil)
+        }
+        model.quit(question)
+        try await settle()
+        #expect(!mac.current.asked.contains { $0.contains("terminate") } && keys(fixture.backend.sessions[0]).isEmpty)
+    }
+
+    @Test(.enabled(if: MacSpacesScript.source != nil)) func losingTheMapEndsQuitEvenWhenTheSameAppReturns() async throws {
+        let mac = ScriptedMac(.eightSpaces), missing = Mutex(false)
+        let (model, fixture, _) = try await showingApps { command in
+            if command.contains("CGWindowListCopyWindowInfo"), missing.withLock({ $0 }) { return Data() }
+            return mac.run(command)
+        }
+        defer { model.disconnect() }
+        model.macDesk.beginWatching()
+        defer { model.macDesk.endWatching() }
+        try await waitUntil { model.macDesk.map?.isCurrent(1) == true && model.frontApp != nil }
+        model.askToQuit()
+        let old = try #require(model.quitQuestion)
+        missing.withLock { $0 = true }
+        try await waitUntil { await model.macDesk.lookAtMap(); return model.macDesk.map == nil }
+        #expect(model.frontApp == old.app && model.quitQuestion == nil)
+        mac.change { $0.displays[0].current = 5 }
+        missing.withLock { $0 = false }
+        try await waitUntil { await model.macDesk.lookAtMap(); return model.macDesk.map != nil }
+        #expect(model.frontApp == old.app && model.quitQuestion == nil)
+        model.quit(old)
+        try await settle()
+        #expect(!mac.current.asked.contains { $0.contains("terminate") } && keys(fixture.backend.sessions[0]).isEmpty)
+    }
+
+    @Test(arguments: [true, false]) func aRestoredShellDoesNotRestoreTheQuitQuestion(answerWhileLost: Bool) async throws {
+        let mac = ScriptedMac(), closed = Mutex(false)
+        let (model, fixture, connector) = try await showingApps { command in
+            if closed.withLock({ $0 }) { throw TransportError.closed }
+            return mac.run(command)
+        }
+        defer { model.disconnect() }
+        model.macDesk.beginWatching()
+        defer { model.macDesk.endWatching() }
+        try await waitUntil { model.frontApp != nil }
+        model.askToQuit()
+        let question = try #require(model.quitQuestion)
+        let front = try #require(question.app)
+        let (replies, resume) = AsyncStream<Void>.makeStream()
+        defer { resume.finish() }
+        let ready = Task { for await _ in replies {} }
+        connector.server.shell = { command in
+            await ready.value
+            return mac.run(command)
+        }
+        closed.withLock { $0 = true }
+        _ = await model.macDesk.look()
+        try await waitUntil { connector.logins.count == 2 && model.macDesk.state == nil }
+        #expect(model.quitQuestion == nil)
+        if answerWhileLost { model.quit(question) }
+        resume.finish()
+        try await waitUntil { model.frontApp == front }
+        #expect(model.quitQuestion == nil)
+        model.quit(question)
+        try await settle()
+        #expect(!mac.current.asked.contains { $0.contains("terminate") } && keys(fixture.backend.sessions[0]).isEmpty)
+        model.askToQuit()
+        model.quit(try #require(model.quitQuestion))
+        try await waitUntil { !mac.current.apps.contains { $0.id == front.id } }
+        #expect(mac.current.asked.filter { $0.contains("terminate") } == [MacCommand.quit(front.id).commandLine])
+        #expect(keys(fixture.backend.sessions[0]).isEmpty)
+    }
+
+    /// The question is about one app. Another in front ends it, and its answer then quits nothing.
+    @Test(arguments: [true, false]) func quitIsForTheAppThatTheQuestionNamed(byMiniBook: Bool) async throws {
+        let scripted = ScriptedMac()
+        let fixture = try Self.fixture(ssh: scripted)
+        let model = try await showingApps(fixture)
+        defer { model.disconnect() }
+        model.macDesk.beginWatching()
+        defer { model.macDesk.endWatching() }
+        try await waitUntil { model.frontApp != nil }
+        let front = try #require(model.frontApp)
+        func quits() -> [String] { scripted.current.asked.filter { $0.contains("terminate") } }
+
+        model.askToQuit()
+        let asked = try #require(model.quitQuestion)
+        #expect(asked.app == front)
+        model.cancelQuit(asked)
+        #expect(model.quitQuestion == nil)
+        model.quit(asked)
+        model.askToQuit()
+        let current = try #require(model.quitQuestion)
+        // The person switches, or the Mac does.
+        if byMiniBook { model.switchToApp("com.apple.mail") } else { scripted.change { $0.front = "com.apple.mail" } }
+        try await waitUntil { _ = await model.macDesk.look(); return model.frontApp?.id == "com.apple.mail" }
+        #expect(model.quitQuestion == nil)
+        // Let the Mac bring it back without a local action cancelling the question.
+        scripted.change { $0.front = front.id }
+        try await waitUntil { _ = await model.macDesk.look(); return model.frontApp == front }
+        #expect(model.quitQuestion == nil)
+        model.quit(current)
+        try await settle()
+        #expect(quits().isEmpty)
+
+        model.askToQuit()
+        model.quit(try #require(model.quitQuestion))
+        #expect(model.quitQuestion == nil)
+        try await waitUntil { !scripted.current.apps.contains { $0.id == front.id } }
+        #expect(quits() == [MacCommand.quit(front.id).commandLine] && keys(fixture.backend.sessions[0]).isEmpty)
+    }
+
+    /// Without SSH nobody knows which app that is, so the question goes as soon as MiniBook may have brought another forward.
+    @Test func withoutSSHQuitAsksAboutTheAppInFront() async throws {
+        let fixture = try Self.fixture(ssh: nil)
+        let model = try await fixture.connectedModel()
+        defer { model.disconnect() }
+        model.setDeckPage(.apps)
+        let session = fixture.backend.sessions[0]
+        let left = try #require(ShortcutCatalog.shortcut(withID: "system.spaceLeft"))
+        try expectQuitDismissal(model, named: false) { model.perform(MacShortcut.hide) }
+        try expectQuitDismissal(model, named: false) { model.perform(MacShortcut.appSwitcher) }
+        try expectQuitDismissal(model, named: false) { model.perform(left) }
+        try expectQuitDismissal(model, named: false) { model.goToSpace(2) }
+        try expectQuitDismissal(model, named: false) { model.switchToApp("com.apple.mail") }
+        try expectQuitDismissal(model, named: false) {
+            // On another app's window, for all that is known.
+            model.pointerButtons(.primary, at: ViewPoint(x: 200, y: 200))
+            model.pointerButtons([], at: ViewPoint(x: 200, y: 200))
+        }
+        #expect(!keys(session).contains(.q))
+        // ⌘Q of a keyboard asks nothing, and the question would be about the next app.
+        model.askToQuit()
+        let asked = try #require(model.quitQuestion)
+        model.perform(MacShortcut.quit)
+        #expect(model.quitQuestion == nil && keys(session).count { $0 == .q } == 1)
+        model.quit(asked)
+        #expect(keys(session).count { $0 == .q } == 1)
+        // Anything else leaves it.
+        model.askToQuit()
+        model.perform(MacShortcut.spotlight)
+        model.quit(try #require(model.quitQuestion))
+        #expect(model.quitQuestion == nil && keys(session).count { $0 == .q } == 2)
     }
 
     /// Hide and Quit go to the app shown in front, and never as keys to one the Mac brought forward meanwhile.
@@ -2343,7 +2705,7 @@ import Testing
     @Test func aShortDeckKeepsTheKeys() {
         #expect(WorkspaceMapLayout.appsHeight(inDeckOf: 600) == WorkspaceMapLayout.cardsHeight(inDeckOf: 600))
         #expect(WorkspaceMapLayout.cardsHeight(inDeckOf: 234) == nil && WorkspaceMapLayout.appsHeight(inDeckOf: 234) == 0)
-        #expect(WorkspaceMapLayout.appsHeight(inDeckOf: 100) == nil)
+        #expect(WorkspaceMapLayout.appsHeight(inDeckOf: 120) == 0 && WorkspaceMapLayout.appsHeight(inDeckOf: 119) == nil)
     }
 }
 

@@ -670,7 +670,11 @@ public final class SessionModel: Identifiable {
         macDesk.pressArrow = { [weak self] in _ = self?.send($0.shortcut) }
         desk.beforeWindowChange = { [weak self] in self?.canChangeWindows() == true }
         macDesk.beforeWindowChange = desk.beforeWindowChange
-        macDesk.onFocusChange = { [weak uiState] in uiState?.endPasswordReturn() }
+        macDesk.onQuitTargetChange = { [weak self] in self?.cancelQuit() }
+        macDesk.onFocusChange = { [weak self] in
+            self?.uiState.endPasswordReturn()
+            self?.cancelQuit()
+        }
         fileDrags.onDrag = { [weak uiState] in uiState?.endPasswordReturn() }
         macDesk.areKeysHeldUp = { [weak self] in self?.isPasteOnItsWay ?? false }
         macDesk.onNoWay = { [weak self] in self?.explainSteps() }
@@ -2362,6 +2366,8 @@ public final class SessionModel: Identifiable {
         info != nil && info?.desktopEnvironment != .hyprland && kind?.isMac == true && !computer.observeOnly && !computer.isDemo
     }
 
+    public var hasMacState: Bool { showsAppsPage && macDesk.state != nil }
+
     /// The app in front on a Mac, while it is known: seen over SSH with the Apps page on screen, and
     /// since the last ⌘Tab.
     public var frontApp: MacState.App? { macDesk.state?.front }
@@ -2369,17 +2375,20 @@ public final class SessionModel: Identifiable {
     /// Brings an app of the Mac to the front, showing it again if it was hidden.
     public func switchToApp(_ app: MacState.App.ID) {
         guard acceptsInput else { return }
+        cancelQuit()
         macDesk.activate(app)
     }
 
     public func hideApp(_ app: MacState.App.ID) {
         guard acceptsInput else { return }
+        cancelQuit()
         macDesk.hide(app)
     }
 
     /// Asks an app to quit, as its Quit command would: one with unsaved work asks about it on the Mac.
     public func quitApp(_ app: MacState.App.ID) {
         guard acceptsInput else { return }
+        cancelQuit()
         macDesk.quit(app)
     }
 
@@ -2403,6 +2412,7 @@ public final class SessionModel: Identifiable {
                 return
             }
         }
+        cancelQuit()
         macDesk.go(to: space, bringing: app)
     }
 
@@ -2539,6 +2549,7 @@ public final class SessionModel: Identifiable {
         guard takesKeys, canPerform(shortcut) else { return }
         switch shortcut {
         case .hide, .quit:
+            cancelQuit()
             // The keys would act on whichever app the Mac has brought forward since, unseen here.
             guard let front = macDesk.state?.frontApp else { break }
             shortcut == .hide ? macDesk.hide(front) : macDesk.quit(front)
@@ -2548,6 +2559,62 @@ public final class SessionModel: Identifiable {
         }
         perform(shortcut.shortcut)
         macDesk.changeSent()
+    }
+
+    /// Whether to quit the app in front, asked on the Apps page. Over as soon as another app may be in front.
+    public struct QuitQuestion: Sendable, Hashable {
+        private let id = UUID()
+        public let askedAt = ContinuousClock.now
+        /// `nil` where the Mac cannot be asked which it is.
+        public let app: MacState.App?
+
+        public func timed(voiceOver: Bool, switchControl: Bool) -> Self? {
+            voiceOver || switchControl ? nil : self
+        }
+    }
+
+    public var quitQuestion: QuitQuestion? {
+        guard let question = uiState.askedToQuit, shownPage == .apps, canPerform(.quit),
+              question.app == nil ? macDesk.state == nil : question.app?.id == frontApp?.id else { return nil }
+        return question
+    }
+
+    public func askToQuit() {
+        guard shownPage == .apps, canPerform(.quit) else { return }
+        uiState.askedToQuit = QuitQuestion(app: frontApp)
+    }
+
+    private func cancelQuit() {
+        if uiState.askedToQuit != nil { uiState.askedToQuit = nil }
+    }
+
+    public func cancelQuit(_ question: QuitQuestion) {
+        if uiState.askedToQuit == question { cancelQuit() }
+    }
+
+    /// Quits the app that the question named, or none where that is no longer in front.
+    public func quit(_ question: QuitQuestion) {
+        guard quitQuestion == question else { return }
+        if let app = question.app { return quitApp(app.id) }
+        settleTouches()
+        guard quitQuestion == question else { return }
+        cancelQuit()
+        guard canSendQuitNow() else { return }
+        perform(MacShortcut.quit)
+    }
+
+    /// Only an immediate ⌘Q can stand for the answer. Shift or Control would log out or lock the Mac.
+    private func canSendQuitNow() -> Bool {
+        guard !isPasteOnItsWay else {
+            showWaitingForText()
+            return false
+        }
+        guard !isSwitchingApps, keyboard.modifiers.subtracting(.command).isEmpty else {
+            show(SessionBanner(kind: .information, title: String(localized: "Quit App", bundle: #bundle),
+                               message: String(localized: "Release the modifier keys and finish switching apps. Turn off Caps Lock if it’s on, then tap Quit again.", bundle: #bundle)))
+            return false
+        }
+        return true
     }
 
     // MARK: User intents — session
@@ -6221,6 +6288,7 @@ public final class SessionModel: Identifiable {
         }
         noteForSpaces(event)
         if isPasteOnItsWay {
+            dismissQuit(for: event)
             return afterPaste(registeringAction: false) {
                 $0.finishShortcut()
                 if acts { $0.noteAction() }
@@ -6321,11 +6389,25 @@ public final class SessionModel: Identifiable {
     /// `isSecret` keeps a password out of ``inputTally``.
     private func transmit(_ event: InputEvent, isSecret: Bool) {
         guard let input = session?.input else { return }
+        // The question may have opened after a paste held this event back.
+        dismissQuit(for: event)
         if !isSecret { inputTally.note(event, withText: dependencies.talliesText) }
         input.send(event)
         noteAppSwitch(event)
         // Whichever keyboard, button or gesture it came from.
-        if case .key(let key) = event, key.phase == .down, key.modifiers.hasControl, key.key == .leftArrow || key.key == .rightArrow { macDesk.stepped() }
+        if event.stepsBetweenSpaces { macDesk.stepped() }
+    }
+
+    private func dismissQuit(for event: InputEvent) {
+        guard let question = uiState.askedToQuit else { return }
+        switch event {
+        case .key(let key) where key.phase == .down:
+            let command = key.modifiers.hasCommand || !commandsDown.isEmpty
+            if event.stepsBetweenSpaces || command && (key.key == .tab || key.key == .h || key.key == .q) { cancelQuit() }
+        case .pointer(let pointer) where !pointer.buttons.isEmpty && question.app == nil:
+            cancelQuit()
+        default: break
+        }
     }
 
     /// What the person does on the Mac on the way to a Space they tapped. Noted at once, though a paste may
@@ -6334,8 +6416,8 @@ public final class SessionModel: Identifiable {
         switch event {
         case .key(let key):
             guard key.phase == .down else { break }
-            let isStep = key.modifiers.hasControl && (key.key == .leftArrow || key.key == .rightArrow)
-            macDesk.personActed(goesElsewhere: isStep || key.key == .tab && (key.modifiers.hasCommand || !commandsDown.isEmpty))
+            let switchesApps = key.key == .tab && (key.modifiers.hasCommand || !commandsDown.isEmpty)
+            macDesk.personActed(goesElsewhere: event.stepsBetweenSpaces || switchesApps)
         case .pointer(let pointer):
             macDesk.pointerMoved(on: macDesk.map?.display(shownAs: pointer.display, in: layout)?.id)
             if !pointer.buttons.isEmpty { macDesk.personActed() }
@@ -6367,6 +6449,7 @@ public final class SessionModel: Identifiable {
         }
         guard isSwitchingApps, commandsDown.isEmpty else { return }
         isSwitchingApps = false
+        cancelQuit()
         macDesk.switchedApps()
     }
 
@@ -6580,6 +6663,11 @@ extension ConnectionFailure {
 }
 
 private extension InputEvent {
+    var stepsBetweenSpaces: Bool {
+        guard case .key(let key) = self, key.phase == .down, key.modifiers.hasControl else { return false }
+        return key.key == .leftArrow || key.key == .rightArrow
+    }
+
     /// A person who does this has something else in mind than waiting for a password to be typed. The pointer may
     /// just pass over, and keys are let go of for many reasons.
     func actsOnRemote(on desktop: DesktopKind) -> Bool {

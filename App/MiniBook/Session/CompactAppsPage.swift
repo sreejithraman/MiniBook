@@ -5,8 +5,8 @@ import MiniBookKit
 import RemoteDesktopInteraction
 import SwiftUI
 
-/// The Apps page where a phone's trackpad is only as tall as a short keyboard. A Mac's Spaces and apps have a row
-/// each. What there is to say instead of them scrolls, and is as big as the person reads.
+/// The Apps page where a phone's trackpad is only as tall as a short keyboard. What there is to say instead of a
+/// Mac's Spaces scrolls, and is as big as the person reads.
 struct CompactAppsPage: View {
     let session: SessionModel
     let cardsHeight: CGFloat
@@ -23,8 +23,10 @@ struct CompactAppsPage: View {
         }
     }
 
+    private var hasNotice: Bool { Self.hasNotice(for: session) }
+
     /// There are no apps to show, nor any on the way.
-    private var hasNotice: Bool {
+    static func hasNotice(for session: SessionModel) -> Bool {
         session.macDesk.state == nil && !session.isOpeningWindows && !(session.showsWindows && !session.macDesk.hasReplied)
     }
 
@@ -81,8 +83,8 @@ struct CompactAppsPage: View {
     }
 }
 
-/// Opens the page above a short trackpad in full: every workspace's map to drag windows on, or a Mac's Spaces with
-/// their windows and its apps by name. It lies over the session, so nothing under it moves.
+/// Opens every workspace's map, to drag windows on, where there is no room for it above a short trackpad. It lies over
+/// the session, so nothing under it moves.
 struct FullPageButton: View {
     let session: SessionModel
     /// Where it stands on the trackpad, a stroke that begins on it goes there.
@@ -143,19 +145,16 @@ private struct FullPage: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        let isApps = session.trackpadPage == .apps
         NavigationStack {
             GeometryReader { proxy in
                 let cards = proxy.size.height - CGFloat(WorkspaceMapLayout.actionsHeight + WorkspaceMapLayout.rowSpacing)
-                if cards > 0 {
-                    if isApps { CompactAppsPage(session: session, cardsHeight: cards) } else { WorkspaceMap(session: session, cardsHeight: cards) }
-                }
+                if cards > 0 { WorkspaceMap(session: session, cardsHeight: cards) }
             }
             .padding(.horizontal, 8)
             .padding(.bottom, 8)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("full-page-content")
-            .navigationTitle(isApps ? Text("Apps") : Text("Workspaces"))
+            .navigationTitle("Workspaces")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
