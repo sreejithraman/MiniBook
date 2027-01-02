@@ -3785,9 +3785,9 @@ public final class SessionModel: Identifiable {
         var usual = screen
         let window = ViewSize(width: screen.size.width, height: screen.size.height)
         if let large = uiState.largeScreen {
-            // A fixed panel can't take up the hidden title's share of the screen. Fit at opening or
+            // The panel can't always take up the hidden title's share of the screen. Fit at opening or
             // release and keep that target when the title comes and goes.
-            if large == .duo, !screen.isWide, !screen.isWindowed, uiState.bottomPanelHeight != nil, fit.fullScreen {
+            if large == .duo, !screen.isWide, !screen.isWindowed, fit.fullScreen {
                 usual.safe.top = 0
             }
             let choice = fit.keyboards[large] ?? .keyboard

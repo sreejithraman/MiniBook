@@ -166,7 +166,6 @@ made from the section for its version, so write entries as plain text for tester
 - Fixed: Open Settings on the tip beside Paste was hard to read.
 - Paste now says Nothing to Paste when you haven’t copied any text. It names the setting first only when iOS really refused.
   A copy that takes a moment to arrive, such as one from your Mac or iPad, gets up to three seconds, also with ⌘V.
-- The Apps page on an upright iPhone shows six Spaces at a time, not three. The trackpad below them is a little lower.
 - Fixed: on the Workspaces map, a wide card could show “+1” though it had room for the window.
 - Fixed: with the largest text sizes, a large label covered the desktop while you moved the toolbar.
 - Fixed: near a corner of the screen, a tip’s arrow could point past its button.
@@ -194,7 +193,7 @@ made from the section for its version, so write entries as plain text for tester
   Desktop Only is now called Fit & Hide Controls.
 - MiniBook is better at remembering whether you had the keyboard or the trackpad open. If a mouse is
   connected when a session opens, the trackpad starts hidden.
-- On an upright iPhone, Full View opens the whole Apps page. The Workspaces page has its map and buttons right in the panel,
+- On an upright iPhone, the Workspaces page has its map and buttons right in the panel,
   with a trackpad below them where there's room.
 - On the map of workspaces, those with windows have the most room, and an empty one is a small tile to tap or to drop a
   window on. To try it: drag a window to an empty workspace, and the map makes room for it.
@@ -343,7 +342,6 @@ made from the section for its version, so write entries as plain text for tester
 - App icons on the Apps page now show at once when you connect to a saved Mac again, instead of loading
   each time. MiniBook keeps them on your device, out of backups, and deletes them when you delete the
   Mac, change its address or turn Show Apps off.
-- The Mac's battery and Sleep are now on the Apps page also where there's only room for its row of keys.
 - More now has Applications, under On the Mac, which opens the Mac's Applications panel. In Edit
   Toolbar you can put it on the toolbar too. On macOS 15 and earlier it should open Launchpad instead,
   but we haven't been able to try that. If you have such a Mac, let us know what it does.

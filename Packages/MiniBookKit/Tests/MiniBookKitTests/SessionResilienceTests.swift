@@ -1668,6 +1668,35 @@ import Testing
         #expect(mac.requestedDisplays.count == 2)
     }
 
+    @Test(arguments: [DisplayEdge.bottom, .left])
+    func openDuoFillsTheHiddenTitleAtTheUsualHeight(edge: DisplayEdge) throws {
+        var fixture = try Fixture()
+        fixture.computer.display = .fitToDevice
+        fixture.kind = .mac
+        let model = fixture.makeModel()
+        defer { model.disconnect() }
+        model.setLargeScreen(.duo)
+        var screen = SessionLayout.Screen(size: CGSize(width: 669, height: 951), safe: .init(top: 82, bottom: 34))
+        screen.hasTallPanels = true
+        func pane() -> CGSize {
+            model.displayPanes(on: screen, position: .init(edge: edge), contents: ToolbarContents()).size
+        }
+        model.setInputPanel(.trackpad)
+        let titled = pane()
+        model.setInputPanel(.hidden)
+        model.setFullScreen(true)
+        model.setInputPanel(.trackpad)
+        let full = pane()
+        #expect(full == CGSize(width: titled.width, height: titled.height + 82))
+        model.setFullScreen(false)
+        #expect(pane() == full)
+        model.setFullScreen(true)
+        model.setBottomPanelHeight(452)
+        #expect(pane() != full)
+        model.setBottomPanelHeight(nil)
+        #expect(pane() == full)
+    }
+
     @Test func onlyTheReleasedHeightIsSavedAndSent() async throws {
         var fixture = try Fixture()
         fixture.computer.display = .fitToDevice
