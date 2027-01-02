@@ -3438,6 +3438,9 @@ public final class SessionModel: Identifiable {
 
     /// Keep the moving edge local. Only the release changes the saved height and the display request.
     public func setBottomPanelHeight(_ height: Double?, isFinal: Bool = true) {
+        let before = uiState.draggedPanelHeight ?? uiState.bottomPanelHeight
+        // The trackpad moves under any finger that is on it.
+        defer { if (uiState.draggedPanelHeight ?? uiState.bottomPanelHeight) != before { cancelGestures() } }
         guard isFinal else {
             uiState.draggedPanelHeight = height
             return

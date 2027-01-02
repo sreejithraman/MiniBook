@@ -357,7 +357,7 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     /// both fingers move together. The Pencil and the mouse are each a pointer of their own.
     private func forward(_ touches: Set<UITouch>, phase: TouchSample.Phase, event: UIEvent?) {
         var samples: [TouchSample] = []
-        let origin = followsDesktop ? convert(CGPoint.zero, to: nil) : .zero
+        let origin = convert(CGPoint.zero, to: nil)
         if touchIDs.isEmpty { gestureOrigin = origin }
         for touch in touches {
             var location = ViewPoint(touch.preciseLocation(in: self))
