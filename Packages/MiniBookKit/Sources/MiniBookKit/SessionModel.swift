@@ -477,6 +477,7 @@ public final class SessionModel: Identifiable {
         let keyboards: [LargeScreen: KeyboardChoice]
         let hasAppRow: Bool
         let content: SessionLayout.Screen.PadContent
+        let fullScreen: Bool
     }
     private var trackpadFit: TrackpadFit?
     private var fittedPanelWidth: Double?
@@ -3764,7 +3765,8 @@ public final class SessionModel: Identifiable {
         guard panel == .trackpad, refresh || trackpadFit == nil else { return }
         let content = padContent
         let row = content == .workspaces || (info == nil ? content != .trackpad && wantsWindows : hasAppRow)
-        trackpadFit = TrackpadFit(reaches: uiState.keyboardReaches, keyboards: uiState.keyboardChoices, hasAppRow: row, content: content)
+        trackpadFit = TrackpadFit(reaches: uiState.keyboardReaches, keyboards: uiState.keyboardChoices, hasAppRow: row,
+                                  content: content, fullScreen: uiState.isFullScreen)
     }
 
     /// A newly identified Mac needs room for its controls without changing the display already requested.
@@ -3783,6 +3785,11 @@ public final class SessionModel: Identifiable {
         var usual = screen
         let window = ViewSize(width: screen.size.width, height: screen.size.height)
         if let large = uiState.largeScreen {
+            // A fixed panel can't take up the hidden title's share of the screen. Fit at opening or
+            // release and keep that target when the title comes and goes.
+            if large == .duo, !screen.isWide, !screen.isWindowed, uiState.bottomPanelHeight != nil, fit.fullScreen {
+                usual.safe.top = 0
+            }
             let choice = fit.keyboards[large] ?? .keyboard
             usual.hasOwnKeyboard = choice != .system
             usual.keyboardHasRow = usual.hasOwnKeyboard && fit.content == .workspaces

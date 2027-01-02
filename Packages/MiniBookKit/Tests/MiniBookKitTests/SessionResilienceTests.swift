@@ -1631,6 +1631,43 @@ import Testing
         }
     }
 
+    @Test(arguments: [true, false])
+    func openDuoFitsTheTitleStateAtRelease(fullScreen: Bool) async throws {
+        var fixture = try Fixture()
+        fixture.computer.display = .fitToDevice
+        fixture.kind = .mac
+        let model = fixture.makeModel()
+        defer { model.disconnect() }
+        model.setLargeScreen(.duo)
+        model.setFullScreen(!fullScreen)
+        model.setInputPanel(.trackpad)
+        // The stage supplies the measured title height even while the title is hidden.
+        var screen = SessionLayout.Screen(size: CGSize(width: 669, height: 951), safe: .init(top: 82, bottom: 34))
+        screen.hasTallPanels = true
+        let automatic = stage(screen, on: model, deviceScale: 3)
+        model.start()
+        try await waitUntil { model.phase == .connected && model.selectedDisplay?.kind == .virtual && !model.isDisplayReconfiguring }
+        let mac = try #require(fixture.backend.sessions.first)
+        model.setFullScreen(fullScreen)
+        model.setBottomPanelHeight(452, isFinal: false)
+        #expect(stage(screen, on: model, deviceScale: 3) == automatic)
+        model.finishBottomPanelDrag()
+        let released = stage(screen, on: model, deviceScale: 3)
+        #expect(released == CGSize(width: 601, height: fullScreen ? 491 : 409))
+        await model.waitUntilPaneIsSizedFor(answered: true)
+        #expect(mac.requestedDisplays.count == 1)
+        for state in [!fullScreen, fullScreen, !fullScreen] {
+            model.setFullScreen(state)
+            #expect(stage(screen, on: model, deviceScale: 3) == released)
+            await model.waitUntilPaneIsSizedFor(answered: true)
+            #expect(mac.requestedDisplays.count == 1)
+        }
+        model.setBottomPanelHeight(427)
+        #expect(stage(screen, on: model, deviceScale: 3) == CGSize(width: 601, height: fullScreen ? 434 : 516))
+        await model.waitUntilPaneIsSizedFor(answered: true)
+        #expect(mac.requestedDisplays.count == 2)
+    }
+
     @Test func onlyTheReleasedHeightIsSavedAndSent() async throws {
         var fixture = try Fixture()
         fixture.computer.display = .fitToDevice
