@@ -267,7 +267,7 @@ private let mapsEverySpace = MacSpacesScript.source != nil
     @Test func thePageTurnsToTheSpaceOnScreenButNotUnderAFinger() {
         let size = ViewSize(width: 361, height: 200)
         func paging(_ space: Int, _ page: Int, spaces: Int = 8, in size: ViewSize = size) -> MacMapPaging {
-            MacMapPaging(space: space, layout: MacMapLayout(spaces: spaces, aspect: 1.6, in: size), page: page)
+            MacMapPaging(space: space, layout: MacMapLayout(spaces: spaces, in: size), page: page)
         }
         let here = paging(1, 0)
         func turn(_ new: MacMapPaging, isScrolling: Bool = false, isTurnedByHand: Bool = false) -> MacMapPaging.Turn? {

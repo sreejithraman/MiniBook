@@ -471,6 +471,16 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var keyRepeat: Task<Void, Never>?
     @ObservationIgnored private var activeShortcut: ActiveShortcut?
     @ObservationIgnored private var sizer: VirtualDisplaySizer?
+    /// Captured once for both pages. The keyboard can come and go, and a Mac can finish loading its apps in the meantime.
+    private struct TrackpadFit {
+        let reaches: KeyboardReaches
+        let keyboards: [LargeScreen: KeyboardChoice]
+        let hasAppRow: Bool
+        let content: SessionLayout.Screen.PadContent
+        let fullScreen: Bool
+    }
+    private var trackpadFit: TrackpadFit?
+    private var fittedPanelWidth: Double?
     @ObservationIgnored private var fittedPane: ViewSize?
     @ObservationIgnored private var alternatePanes: [ViewSize] = []
     /// The pane that the current display was sized for, until the computer answers a resize.
@@ -614,6 +624,7 @@ public final class SessionModel: Identifiable {
         if computer.observeOnly { uiState.inputPanel = .hidden }
         lastShownPanel = preferences.inputPanel == .hidden ? preferences.defaultInputPanel : preferences.inputPanel
         inputPreferences = preferences
+        fittedPanelWidth = preferences.sidePanelWidth
         let gestures = preferences.gestureConfiguration
         touchInterpreter = TouchInterpreter(configuration: gestures)
         stageTrackpad = TrackpadInterpreter(configuration: gestures, zoomAnchor: .touchCentroid)
@@ -670,7 +681,11 @@ public final class SessionModel: Identifiable {
         macDesk.pressArrow = { [weak self] in _ = self?.send($0.shortcut) }
         desk.beforeWindowChange = { [weak self] in self?.canChangeWindows() == true }
         macDesk.beforeWindowChange = desk.beforeWindowChange
-        macDesk.onFocusChange = { [weak uiState] in uiState?.endPasswordReturn() }
+        macDesk.onQuitTargetChange = { [weak self] in self?.cancelQuit() }
+        macDesk.onFocusChange = { [weak self] in
+            self?.uiState.endPasswordReturn()
+            self?.cancelQuit()
+        }
         fileDrags.onDrag = { [weak uiState] in uiState?.endPasswordReturn() }
         macDesk.areKeysHeldUp = { [weak self] in self?.isPasteOnItsWay ?? false }
         macDesk.onNoWay = { [weak self] in self?.explainSteps() }
@@ -681,6 +696,7 @@ public final class SessionModel: Identifiable {
             ))
         }
         wantsWindows = savedDefaults?.bool(forKey: wantsWindowsKey) ?? false
+        updateTrackpadFit(for: uiState.inputPanel)
         for desktop in DesktopKind.allCases {
             uiState.pinned[desktop] = savedDefaults.flatMap { PinnedCommands(savedFor: desktop, in: $0) }
             uiState.keptButtonIDs[desktop] = savedDefaults?.string(forKey: ToolbarButton.preferenceKey(desktop))
@@ -1448,7 +1464,10 @@ public final class SessionModel: Identifiable {
             }
             resizeAnchor = nil
             displayedPane = pane
-            uiState.pointer = display.clamping(uiState.pointer)
+            if restart || pointerDisplay?.id == display.id {
+                uiState.pointer = display.clamping(uiState.pointer)
+                if !restart { showLocalPointer() }
+            }
         }
         if restart, let session {
             if previous?.id != display.id {
@@ -2362,6 +2381,8 @@ public final class SessionModel: Identifiable {
         info != nil && info?.desktopEnvironment != .hyprland && kind?.isMac == true && !computer.observeOnly && !computer.isDemo
     }
 
+    public var hasMacState: Bool { showsAppsPage && macDesk.state != nil }
+
     /// The app in front on a Mac, while it is known: seen over SSH with the Apps page on screen, and
     /// since the last ⌘Tab.
     public var frontApp: MacState.App? { macDesk.state?.front }
@@ -2369,17 +2390,20 @@ public final class SessionModel: Identifiable {
     /// Brings an app of the Mac to the front, showing it again if it was hidden.
     public func switchToApp(_ app: MacState.App.ID) {
         guard acceptsInput else { return }
+        cancelQuit()
         macDesk.activate(app)
     }
 
     public func hideApp(_ app: MacState.App.ID) {
         guard acceptsInput else { return }
+        cancelQuit()
         macDesk.hide(app)
     }
 
     /// Asks an app to quit, as its Quit command would: one with unsaved work asks about it on the Mac.
     public func quitApp(_ app: MacState.App.ID) {
         guard acceptsInput else { return }
+        cancelQuit()
         macDesk.quit(app)
     }
 
@@ -2403,6 +2427,7 @@ public final class SessionModel: Identifiable {
                 return
             }
         }
+        cancelQuit()
         macDesk.go(to: space, bringing: app)
     }
 
@@ -2539,6 +2564,7 @@ public final class SessionModel: Identifiable {
         guard takesKeys, canPerform(shortcut) else { return }
         switch shortcut {
         case .hide, .quit:
+            cancelQuit()
             // The keys would act on whichever app the Mac has brought forward since, unseen here.
             guard let front = macDesk.state?.frontApp else { break }
             shortcut == .hide ? macDesk.hide(front) : macDesk.quit(front)
@@ -2548,6 +2574,62 @@ public final class SessionModel: Identifiable {
         }
         perform(shortcut.shortcut)
         macDesk.changeSent()
+    }
+
+    /// Whether to quit the app in front, asked on the Apps page. Over as soon as another app may be in front.
+    public struct QuitQuestion: Sendable, Hashable {
+        private let id = UUID()
+        public let askedAt = ContinuousClock.now
+        /// `nil` where the Mac cannot be asked which it is.
+        public let app: MacState.App?
+
+        public func timed(voiceOver: Bool, switchControl: Bool) -> Self? {
+            voiceOver || switchControl ? nil : self
+        }
+    }
+
+    public var quitQuestion: QuitQuestion? {
+        guard let question = uiState.askedToQuit, shownPage == .apps, canPerform(.quit),
+              question.app == nil ? macDesk.state == nil : question.app?.id == frontApp?.id else { return nil }
+        return question
+    }
+
+    public func askToQuit() {
+        guard shownPage == .apps, canPerform(.quit) else { return }
+        uiState.askedToQuit = QuitQuestion(app: frontApp)
+    }
+
+    private func cancelQuit() {
+        if uiState.askedToQuit != nil { uiState.askedToQuit = nil }
+    }
+
+    public func cancelQuit(_ question: QuitQuestion) {
+        if uiState.askedToQuit == question { cancelQuit() }
+    }
+
+    /// Quits the app that the question named, or none where that is no longer in front.
+    public func quit(_ question: QuitQuestion) {
+        guard quitQuestion == question else { return }
+        if let app = question.app { return quitApp(app.id) }
+        settleTouches()
+        guard quitQuestion == question else { return }
+        cancelQuit()
+        guard canSendQuitNow() else { return }
+        perform(MacShortcut.quit)
+    }
+
+    /// Only an immediate ⌘Q can stand for the answer. Shift or Control would log out or lock the Mac.
+    private func canSendQuitNow() -> Bool {
+        guard !isPasteOnItsWay else {
+            showWaitingForText()
+            return false
+        }
+        guard !isSwitchingApps, keyboard.modifiers.subtracting(.command).isEmpty else {
+            show(SessionBanner(kind: .information, title: String(localized: "Quit App", bundle: #bundle),
+                               message: String(localized: "Release the modifier keys and finish switching apps. Turn off Caps Lock if it’s on, then tap Quit again.", bundle: #bundle)))
+            return false
+        }
+        return true
     }
 
     // MARK: User intents — session
@@ -3238,6 +3320,7 @@ public final class SessionModel: Identifiable {
             keyboardClosed()
         }
         let closed = panel == .hidden ? uiState.openPanel : nil
+        updateTrackpadFit(for: panel)
         uiState.inputPanel = panel
         keepOnScreen(closed)
         if panel != .hidden, !uiState.isDeckDocked { lastShownPanel = panel }
@@ -3288,6 +3371,7 @@ public final class SessionModel: Identifiable {
         } else {
             if let before = inputPanelBeforeDocking {
                 inputPanelBeforeDocking = nil
+                updateTrackpadFit(for: before)
                 uiState.applyPanel { uiState.inputPanel = before }
                 putKeyboardAwayIfUnasked()
             }
@@ -3345,10 +3429,39 @@ public final class SessionModel: Identifiable {
     public func setSidePanelWidth(_ width: Double?, isFinal: Bool = true) {
         if uiState.isSidePanelDragged == isFinal { uiState.isSidePanelDragged = !isFinal }
         if uiState.sidePanelWidth != width { uiState.sidePanelWidth = width }
+        if isFinal { fittedPanelWidth = width }
         guard isFinal, let savedDefaults else { return }
         var preferences = SessionPreferences(defaults: savedDefaults)
         preferences.sidePanelWidth = width
         preferences.save(to: savedDefaults)
+    }
+
+    /// Keep the moving edge local. Only the release changes the saved height and the display request.
+    public func setBottomPanelHeight(_ height: Double?, isFinal: Bool = true) {
+        let before = uiState.draggedPanelHeight ?? uiState.bottomPanelHeight
+        // The trackpad moves under any finger that is on it.
+        defer { if (uiState.draggedPanelHeight ?? uiState.bottomPanelHeight) != before { cancelGestures() } }
+        guard isFinal else {
+            uiState.draggedPanelHeight = height
+            return
+        }
+        uiState.draggedPanelHeight = nil
+        uiState.bottomPanelHeight = height
+        // A deliberate resize can use capabilities learned after the panel opened.
+        if trackpadFit != nil { updateTrackpadFit(for: .trackpad, refresh: true) }
+        guard let savedDefaults else { return }
+        var preferences = SessionPreferences(defaults: savedDefaults)
+        preferences.bottomPanelHeight = height
+        preferences.save(to: savedDefaults)
+    }
+
+    public func finishBottomPanelDrag() {
+        if let height = uiState.draggedPanelHeight { setBottomPanelHeight(height) }
+    }
+
+    public func setBottomPanelResizable(_ resizable: Bool) {
+        uiState.isBottomPanelResizable = resizable
+        if !resizable { uiState.draggedPanelHeight = nil }
     }
 
     /// The pointer goes on by itself after a flick on a trackpad.
@@ -3627,17 +3740,80 @@ public final class SessionModel: Identifiable {
         let more: Bool
         let password: Bool
         let width: Double?
+        let height: Double?
     }
 
     public var stagePanel: StagePanel {
         let page = deckPage
         return StagePanel(page: page, keyboard: page == .keyboard ? uiState.keyboardChoice : nil,
-                          more: uiState.isMoreOpen, password: uiState.isPasswordEntryPresented, width: uiState.sidePanelWidth)
+                          more: uiState.isMoreOpen, password: uiState.isPasswordEntryPresented, width: uiState.sidePanelWidth, height: uiState.bottomPanelHeight)
+    }
+
+    /// Reserve a place for Spaces even before the first list of apps arrives.
+    private var padContent: SessionLayout.Screen.PadContent {
+        if info == nil {
+            if kind == .omarchy { return .workspaces }
+            guard kind?.isMac == true, !computer.isDemo else { return .trackpad }
+            return dependencies.ladder.ssh == nil ? .appNotice : .spaces
+        }
+        if showsWorkspaceStrip { return .workspaces }
+        guard showsAppsPage else { return .trackpad }
+        return showsWindows || files.canSignIn || files.isSigningIn || files.isSignedIn ? .spaces : .appNotice
+    }
+
+    /// A keyboard can cover the panel without closing it. Docking has its own panel.
+    private func updateTrackpadFit(for panel: InputPanel, refresh: Bool = false) {
+        guard !uiState.isDeckDocked, computer.display == .fitToDevice else { return }
+        if panel == .hidden { trackpadFit = nil }
+        guard panel == .trackpad, refresh || trackpadFit == nil else { return }
+        let content = padContent
+        let row = content == .workspaces || (info == nil ? content != .trackpad && wantsWindows : hasAppRow)
+        trackpadFit = TrackpadFit(reaches: uiState.keyboardReaches, keyboards: uiState.keyboardChoices, hasAppRow: row,
+                                  content: content, fullScreen: uiState.isFullScreen)
+    }
+
+    /// A newly identified Mac needs room for its controls without changing the display already requested.
+    public var bottomPanel: SessionLayout.Screen.BottomPanel {
+        let content = padContent
+        return .init(content: content, height: uiState.draggedPanelHeight ?? uiState.bottomPanelHeight,
+                     inlineNotice: trackpadFit != nil && content == .appNotice && !keepsItsOwnSize)
+    }
+
+    /// The saved toolbar and the panel the person opened, even while More or the keyboard covers it.
+    public func displayPanes(on screen: SessionLayout.Screen, position: ControlStripPosition?, contents: ToolbarContents)
+        -> (size: CGSize, alternatives: [CGSize]) {
+        guard computer.display == .fitToDevice, let fit = trackpadFit, !uiState.isDeckDocked else {
+            return SessionLayout.displayPanes(on: screen, position: position, contents: contents)
+        }
+        var usual = screen
+        let window = ViewSize(width: screen.size.width, height: screen.size.height)
+        if let large = uiState.largeScreen {
+            // The panel can't always take up the hidden title's share of the screen. Fit at opening or
+            // release and keep that target when the title comes and goes.
+            if large == .duo, !screen.isWide, !screen.isWindowed, fit.fullScreen {
+                usual.safe.top = 0
+            }
+            let choice = fit.keyboards[large] ?? .keyboard
+            usual.hasOwnKeyboard = choice != .system
+            usual.keyboardHasRow = usual.hasOwnKeyboard && fit.content == .workspaces
+            usual.keyboard = DeckLayout.keyboardReach(in: window, bottomInset: screen.safe.bottom, choice: choice)
+        }
+        if !usual.hasOwnKeyboard { usual.keyboard = fit.reaches.reach(in: window, bottomInset: screen.safe.bottom) }
+        // The clock is visible during connection and can return over a prompt in full screen.
+        // Size for the camera end of the column. Drawing still uses the actual occupied span.
+        if screen.pose == .shutUpright, let column = screen.column {
+            usual.column?.free = min(column.width, column.free.upperBound)..<column.free.upperBound
+        }
+        usual.padContent = fit.content
+        usual.bottomPanel = .init(content: fit.content, height: uiState.bottomPanelHeight)
+        let reservesRow = fit.hasAppRow || screen.pose == .shutUpright && fit.content == .spaces
+        return SessionLayout.displayPanes(on: usual, position: position, contents: contents, trackpad: true,
+                                          hasAppRow: reservesRow, panelWidth: fittedPanelWidth.map { CGFloat($0) })
     }
 
     /// The stage view's geometry, in its own coordinate space. `safeArea`: what the desktop keeps free of, the toolbar and
-    /// the open panel too. `displayPane` and `alternatePanes` are the spaces with just the expanded toolbar
-    /// at its saved edge and at other available edges, before any animation.
+    /// the open panel too. `displayPane` and `alternatePanes` include the expanded toolbar at its saved edge
+    /// and at other available edges, plus the space reserved for Trackpad or Apps, before any animation.
     ///
     /// `goal` is where an animation of the insets ends. The desktop's own place there is decided once, so it doesn't depend on
     /// the steps between, and each of them shows it nearer.
@@ -3651,6 +3827,12 @@ public final class SessionModel: Identifiable {
         fittedPane = displayPane.map { ViewSize(width: $0.width, height: $0.height) }
         self.alternatePanes = alternatePanes.map { ViewSize(width: $0.width, height: $0.height) }
         let viewSize = ViewSize(width: size.width, height: size.height)
+        // During a turn the new window can arrive before the camera column and title have changed sides.
+        let previous = shown.viewSize
+        if fittedPane != nil, !uiState.isWindowed, !previous.isEmpty, !viewSize.isEmpty,
+           (previous.width > previous.height) != (viewSize.width > viewSize.height) {
+            windowMovedAt = dependencies.clock.uptime
+        }
         let panel = panel ?? stagePanel
         let keepsPlace = end.mode == .free && sizer != nil && stageScreen != nil
         let panelChanged = keepsPlace && (stagedControls.map { $0.panel != panel } ?? false)
@@ -3903,7 +4085,7 @@ public final class SessionModel: Identifiable {
         paneChanged()
     }
 
-    /// How long after the window moves to another screen its pane is first sized for. Opened from
+    /// How long after a turn or a move to another screen the pane is first sized for. Opened from
     /// closed into the laptop pose, an iPhone Duo shows the whole inner screen first and reports
     /// the fold 0.3 to 0.45 s later (iOS 27.2 simulator), longer than ``VirtualDisplaySizer``'s
     /// debounce: without the wait the Mac makes a display for the whole screen, then one for the
@@ -6221,6 +6403,7 @@ public final class SessionModel: Identifiable {
         }
         noteForSpaces(event)
         if isPasteOnItsWay {
+            dismissQuit(for: event)
             return afterPaste(registeringAction: false) {
                 $0.finishShortcut()
                 if acts { $0.noteAction() }
@@ -6321,11 +6504,25 @@ public final class SessionModel: Identifiable {
     /// `isSecret` keeps a password out of ``inputTally``.
     private func transmit(_ event: InputEvent, isSecret: Bool) {
         guard let input = session?.input else { return }
+        // The question may have opened after a paste held this event back.
+        dismissQuit(for: event)
         if !isSecret { inputTally.note(event, withText: dependencies.talliesText) }
         input.send(event)
         noteAppSwitch(event)
         // Whichever keyboard, button or gesture it came from.
-        if case .key(let key) = event, key.phase == .down, key.modifiers.hasControl, key.key == .leftArrow || key.key == .rightArrow { macDesk.stepped() }
+        if event.stepsBetweenSpaces { macDesk.stepped() }
+    }
+
+    private func dismissQuit(for event: InputEvent) {
+        guard let question = uiState.askedToQuit else { return }
+        switch event {
+        case .key(let key) where key.phase == .down:
+            let command = key.modifiers.hasCommand || !commandsDown.isEmpty
+            if event.stepsBetweenSpaces || command && (key.key == .tab || key.key == .h || key.key == .q) { cancelQuit() }
+        case .pointer(let pointer) where !pointer.buttons.isEmpty && question.app == nil:
+            cancelQuit()
+        default: break
+        }
     }
 
     /// What the person does on the Mac on the way to a Space they tapped. Noted at once, though a paste may
@@ -6334,8 +6531,8 @@ public final class SessionModel: Identifiable {
         switch event {
         case .key(let key):
             guard key.phase == .down else { break }
-            let isStep = key.modifiers.hasControl && (key.key == .leftArrow || key.key == .rightArrow)
-            macDesk.personActed(goesElsewhere: isStep || key.key == .tab && (key.modifiers.hasCommand || !commandsDown.isEmpty))
+            let switchesApps = key.key == .tab && (key.modifiers.hasCommand || !commandsDown.isEmpty)
+            macDesk.personActed(goesElsewhere: event.stepsBetweenSpaces || switchesApps)
         case .pointer(let pointer):
             macDesk.pointerMoved(on: macDesk.map?.display(shownAs: pointer.display, in: layout)?.id)
             if !pointer.buttons.isEmpty { macDesk.personActed() }
@@ -6367,6 +6564,7 @@ public final class SessionModel: Identifiable {
         }
         guard isSwitchingApps, commandsDown.isEmpty else { return }
         isSwitchingApps = false
+        cancelQuit()
         macDesk.switchedApps()
     }
 
@@ -6580,6 +6778,11 @@ extension ConnectionFailure {
 }
 
 private extension InputEvent {
+    var stepsBetweenSpaces: Bool {
+        guard case .key(let key) = self, key.phase == .down, key.modifiers.hasControl else { return false }
+        return key.key == .leftArrow || key.key == .rightArrow
+    }
+
     /// A person who does this has something else in mind than waiting for a password to be typed. The pointer may
     /// just pass over, and keys are let go of for many reasons.
     func actsOnRemote(on desktop: DesktopKind) -> Bool {

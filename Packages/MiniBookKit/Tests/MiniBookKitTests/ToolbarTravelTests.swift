@@ -7,6 +7,56 @@ import Testing
 
 /// From the bottom of an iPhone to above its keyboard, unless a test says otherwise.
 @Suite struct ToolbarTravelTests {
+    @Test func theMovingKeysLeaveOnlyTheActualHandleOpen() {
+        let bar = CGRect(x: 392.2, y: 91, width: 52, height: 193)
+        let before = CGRect(x: 12, y: 306, width: 442, height: 52), after = CGRect(x: 12, y: 248, width: 370, height: 52)
+        let shape = ToolbarShape(of: bar, edge: .right)
+        for (from, to) in [(before, after), (after, before)] {
+            var keys = travel(from: from, to: to)
+            let handle = shape.handle, beside = CGPoint(x: 380, y: 261)
+            #expect(!from.contains(handle) && !to.contains(handle) && keys.refuses(handle, at: 10.1))
+            #expect(!keys.intercepts(handle, at: 10.1, handle: shape))
+            #expect(keys.intercepts(beside, at: 10.1, handle: shape))
+            #expect(keys.intercepts(from.centre, at: 10.1, handle: shape))
+            keys.note(to, to: to, isSent: false, at: 10.3)
+            #expect(!keys.intercepts(to.centre, at: 11, handle: shape))
+        }
+    }
+
+    @Test func theKeysArrivingFromBelowFollowTheBarsVisibleHandle() {
+        let destination = ToolbarShape(of: CGRect(x: 392.2, y: 182, width: 52, height: 149), edge: .right)
+        let moving = ToolbarShape(handle: CGPoint(x: 418.2, y: 401), length: 149, isUpright: true)
+        let bar = travel(from: moving.frame(isUpright: true, length: moving.length), to: destination.frame(isUpright: true, length: destination.length))
+        let keys = travel(from: side.offsetBy(dx: 0, dy: 1000), to: CGRect(x: 12, y: 306, width: 442, height: 52))
+        for jumps in [false, true] {
+            let handle = ToolbarShape.visibleHandle(moving: moving, target: destination, reduceMotion: jumps)
+            func blocked(_ point: CGPoint) -> Bool {
+                keys.intercepts(point, at: 10.1, handle: handle) || bar.intercepts(point, at: 10.1, handle: handle)
+            }
+            #expect(blocked(moving.handle) == jumps)
+            #expect(blocked(destination.handle) == !jumps)
+            #expect(blocked(CGPoint(x: 316, y: 320)))
+            #expect(blocked(CGPoint(x: 418, y: 356)))
+        }
+    }
+
+    @Test func aPickupProtectsTheVacatedKeysUntilReleaseOrCancellation() {
+        let bar = travel(from: low, to: low, isSent: true), shape = ToolbarShape(of: low, edge: .bottom)
+        #expect(bar.intercepts(old, at: 10.1, handle: shape, pickedUp: true))
+        #expect(!bar.intercepts(desktop, at: 10.1, handle: shape, pickedUp: true))
+        #expect(!bar.intercepts(old, at: 10.2, handle: shape))
+    }
+
+    @Test func theHandleJumpsWithReduceMotionAndTheKeyRowHasNone() {
+        let moving = ToolbarShape(of: low, edge: .bottom), target = ToolbarShape(of: side, edge: .right)
+        for jumps in [false, true] {
+            let handle = ToolbarShape.visibleHandle(moving: moving, target: target, reduceMotion: jumps)
+            #expect(handle?.containsHandle(moving.handle) == !jumps)
+            #expect(handle?.containsHandle(target.handle) == jumps)
+            #expect(ToolbarShape.visibleHandle(moving: nil, target: nil, reduceMotion: jumps) == nil)
+        }
+    }
+
     private let low = CGRect(x: 16, y: 796, width: 370, height: 52), high = CGRect(x: 16, y: 513, width: 370, height: 52)
     private let side = CGRect(x: 392, y: 91, width: 52, height: 193)
     private let key = CGPoint(x: 150, y: 539), old = CGPoint(x: 150, y: 822), between = CGPoint(x: 150, y: 700), desktop = CGPoint(x: 150, y: 200)
@@ -114,15 +164,6 @@ import Testing
         #expect(!travel.refuses(key, at: 10.1) && !travel.refuses(old, at: 10.1))
         travel.note(high, to: high, isSent: false, at: 10.3)
         #expect(!travel.refuses(key, at: 10.3))
-    }
-
-    @Test func theHandlesPlaceJumpsWithReduceMotion() {
-        let onTheWay = low.offsetBy(dx: 0, dy: -100)
-        #expect(ToolbarTravel.handle(46, at: onTheWay, to: high, jumps: false) == CGRect(x: 340, y: 696, width: 46, height: 52))
-        #expect(ToolbarTravel.handle(46, at: onTheWay, to: high, jumps: true) == CGRect(x: 340, y: 513, width: 46, height: 52))
-        #expect(ToolbarTravel.handle(46, at: high, to: high, jumps: false, isLeftToRight: false).minX == 16)
-        #expect(ToolbarTravel.handle(46, at: side, to: side, jumps: false) == CGRect(x: 392, y: 238, width: 52, height: 46))
-        #expect(ToolbarTravel.handle(0, at: low, to: high, jumps: true).isNull)
     }
 }
 

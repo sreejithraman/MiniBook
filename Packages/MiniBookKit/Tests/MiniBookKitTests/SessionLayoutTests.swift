@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import Foundation
+import RemoteDesktopCore
 import RemoteDesktopInteraction
 import Testing
 @testable import MiniBookKit
 
-/// The screens MiniBook runs on, as iOS 27.1 describes them.
+/// Layout fixtures. The sideways and book cases also exercise a reserved side with controls below the clock.
 private struct Device: Sendable, CustomTestStringConvertible {
     var name: String
     var screen: SessionLayout.Screen
@@ -49,6 +50,14 @@ private struct Device: Sendable, CustomTestStringConvertible {
         return device
     }
 
+    /// The camera stays where it is.
+    var fromRightToLeft: Device {
+        var device = self
+        device.screen.isLeftToRight = false
+        device.name += ", right to left"
+        return device
+    }
+
     static let large: [Device] = [openDuo, sidewaysDuo, book] + all.filter { $0.name.hasPrefix("iPad") }
 
     static let all: [Device] = [
@@ -77,6 +86,23 @@ private extension CGRect {
 }
 
 @Suite struct SessionLayoutTests {
+    @Test func shortPhonePanelsKeepTheActionsOrFullView() throws {
+        var screen = Device.phone.screen
+        for apps in [true, false] {
+            screen.keyboard = apps ? 150 : 160
+            screen.bottomPanel = .init(content: apps ? .spaces : .workspaces, height: nil)
+            let layout = SessionLayout(screen, panel: .page, position: .init(edge: .bottom), contents: mac, hasAppRow: true)
+            let frame = try #require(layout.panel)
+            let deck = frame.height - 16 - SessionLayout.heightHandleInset - DeckLayout.bottomMargin(screen.safe.bottom)
+            if apps {
+                #expect(!WorkspaceMapLayout.keepsAppRow(inDeckOf: deck))
+                #expect(WorkspaceMapLayout.appsHeight(inDeckOf: deck) == 0)
+            } else {
+                #expect(WorkspaceMapLayout.workspacesHeight(inDeckOf: deck) == nil)
+            }
+        }
+    }
+
     private func layout(_ device: Device, _ panel: SessionLayout.Panel? = nil, at position: ControlStripPosition? = nil, collapsed: Bool = false,
                         contents: ToolbarContents = mac, apps: Bool = false) -> SessionLayout {
         SessionLayout(device.screen, panel: panel, position: position, collapsed: collapsed, contents: contents, hasAppRow: apps)
@@ -549,6 +575,26 @@ private extension CGRect {
         }
     }
 
+    @Test func aPickupProtectsOnlyAnActualRowOfKeys() throws {
+        func intercepts(_ point: CGPoint, in layout: SessionLayout, pickedUp: Bool) -> Bool {
+            let row = layout.keyGuard(pickedUp: pickedUp)
+            var travel = ToolbarTravel()
+            travel.note(row.target, to: row.target, isSent: true, at: 1)
+            let handle = ToolbarShape(of: layout.bar, edge: layout.edge)
+            return travel.intercepts(point, at: 1.1, handle: handle, pickedUp: row.pickedUp)
+        }
+        let pad = try #require(Device.all.first { $0.name == "iPad 13-inch" })
+        let top = layout(pad, at: .init(edge: .top)), desktop = CGPoint(x: 516, y: 1102)
+        #expect(top.keys == nil && top.desktop.contains(desktop))
+        #expect(top.keyGuard(pickedUp: true).target.contains(desktop))
+        #expect(!intercepts(desktop, in: top, pickedUp: true))
+
+        let split = layout(.shutDuo, .keyboard), keys = try #require(split.keys)
+        let key = CGPoint(x: keys.midX, y: keys.midY)
+        #expect(intercepts(key, in: split, pickedUp: true))
+        #expect(!intercepts(key, in: split, pickedUp: false))
+    }
+
     /// Upright the keys have the whole width where the toolbar at a side can end above them, and else all of it up to the toolbar.
     /// Neither the camera nor the clock is ever below it.
     @Test(arguments: [false, true], [DisplayEdge.left, .right]) func uprightTheRowOfKeysIsAsWideAsItCanBe(apps: Bool, camera: DisplayEdge) throws {
@@ -822,23 +868,197 @@ private extension CGRect {
     // MARK: The panel's margins
 
     /// The camera and what is reserved beside it are at the same side of the device in every language. What there is to press in
-    /// a panel keeps out of there, wherever the toolbar is, and has the usual margin on the other side.
-    @Test(arguments: [true, false], [DisplayEdge.left, .right]) func aPanelsKeysKeepClearOfTheCamera(isLeftToRight: Bool, camera: DisplayEdge) throws {
-        let own = Device.sidewaysDuo.own.screen
-        var safe = own.safe
-        (safe.left, safe.right) = camera == .left ? (84, 0) : (0, 84)
-        let screen = SessionLayout.Screen(size: own.size, safe: safe, column: .init(edge: camera, width: 84, free: 124..<657), keyboard: own.keyboard,
-                                          isLeftToRight: isLeftToRight, hasOwnKeyboard: true)
-        for position in [nil, .init(edge: .bottom), .init(edge: .top), .init(edge: .left), .init(edge: .right)] as [ControlStripPosition?] {
-            let frame = try #require(SessionLayout(screen, panel: .keyboard, position: position, contents: mac).panel)
-            let margins = SessionLayout.PanelMargins(of: frame, on: screen)
-            let left = frame.minX + (isLeftToRight ? margins.leading : margins.trailing), right = frame.maxX - (isLeftToRight ? margins.trailing : margins.leading)
-            #expect(left == max(frame.minX, safe.left) && right == min(frame.maxX, screen.size.width - safe.right), "\(String(describing: position))")
-            #expect(margins.bottom == 20, "\(margins)")
+    /// a panel keeps out of there only where the panel is as high up or as low down as they are, wherever the toolbar is.
+    @Test(arguments: [true, false], [DisplayEdge.left, .right])
+    func aPanelsKeysKeepClearOfTheCamera(isLeftToRight: Bool, camera: DisplayEdge) throws {
+        for isCameraLow in [false, true] {
+            let own = Device.sidewaysDuo.own.screen
+            var safe = own.safe
+            (safe.left, safe.right) = camera == .left ? (84, 0) : (0, 84)
+            let screen = SessionLayout.Screen(size: own.size, safe: safe, column: .init(edge: camera, width: 84, free: isCameraLow ? 0..<545 : 124..<657),
+                                              keyboard: own.keyboard, isLeftToRight: isLeftToRight, hasOwnKeyboard: true)
+            let margin: CGFloat = isCameraLow ? 84 : 1
+            for position in [nil, .init(edge: .bottom), .init(edge: .top), .init(edge: .left), .init(edge: .right)] as [ControlStripPosition?] {
+                let frame = try #require(SessionLayout(screen, panel: .keyboard, position: position, contents: mac).panel)
+                let margins = SessionLayout.PanelMargins(of: frame, on: screen)
+                let left = frame.minX + (isLeftToRight ? margins.leading : margins.trailing), right = frame.maxX - (isLeftToRight ? margins.trailing : margins.leading)
+                let (first, last) = (camera == .left ? margin : 0, screen.size.width - (camera == .right ? margin : 0))
+                #expect(left == max(frame.minX, first) && right == min(frame.maxX, last), "\(String(describing: position))")
+                #expect(margins.bottom == 20, "\(margins)")
+            }
+            let whole = try #require(SessionLayout(screen, panel: .keyboard, position: .init(edge: .bottom), contents: mac).panel)
+            let margins = SessionLayout.PanelMargins(of: whole, on: screen)
+            #expect((margins.leading, margins.trailing) == ((camera == .left) == isLeftToRight ? (margin, 0) : (0, margin)))
         }
-        let whole = try #require(SessionLayout(screen, panel: .keyboard, position: .init(edge: .bottom), contents: mac).panel)
-        let margins = SessionLayout.PanelMargins(of: whole, on: screen)
-        #expect((margins.leading, margins.trailing) == ((camera == .left) == isLeftToRight ? (84, 0) : (0, 84)))
+    }
+
+    /// What there is to press in an open panel, less the room around it.
+    private func contents(of panel: CGRect, on screen: SessionLayout.Screen) -> CGRect {
+        let isFlush = panel.maxY >= screen.size.height - 1, margins = isFlush ? SessionLayout.PanelMargins(of: panel, on: screen) : .zero
+        let (left, right) = screen.isLeftToRight ? (margins.leading, margins.trailing) : (margins.trailing, margins.leading)
+        return CGRect(x: panel.minX + 8 + left, y: panel.minY + 8, width: panel.width - 16 - left - right, height: panel.height - 16 - margins.bottom)
+    }
+
+    /// A shut Duo held upright has its camera and clock far above the panels, which go on to the side of the screen.
+    @Test(arguments: [true, false], [false, true]) func belowTheCameraAPanelIsAsWideAsTheScreen(isLeftToRight: Bool, isFullScreen: Bool) throws {
+        for toolbar in [DisplayEdge.bottom, .top, .left] {
+            for panel in [SessionLayout.Panel.page, .keyboard, .trackpad, .more] {
+                var device = Device.shutDuo
+                (device.screen.isLeftToRight, device.screen.isFullScreen) = (isLeftToRight, isFullScreen)
+                if isFullScreen { device.screen.column?.covered = 66 }
+                let frame = try #require(layout(device, panel, at: .init(edge: toolbar), apps: true).panel), place: Comment = "\(toolbar) \(panel)"
+                let pressed = contents(of: frame, on: device.screen)
+                #expect(device.screen.size.width - pressed.maxX <= 16, place)
+                if toolbar != .left || panel == .keyboard { #expect(pressed.minX == 8 && pressed.maxX == 457, place) }
+            }
+        }
+    }
+
+    /// Nothing to press in any panel is under the camera, the clock, the home indicator or a round corner of a Duo's screen.
+    @Test(arguments: Device.all + Device.large.flatMap { [$0.own, $0.own(.keyboardAndTrackpad), $0.own(.keyboard, hasRow: true)] }, [true, false])
+    fileprivate func nothingToPressIsUnderTheCameraOrInACorner(_ device: Device, isLeftToRight: Bool) throws {
+        var device = device
+        device.screen.isLeftToRight = isLeftToRight
+        let size = device.screen.size
+        // The side of a shut Duo that has the hinge is nearly square.
+        let isOpen = min(size.width, size.height) >= 600
+        let radii: (left: CGFloat, right: CGFloat) = !device.name.contains("Duo") ? (0, 0) : isOpen ? (55, 55) : device.screen.isUpright ? (8, 59) : (8, 8)
+        for position in positions {
+            for panel in panels.compactMap(\.self) {
+                for apps in [false, true] {
+                    guard let frame = layout(device, panel, at: position, apps: apps).panel else { continue }
+                    let pressed = contents(of: frame, on: device.screen), place: Comment = "\(String(describing: position)) \(panel) \(apps) \(pressed)"
+                    for covered in device.covered { #expect(!pressed.covers(covered), place) }
+                    // iOS's own keys have the rest of its keyboard.
+                    if panel == .keyboard, !device.screen.hasOwnKeyboard { continue }
+                    #expect(pressed.maxY <= size.height - (device.screen.safe.bottom > 0 ? 14 : 8), place)
+                    for (radius, x) in [(radii.left, pressed.minX), (radii.right, size.width - pressed.maxX)] {
+                        let (dx, dy) = (radius - x, radius - (size.height - pressed.maxY))
+                        #expect(dx <= 0 || dy <= 0 || hypot(dx, dy) <= radius, place)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: The panel's spare height
+
+    @Test(arguments: [PixelSize(width: 1194, height: 1050), PixelSize(width: 2560, height: 1600)])
+    func theClockDoesNotMoveQuitWhileAnAlertCloses(content: PixelSize) throws {
+        var screen = Device.shutDuo.screen
+        screen.isFullScreen = true
+        screen.hasTallPanels = true
+        screen.safe.top = 0
+        screen.aspect = CGFloat(content.width) / CGFloat(content.height)
+        screen.padContent = .appNotice
+        screen.bottomPanel = .init(content: .appNotice, height: nil)
+        screen.column?.covered = 84
+        screen.column?.cameraEnd = 82
+        var viewport = ViewportModel(viewSize: ViewSize(width: 466, height: 678), contentSize: content)
+        func edge(clock: Bool) throws -> CGFloat {
+            let end: CGFloat = clock ? 174 : 82
+            screen.column?.free = end..<666
+            let layout = SessionLayout(screen, panel: .page, position: .init(edge: .left), contents: mac)
+            viewport.safeAreaInsets = layout.insets(in: screen.size)
+            let picture = CGRect(viewport.contentFrame)
+            let panel = try #require(layout.panel)
+            let top = panel.minY - layout.spareHeight(under: viewport, on: screen)
+            #expect(picture.maxX <= 382.01 || picture.minY >= end)
+            #expect(top >= end && top >= picture.maxY + 7.99)
+            if !clock { #expect(abs(top - picture.maxY - 8) < 0.01) }
+            return top
+        }
+        let before = try edge(clock: false)
+        let during = try edge(clock: true)
+        let after = try edge(clock: false)
+        #expect(abs(during - before) < 0.01)
+        #expect(abs(after - during) < 0.01)
+    }
+
+    /// A Duo with the toolbar at the left, in full screen, and its desktop at rest.
+    private func tall(_ device: Device, _ panel: SessionLayout.Panel?, toolbar: DisplayEdge = .left, content: PixelSize = PixelSize(width: 2560, height: 1600),
+                      apps: Bool = true, isLeftToRight: Bool = true) -> (layout: SessionLayout, screen: SessionLayout.Screen, viewport: ViewportModel) {
+        var screen = device.screen
+        (screen.isFullScreen, screen.hasTallPanels, screen.isLeftToRight) = (true, true, isLeftToRight)
+        if screen.column != nil { screen.safe.top = 0; screen.column?.covered = 66 }
+        screen.aspect = CGFloat(content.width) / CGFloat(content.height)
+        let layout = SessionLayout(screen, panel: panel, position: .init(edge: toolbar), contents: mac, hasAppRow: apps)
+        var viewport = ViewportModel(viewSize: ViewSize(width: screen.size.width, height: screen.size.height), contentSize: content)
+        viewport.safeAreaInsets = layout.insets(in: screen.size)
+        return (layout, screen, viewport)
+    }
+
+    /// The trackpad and the apps begin right below the desktop, which stays where it is and as big as it is.
+    @Test(arguments: [Device.shutDuo, .openDuo.own], [true, false])
+    fileprivate func aPanelHasWhatTheDesktopLeavesAboveIt(device: Device, isLeftToRight: Bool) throws {
+        for toolbar in [DisplayEdge.left, .right, .top] {
+            var spares: [CGFloat] = []
+            for panel in [SessionLayout.Panel.trackpad, .page, .more] {
+                let (layout, screen, viewport) = tall(device, panel, toolbar: toolbar, isLeftToRight: isLeftToRight), frame = try #require(layout.panel)
+                let spare = layout.spareHeight(under: viewport, on: screen)
+                // Across the top of an open one the toolbar leaves it next to nothing.
+                #expect(spare > (toolbar == .top ? 0 : 30) && abs(frame.minY - spare - viewport.contentFrame.maxY - 8) < 0.01, "\(device) \(toolbar) \(panel) \(spare)")
+                let raised = CGRect(x: frame.minX, y: frame.minY - spare, width: frame.width, height: frame.height + spare)
+                #expect(!raised.covers(layout.slot) && !raised.covers(CGRect(viewport.contentFrame)))
+                for covered in device.covered { #expect(!raised.covers(covered)) }
+                // On the way there too, when the desktop is still somewhere else.
+                var moving = viewport
+                moving.safeAreaInsets = ViewInsets(top: 20, bottom: 20)
+                #expect(layout.spareHeight(under: moving, on: screen) == spare)
+                spares.append(spare)
+            }
+            // From one to another nothing moves.
+            #expect(Set(spares).count == 1)
+        }
+    }
+
+    @Test func wherePanelsHaveNothingToGainTheyStayAsTheyAre() {
+        func spare(_ device: Device, _ panel: SessionLayout.Panel?, _ toolbar: DisplayEdge = .left, content: PixelSize = PixelSize(width: 2560, height: 1600), off: Bool = false) -> CGFloat {
+            var (layout, screen, viewport) = tall(device, panel, toolbar: toolbar, content: content)
+            if off {
+                screen.hasTallPanels = false
+                layout = SessionLayout(screen, panel: panel, position: .init(edge: toolbar), contents: mac, hasAppRow: true)
+            }
+            return layout.spareHeight(under: viewport, on: screen)
+        }
+        #expect(spare(.shutDuo, nil) == 0 && spare(.shutDuo, .keyboard) == 0 && spare(.openDuo.own, .keyboard) == 0)
+        // The toolbar at the bottom is between the two.
+        #expect(spare(.shutDuo, .trackpad, .bottom) == 0)
+        // Beside the desktop it has all of the height already.
+        #expect(spare(.sidewaysDuo.own, .trackpad) == 0 && spare(.shutSideways, .trackpad) == 0 && spare(.book.own, .trackpad) == 0)
+        // A tall desktop leaves nothing.
+        #expect(spare(.shutDuo, .trackpad, content: PixelSize(width: 1000, height: 1600)) == 0)
+        #expect(spare(.shutDuo, .trackpad, content: .zero) == 0)
+        #expect(spare(.shutDuo, .trackpad, off: true) == 0)
+        // A low one leaves more than there is below the camera.
+        let (layout, screen, viewport) = tall(.shutDuo, .trackpad, content: PixelSize(width: 5000, height: 300))
+        #expect(layout.panel.map { $0.minY - layout.spareHeight(under: viewport, on: screen) >= 174 } == true)
+    }
+
+    /// A pinch takes the top of the panel along without a jump, and no part of the desktop goes under it.
+    @Test(arguments: [Device.shutDuo, .openDuo.own], [DisplayEdge.left, .top])
+    fileprivate func thePanelGivesWayToAZoomedDesktop(device: Device, toolbar: DisplayEdge) throws {
+        let (layout, screen, start) = tall(device, .trackpad, toolbar: toolbar), panel = try #require(layout.panel)
+        var viewport = start, last = layout.spareHeight(under: start, on: screen)
+        let first = last
+        for _ in 0..<80 {
+            viewport.zoom(by: 1.02, around: viewport.availableRect.center)
+            let spare = layout.spareHeight(under: viewport, on: screen)
+            #expect(spare <= last && last - spare < 12)
+            #expect(spare == 0 || panel.minY - spare >= viewport.contentFrame.maxY + 7.99)
+            last = spare
+        }
+        #expect(last == 0)
+        // All the way to either end of it.
+        for dy in [-3000.0, 3000] {
+            viewport.pan(by: ViewVector(dx: 0, dy: dy))
+            #expect(layout.spareHeight(under: viewport, on: screen) == 0)
+        }
+        viewport.zoom(by: 0.1, around: viewport.availableRect.center)
+        #expect(abs(viewport.scale - start.scale) < 0.0001)
+        #expect(abs(layout.spareHeight(under: viewport, on: screen) - first) < 0.01)
+        viewport.setMode(.fit)
+        #expect(layout.spareHeight(under: viewport, on: screen) == first)
     }
 
     // MARK: The panel's width
@@ -920,13 +1140,14 @@ private extension CGRect {
                     let before = layout(device, panel, at: position, collapsed: collapsed)
                     let handle = before.edge.isVertical ? CGPoint(x: before.bar.midX, y: before.bar.maxY - 20) : CGPoint(x: before.bar.maxX - 20, y: before.bar.midY)
                     func landing(_ x: CGFloat, _ y: CGFloat) -> ControlStripPosition? {
-                        before.landing(at: CGPoint(x: handle.x + x, y: handle.y + y), travel: CGSize(width: x, height: y), on: device.screen) {
+                        before.landing(at: CGPoint(x: handle.x + x, y: handle.y + y), travel: CGSize(width: x, height: y), lit: before.edge) {
                             layout(device, panel, at: $0, collapsed: collapsed)
-                        }.position
+                        }?.position
                     }
                     for (x, y) in [(0, 0), (9, 0), (-9, -8), (0, 16), (-16, 16), (0, -23)] as [(CGFloat, CGFloat)] { #expect(landing(x, y) == nil) }
                     // A real move is one still.
-                    let middle = CGPoint(x: before.bounds.midX - handle.x, y: before.bounds.minY + 10 - handle.y)
+                    let top = layout(device, panel, at: .init(edge: .top), collapsed: collapsed).slot
+                    let middle = CGPoint(x: top.midX - handle.x, y: top.minY + 10 - handle.y)
                     if hypot(middle.x, middle.y) > 100 { #expect(landing(middle.x, middle.y)?.edge == .top) }
                 }
             }
@@ -953,74 +1174,379 @@ private extension CGRect {
         }
     }
 
-    @Test(arguments: Device.all)
-    fileprivate func aFingerNearAnEdgeChoosesIt(_ device: Device) {
-        let bounds = layout(device).bounds, middle = CGPoint(x: bounds.midX, y: bounds.midY)
-        let points: [(CGPoint, DisplayEdge)] = [
-            (CGPoint(x: bounds.minX + 20, y: middle.y), .left), (CGPoint(x: bounds.maxX - 20, y: middle.y), .right),
-            (CGPoint(x: middle.x, y: bounds.minY + 10), .top), (CGPoint(x: middle.x, y: bounds.maxY - 10), .bottom),
-        ]
-        for (point, edge) in points {
-            let target = SessionLayout.target(of: point, on: device.screen, in: bounds)
-            #expect(target.edge == edge && target.nearness > 0.9, "\(edge)")
+    /// A drag of a toolbar.
+    private struct Dragged {
+        let from: SessionLayout
+        let arrange: (ControlStripPosition) -> SessionLayout
+        private(set) var landing: SessionLayout.Landing?
+        let handle: CGPoint
+
+        init(from: SessionLayout, isLeftToRight: Bool, arrange: @escaping (ControlStripPosition) -> SessionLayout) {
+            (self.from, self.arrange) = (from, arrange)
+            handle = from.edge.isVertical ? CGPoint(x: from.bar.midX, y: from.bar.maxY - 20)
+                : CGPoint(x: isLeftToRight ? from.bar.maxX - 20 : from.bar.minX + 20, y: from.bar.midY)
+            landing = .init(layout: from, position: nil)
         }
-        // It grows as the finger comes near and is a pill away from the edges.
-        var last: CGFloat = 0
-        for x in stride(from: bounds.maxX - 200, through: bounds.maxX, by: 5) {
-            let target = SessionLayout.target(of: CGPoint(x: x, y: middle.y), on: device.screen, in: bounds)
-            if target.edge == .right {
-                #expect(target.nearness >= last && target.nearness <= 1)
-                last = target.nearness
+
+        func travel(to point: CGPoint) -> CGSize { CGSize(width: point.x - handle.x, height: point.y - handle.y) }
+        mutating func move(to point: CGPoint) { landing = from.landing(at: point, travel: travel(to: point), lit: landing?.edge, arrange: arrange) }
+        func moved(to point: CGPoint) -> Dragged {
+            var drag = self
+            drag.move(to: point)
+            return drag
+        }
+
+        /// Where it would land at each edge that can have it, and how far away that is.
+        func places(with point: CGPoint) -> [DisplayEdge: (slot: CGRect, distance: CGFloat)] {
+            Dictionary(uniqueKeysWithValues: DisplayEdge.allCases.compactMap { edge in
+                let place = arrange(from.position(at: edge, point: point, travel: travel(to: point), arrange: arrange)), slot = place.slot
+                let distance = hypot(max(slot.minX - point.x, 0, point.x - slot.maxX), max(slot.minY - point.y, 0, point.y - slot.maxY))
+                return place.edge == edge ? (edge, (slot, distance)) : nil
+            })
+        }
+    }
+
+    private func drag(_ device: Device, _ panel: SessionLayout.Panel?, at position: ControlStripPosition?, collapsed: Bool = false, apps: Bool = false) -> Dragged {
+        Dragged(from: layout(device, panel, at: position, collapsed: collapsed, apps: apps), isLeftToRight: device.screen.isLeftToRight) {
+            layout(device, panel, at: $0, collapsed: collapsed, apps: apps)
+        }
+    }
+
+    private static let draggedOn: [Device] = (Device.all + Device.large.flatMap { [$0.own, $0.own(.keyboardAndTrackpad), $0.own(.keyboard, hasRow: true)] })
+        .flatMap { [$0, $0.fromRightToLeft] }
+    private static let draggedFrom: [(ControlStripPosition?, Bool)] = [(nil, false), (nil, true), (.init(edge: .left), false), (.init(edge: .top), true)]
+
+    /// Wherever the toolbar comes from and whatever is open, and it lands there.
+    @Test(arguments: draggedOn)
+    fileprivate func aFingerOnALandingPlaceLightsItsOutline(_ device: Device) {
+        for panel in panels {
+            for (position, collapsed) in Self.draggedFrom {
+                let drag = drag(device, panel, at: position, collapsed: collapsed, apps: panel == .page)
+                for edge in DisplayEdge.allCases {
+                    let place = drag.arrange(.init(edge: edge))
+                    guard place.edge == edge else { continue }
+                    for along in [0.3, 0.5, 0.7] {
+                        let slot = place.slot, point = edge.isVertical ? CGPoint(x: slot.midX, y: slot.minY + slot.height * along) : CGPoint(x: slot.minX + slot.width * along, y: slot.midY)
+                        let travel = drag.travel(to: point), others = drag.places(with: point).filter { $0.key != edge && $0.value.distance < SessionLayout.lead }
+                        guard hypot(travel.width, travel.height) >= SessionLayout.leastTravel, others.isEmpty else { continue }
+                        let landing = drag.moved(to: point).landing
+                        #expect(landing?.edge == edge, "\(String(describing: panel)) \(String(describing: position)) \(edge) \(along)")
+                        if let landed = landing?.position.map(drag.arrange) { #expect(landed.edge == edge && landed.slot.insetBy(dx: -1, dy: -1).contains(point)) }
+                    }
+                }
             }
         }
-        #expect(last == 1)
     }
 
-    /// It changes its shape as seldom as possible, and never from a row to a column at once.
-    @Test func aDraggedToolbarIsAPillUntilItIsNearAnotherEdge() {
-        var drag = ToolbarDrag(from: .bottom, at: CGPoint(x: 600, y: 900))
-        // Still near the edge it comes from.
-        #expect(!drag.follow(CGPoint(x: 590, y: 890), to: (.bottom, 1), at: 0) && !drag.isGrown)
-        #expect(drag.start == CGPoint(x: 600, y: 900) && drag.travel == CGSize(width: -10, height: -10))
-        #expect(!drag.follow(CGPoint(x: 400, y: 600), to: (.bottom, 0), at: 0.1) && !drag.isGrown)
-        #expect(!drag.follow(CGPoint(x: 100, y: 500), to: (.left, 0.3), at: 0.2) && !drag.isGrown)
-        #expect(drag.follow(CGPoint(x: 60, y: 480), to: (.left, 0.7), at: 0.3) && drag.isGrown && drag.travel == .zero)
-        // Not back and forth on the line between the two.
-        #expect(!drag.follow(CGPoint(x: 80, y: 480), to: (.left, 0.25), at: 0.4) && drag.isGrown)
-        // In a corner.
-        #expect(drag.follow(CGPoint(x: 60, y: 60), to: (.top, 0.9), at: 0.5) && !drag.isGrown && drag.start == CGPoint(x: 60, y: 60))
-        #expect(!drag.follow(CGPoint(x: 62, y: 60), to: (.top, 0.9), at: 0.6) && !drag.isGrown)
-        #expect(drag.follow(CGPoint(x: 90, y: 60), to: (.top, 0.9), at: 0.8) && drag.isGrown && drag.edge == .top)
-        #expect(drag.follow(CGPoint(x: 300, y: 300), to: (.top, 0), at: 0.9) && !drag.isGrown && drag.start == CGPoint(x: 300, y: 300))
-        // And back to where it was.
-        #expect(!drag.follow(CGPoint(x: 600, y: 900), to: (.bottom, 1), at: 1) && !drag.isGrown)
-        #expect(drag.follow(CGPoint(x: 600, y: 901), to: (.bottom, 1), at: 1.1) && drag.isGrown)
-    }
-
-    /// Half way from a row to a column it was a blob as wide as it was high.
-    @Test func itIsNeverThickerThanAToolbar() {
-        let row = CGRect(x: 12, y: 60, width: 645, height: SessionLayout.thickness), column = CGRect(x: 605, y: 90, width: SessionLayout.thickness, height: 760)
-        #expect(ToolbarDrag.capsule(in: row) == row && ToolbarDrag.capsule(in: column) == column)
-        // From right to left a row has its handle at the other end.
-        let half = CGRect(x: 308, y: 75, width: 348, height: 406)
-        #expect(ToolbarDrag.capsule(in: half).maxX == half.maxX && ToolbarDrag.capsule(in: half, isLeftToRight: false).minX == half.minX)
-        var last = row
-        for step in 0...100 {
-            let part = CGFloat(step) / 100
-            func mix(_ from: CGFloat, _ to: CGFloat) -> CGFloat { from + (to - from) * part }
-            let shown = ToolbarDrag.capsule(in: CGRect(x: mix(row.minX, column.minX), y: mix(row.minY, column.minY), width: mix(row.width, column.width), height: mix(row.height, column.height)))
-            #expect(abs(min(shown.width, shown.height) - SessionLayout.thickness) < 0.01)
-            // The handle's end goes from one place to the other without a jump.
-            #expect(abs(shown.maxX - last.maxX) < 12 && abs(shown.maxY - last.maxY) < 12)
-            #expect(abs(shown.width - last.width) < 20 && abs(shown.height - last.height) < 20)
-            last = shown
+    /// Nothing is lit in open space, and never more than the nearest.
+    @Test(arguments: draggedOn)
+    fileprivate func anOutlineLightsNearItsPlaceAndOnlyThere(_ device: Device) {
+        for panel in panels {
+            for (position, collapsed) in Self.draggedFrom {
+                let drag = drag(device, panel, at: position, collapsed: collapsed)
+                for (x, y) in (0...8).flatMap({ x in (0...10).map { (CGFloat(x) / 8, CGFloat($0) / 10) } }) {
+                    let point = CGPoint(x: device.screen.size.width * x, y: device.screen.size.height * y), travel = drag.travel(to: point)
+                    guard hypot(travel.width, travel.height) >= SessionLayout.leastTravel else { continue }
+                    let places = drag.places(with: point), nearest = places.values.map(\.distance).min() ?? .infinity
+                    let place: Comment = "\(String(describing: panel)) \(String(describing: position)) \(point)"
+                    if let landing = drag.moved(to: point).landing {
+                        let distance = places[landing.edge]?.distance ?? .infinity
+                        #expect(distance < 96 && distance <= nearest + 20 && (distance < 76 || landing.edge == drag.from.edge), place)
+                        #expect(landing.position.map(drag.arrange) == landing.layout, place)
+                    } else {
+                        #expect(nearest >= 76, place)
+                    }
+                }
+            }
         }
     }
 
-    @Test func withReduceMotionItStaysAPill() {
-        var drag = ToolbarDrag(from: .bottom, at: .zero)
-        _ = drag.follow(CGPoint(x: 5, y: 5), to: (.top, 0), at: 0, mayGrow: false)
-        #expect(!drag.follow(CGPoint(x: 5, y: 0), to: (.top, 1), at: 1, mayGrow: false) && !drag.isGrown)
+    /// In the corners, where two places are close together or on top of each other.
+    @Test(arguments: draggedOn)
+    fileprivate func betweenCloseLandingPlacesItIsTheNearestOrTheLitOne(_ device: Device) {
+        let order = [DisplayEdge.bottom, .right, .left, .top]
+        var checked = 0
+        for panel in panels {
+            for (position, collapsed) in Self.draggedFrom {
+                let drag = drag(device, panel, at: position, collapsed: collapsed)
+                for edge in order {
+                    let slot = drag.arrange(.init(edge: edge)).slot
+                    for (x, y) in [(0, 0), (1, 0), (0, 1), (1, 1), (0.08, 0.5), (0.92, 0.5), (0.5, 0.04), (0.5, 0.96)] as [(CGFloat, CGFloat)] {
+                        let point = CGPoint(x: slot.minX + slot.width * x, y: slot.minY + slot.height * y), travel = drag.travel(to: point), places = drag.places(with: point)
+                        guard hypot(travel.width, travel.height) >= SessionLayout.leastTravel, places.count(where: { $0.value.distance < 76 }) > 1 else { continue }
+                        checked += 1
+                        let place: Comment = "\(String(describing: panel)) \(String(describing: position)) \(edge) \(point)"
+                        let least = places.values.map(\.distance).min() ?? 0, nearest = order.first { places[$0]?.distance == least }
+                        #expect(drag.from.landing(at: point, travel: travel, lit: nil, arrange: drag.arrange)?.edge == nearest, place)
+                        for (lit, near) in places {
+                            let landing = drag.from.landing(at: point, travel: travel, lit: lit, arrange: drag.arrange)
+                            if near.distance - 20 < least { #expect(landing?.edge == lit, place) }
+                            if near.distance - 20 > least { #expect(landing?.edge == nearest, place) }
+                        }
+                    }
+                }
+            }
+        }
+        #expect(checked > 100)
+    }
+
+    /// Beside the trackpad of a shut Duo, where no other landing place is near.
+    @Test func anOutlineLightsWithin76PointsAndStaysUntil96() {
+        let drag = drag(.shutDuo, .trackpad, at: .init(edge: .top)), slot = layout(.shutDuo, .trackpad, at: .init(edge: .right)).slot
+        func lights(at distance: CGFloat, lit: DisplayEdge?) -> DisplayEdge? {
+            let point = CGPoint(x: slot.minX - distance, y: 560)
+            #expect(drag.places(with: point).allSatisfy { $0.key == .right || $0.value.distance > 130 })
+            return drag.from.landing(at: point, travel: drag.travel(to: point), lit: lit, arrange: drag.arrange)?.edge
+        }
+        #expect(lights(at: 75.9, lit: nil) == .right && lights(at: 76.1, lit: nil) == nil)
+        #expect(lights(at: 95.9, lit: .right) == .right && lights(at: 96.1, lit: .right) == nil)
+    }
+
+    @Test func aShortSlipCannotLightADisplacedSlot() {
+        let closed = layout(.phone, at: .init(edge: .bottom))
+        let open = layout(.phone, .trackpad, at: .init(edge: .bottom))
+        let point = CGPoint(x: closed.bar.maxX - 23, y: closed.bar.midY - 10), travel = CGSize(width: 0, height: -10)
+        let slip = closed.landing(at: point, travel: travel, lit: .bottom) { layout(.phone, at: $0) }
+        #expect(slip?.edge == .bottom && slip?.position == nil)
+        #expect(open.landing(at: point, travel: travel, lit: slip?.edge) { layout(.phone, .trackpad, at: $0) } == nil)
+    }
+
+    @Test func switchingPanelsChangesTheSideBeforeTheFirstKeyboardReport() throws {
+        let top = ControlStripPosition(edge: .top), point = CGPoint(x: 34, y: 780)
+        let pad = layout(.phone, .trackpad, at: top), keyboard = layout(.phone, .keyboard, at: top)
+        #expect(pad == keyboard && Device.phone.screen.risen == nil)
+        let travel = CGSize(width: point.x - pad.bar.maxX + 23, height: point.y - pad.bar.midY)
+        let first = try #require(pad.landing(at: point, travel: travel, lit: .top) { layout(.phone, .trackpad, at: $0) })
+        #expect(first.edge == .left)
+        let next = keyboard.landing(at: point, travel: travel, lit: first.edge) { layout(.phone, .keyboard, at: $0) }
+        #expect(next == nil)
+        #expect(layout(.phone, .keyboard, at: next?.position ?? top).bar == pad.bar)
+    }
+
+    /// The finger is still while the trackpad or a keyboard opens: the same point, asked again.
+    @Test func aPanelThatOpensTakesThePlaceFromUnderTheFinger() throws {
+        let closed = layout(.phone, at: .init(edge: .top)), open = layout(.phone, .trackpad, at: .init(edge: .top)), slot = layout(.phone, at: .init(edge: .bottom)).slot
+        let point = CGPoint(x: slot.midX, y: slot.midY), travel = CGSize(width: 0, height: 600)
+        #expect(closed.landing(at: point, travel: travel, lit: nil) { layout(.phone, at: $0) }?.edge == .bottom)
+        #expect(open.landing(at: point, travel: travel, lit: .bottom) { layout(.phone, .trackpad, at: $0) } == nil)
+        // There is no room beside a keyboard that is high enough.
+        func duo(_ panel: SessionLayout.Panel?, _ position: ControlStripPosition, height: CGFloat) -> SessionLayout {
+            SessionLayout(Self.titled(keyboard: height, risen: height), panel: panel, position: position, contents: mac)
+        }
+        let height = try #require((250..<450).map { CGFloat($0) }.first { duo(.keyboard, .init(edge: .right), height: $0).edge == .bottom })
+        let side = duo(nil, .init(edge: .right), height: height).slot, beside = CGPoint(x: side.midX, y: side.midY)
+        #expect(duo(nil, .init(edge: .top), height: height).landing(at: beside, travel: travel, lit: nil) { duo(nil, $0, height: height) }?.edge == .right)
+        #expect(duo(.keyboard, .init(edge: .top), height: height).landing(at: beside, travel: travel, lit: .right) { duo(.keyboard, $0, height: height) }?.edge != .right)
+    }
+
+    /// The bottom one is in the middle of the screen then, and a side is nearer than the bottom of the screen.
+    @Test(arguments: [nil, ControlStripPosition(edge: .left), .init(edge: .top)])
+    func aboveAnOpenTrackpadItIsTheBottom(_ position: ControlStripPosition?) {
+        for device in [Device.shutDuo, .phone, .openDuo] {
+            let drag = drag(device, .trackpad, at: position), slot = layout(device, .trackpad, at: .init(edge: .bottom)).slot
+            #expect(slot.maxY < device.screen.size.height - 200)
+            #expect(drag.moved(to: CGPoint(x: slot.midX, y: slot.midY)).landing?.edge == .bottom, "\(device.name)")
+            #expect(drag.moved(to: CGPoint(x: slot.midX, y: slot.maxY + 110)).landing == nil, "\(device.name)")
+        }
+        #expect(drag(.shutDuo, .trackpad, at: position).moved(to: CGPoint(x: 226, y: 530)).landing == nil)
+    }
+
+    /// A finger is never quite still.
+    @Test func atTheBorderAnOutlineStaysAsItIs() {
+        func edges(_ points: [CGPoint]) -> [DisplayEdge?] {
+            var drag = drag(.phone, nil, at: .init(edge: .bottom)), edges: [DisplayEdge?] = []
+            for point in points {
+                for shake in [CGFloat(0), -8, 8, 0] {
+                    drag.move(to: CGPoint(x: point.x + shake, y: point.y))
+                    if edges.last.map({ $0 == drag.landing?.edge }) != true { edges.append(drag.landing?.edge) }
+                }
+            }
+            return edges
+        }
+        // Across the middle of the screen, and along the top from the left outline to the top one.
+        #expect(edges(stride(from: 30, through: 372, by: 1).map { CGPoint(x: $0, y: 440) }) == [.left, nil, .right])
+        #expect(edges(stride(from: 30, through: 372, by: 1).map { CGPoint(x: $0, y: 230) }) == [.left, .top, .right])
+    }
+
+    @Test func aDraggedToolbarGoesWithTheFinger() {
+        var drag = ToolbarDrag(at: CGPoint(x: 600, y: 900))
+        drag.follow(CGPoint(x: 590, y: 890))
+        #expect(drag.start == CGPoint(x: 600, y: 900) && drag.travel == CGSize(width: -10, height: -10))
+        drag.follow(CGPoint(x: 10, y: 400))
+        #expect(drag.start == CGPoint(x: 600, y: 900) && drag.travel == CGSize(width: -590, height: -500) && drag.point == CGPoint(x: 10, y: 400))
+    }
+
+    @Test func aDragCountsFromTheGripEvenWhenAPanelOpens() throws {
+        let pad = try #require(Device.all.first { $0.name == "iPad 13-inch" })
+        let origin = ControlStripPosition(edge: .top), top = layout(pad, at: origin)
+        let grip = ToolbarShape(of: top.bar, edge: .top).handle
+        var drag = ToolbarDrag(at: grip)
+        func along(_ distance: CGFloat) -> CGPoint { CGPoint(x: grip.x + distance, y: grip.y) }
+        func landing(_ drag: ToolbarDrag, _ panel: SessionLayout.Panel? = nil) -> SessionLayout.Landing? {
+            layout(pad, panel, at: origin).landing(at: drag.point, travel: drag.travel, lit: .top) { layout(pad, panel, at: $0) }
+        }
+        drag.follow(along(6))
+        #expect(!drag.hasMoved(beyond: 6))
+        drag.follow(along(8))
+        let first = try #require(landing(drag))
+        #expect(drag.hasMoved(beyond: 6) && first.edge == .top && first.position == nil)
+        drag.follow(along(25))
+        let moved = try #require(landing(drag))
+        #expect(moved.edge == .top && abs(moved.layout.slot.minX - top.slot.minX - 25) < 0.01)
+        drag.follow(drag.point)
+        #expect(landing(drag, .trackpad)?.position == moved.position)
+        drag.follow(along(23))
+        let back = try #require(landing(drag, .trackpad))
+        #expect(back.edge == .top && back.position == nil)
+
+        var direct = ToolbarDrag(at: grip)
+        direct.follow(along(24))
+        #expect(landing(direct)?.position != nil)
+    }
+
+    @Test func aStillFingerJustInsideTheOutlineStaysInside() {
+        let bottom = layout(.phone, at: .init(edge: .bottom)), top = layout(.phone, at: .init(edge: .top))
+        let point = CGPoint(x: top.slot.midX, y: (top.slot.maxY + SessionLayout.nearness).nextDown)
+        var drag = ToolbarDrag(at: ToolbarShape(of: bottom.bar, edge: .bottom).handle)
+        drag.follow(point)
+        #expect(drag.point == point)
+        let outline = bottom.landing(at: drag.point, travel: drag.travel, lit: nil) { layout(.phone, at: $0) }
+        #expect(outline?.edge == .top)
+    }
+
+    private static let row = CGRect(x: 12, y: 60, width: 645, height: SessionLayout.thickness)
+    private static let column = CGRect(x: 605, y: 90, width: SessionLayout.thickness, height: 760)
+
+    /// A corner of the toolbar as it is laid out, turned to where it is seen.
+    private func turned(_ point: CGPoint, with shape: ToolbarShape, isUpright: Bool) -> CGPoint {
+        let angle = shape.turn(from: isUpright) * .pi / 180, (x, y) = (point.x - shape.handle.x, point.y - shape.handle.y)
+        return CGPoint(x: shape.handle.x + x * cos(angle) - y * sin(angle), y: shape.handle.y + x * sin(angle) + y * cos(angle))
+    }
+
+    @Test func thePillAndTheBarNeverShareTheMoreButton() {
+        for kept in [ToolbarButton.more, .nothing, .panels] {
+            for transfer in [true, false] where kept != .more || !transfer {
+                let contents = ToolbarContents(keptButton: kept, isTransferring: transfer)
+                let more = CGFloat(46)..<CGFloat(90)
+                for length in [contents.pillLength, 138, 182, 200, 369, 182, contents.pillLength] {
+                    let visible = contents.revealedButtons(length: length, beneathPill: true)
+                    if transfer || kept == .more {
+                        #expect(!visible.overlaps(more))
+                    } else if length >= 138 {
+                        #expect(visible.overlaps(more))
+                    }
+                    if kept == .panels { #expect(visible.upperBound <= length - 48) }
+                    if length >= 182 { #expect(visible.contains(110)) }
+                }
+                #expect(contents.revealedButtons(length: 370, beneathPill: false).overlaps(more))
+            }
+        }
+    }
+
+    @Test(arguments: [true, false]) func theEmptyPillKeepsItsEdgeAfterATransfer(_ isLeftToRight: Bool) {
+        let device = isLeftToRight ? Device.phone : Device.phone.fromRightToLeft
+        for edge in DisplayEdge.allCases {
+            var previous: CGPoint?
+            for active in [true, false] {
+                let contents = ToolbarContents(keptButton: .nothing, isTransferring: active)
+                let place = layout(device, at: .init(edge: edge), collapsed: true, contents: contents)
+                let shape = ToolbarShape(of: place.bar, edge: place.edge, isLeftToRight: isLeftToRight)
+                #expect(place.edge == edge)
+                #expect(shape.turn(from: edge.isVertical) == 0)
+                #expect(shape.length == contents.pillLength)
+                #expect(shape.frame(isUpright: edge.isVertical, length: shape.length) == place.bar)
+                let bar = place.bar
+                let handle = edge.isVertical ? CGRect(x: bar.minX, y: bar.maxY - 46, width: 52, height: 46)
+                    : CGRect(x: isLeftToRight ? bar.maxX - 46 : bar.minX, y: bar.minY, width: 46, height: 52)
+                #expect(shape.handleFrame == handle)
+                if let previous { #expect(shape.handle == previous) }
+                previous = shape.handle
+            }
+        }
+    }
+
+    @Test(arguments: [true, false]) func theHandleTurnsWithItsTouchTarget(_ isLeftToRight: Bool) {
+        var shape = ToolbarShape(handle: CGPoint(x: 200, y: 300), length: 94, isUpright: false, isLeftToRight: isLeftToRight)
+        for angle in [CGFloat(0), 30, 45, 90, 45, 30, 0] {
+            shape.angle = angle
+            for upright in [true, false] {
+                let inside = turned(CGPoint(x: 221, y: 321), with: shape, isUpright: upright)
+                #expect(shape.containsHandle(inside))
+            }
+            if angle == 45 {
+                let sign: CGFloat = isLeftToRight ? 1 : -1
+                #expect(!shape.containsHandle(CGPoint(x: 200 - sign * 22, y: 278)))
+                #expect(shape.containsHandle(CGPoint(x: 200 - sign * 28, y: 300)))
+                #expect(shape.containsHandle(CGPoint(x: 200, y: 274)))
+            }
+        }
+    }
+
+    @Test(arguments: [true, false]) func atRestTheShapeIsTheToolbar(_ isLeftToRight: Bool) {
+        for frame in [Self.row, Self.column] {
+            let shape = ToolbarShape(of: frame, edge: frame == Self.column ? .right : .bottom, isLeftToRight: isLeftToRight), isUpright = frame == Self.column
+            #expect(shape.frame(isUpright: isUpright, length: shape.shownLength(shortest: 98)) == frame && shape.turn(from: isUpright) == 0)
+            let end = shape.handleFrame
+            #expect(isUpright ? end == CGRect(x: 605, y: 850 - ToolbarShape.handleLength, width: 52, height: ToolbarShape.handleLength)
+                : end == CGRect(x: isLeftToRight ? 657 - ToolbarShape.handleLength : 12, y: 60, width: ToolbarShape.handleLength, height: 52))
+        }
+    }
+
+    /// Laid out one way or the other, it is seen in the same place at every angle, so nothing jumps as a turn begins or is turned back.
+    @Test(arguments: [true, false]) func itTurnsAboutTheHandle(_ isLeftToRight: Bool) {
+        var shape = ToolbarShape(handle: CGPoint(x: 200, y: 300), length: 98, isUpright: false, isLeftToRight: isLeftToRight), last: CGPoint?
+        for angle in stride(from: CGFloat(0), through: 90, by: 3) {
+            shape.angle = angle
+            let flat = shape.frame(isUpright: false, length: 98), upright = shape.frame(isUpright: true, length: 98)
+            let far = turned(CGPoint(x: isLeftToRight ? flat.minX : flat.maxX, y: flat.midY), with: shape, isUpright: false)
+            let same = turned(CGPoint(x: upright.midX, y: upright.minY), with: shape, isUpright: true)
+            #expect(hypot(far.x - same.x, far.y - same.y) < 0.01)
+            #expect(shape.shownLength(shortest: 98) == 98 && shape.containsHandle(shape.handle))
+            // Up and over, never through the finger and down.
+            #expect(far.y <= 300.01 && (isLeftToRight ? far.x <= 200.01 : far.x >= 199.99))
+            if let last { #expect(hypot(far.x - last.x, far.y - last.y) < 5) }
+            last = far
+        }
+    }
+
+    @Test(arguments: [true, false]) func theButtonsStayUprightAsTheToolbarTurnsBack(_ isLeftToRight: Bool) {
+        var shape = ToolbarShape(of: Self.row, edge: .bottom, isLeftToRight: isLeftToRight)
+        for angle in [CGFloat(90), 60, 30, 45, 15, 0] {
+            shape.angle = angle
+            for vertical in [true, false] {
+                let turn = shape.turn(from: vertical)
+                let glyph = shape.buttonTurn(from: vertical)
+                #expect(turn + (isLeftToRight ? glyph : -glyph) == 0)
+            }
+        }
+    }
+
+    @Test func theKeyboardRemovesTheLeftOutlineWithoutChoosingTheBottom() throws {
+        let device = Device("iPhone on its side with title", 874, 402, safe: ViewInsets(top: 78, left: 62, bottom: 20, right: 62), keyboard: 180)
+        let origin = ControlStripPosition(edge: .top)
+        let closed = layout(device, at: origin), open = layout(device, .keyboard, at: origin)
+        let point = CGPoint(x: closed.bar.minX + 22, y: device.screen.size.height - 104)
+        let travel = CGSize(width: point.x - closed.bar.maxX + 23, height: point.y - closed.bar.midY)
+        #expect(layout(device, at: .init(edge: .bottom)).slot.minY - point.y > SessionLayout.lead)
+        #expect(point.y - layout(device, .keyboard, at: .init(edge: .bottom)).slot.maxY > SessionLayout.nearness)
+        let left = try #require(closed.landing(at: point, travel: travel, lit: .top) { layout(device, at: $0) })
+        #expect(left.edge == .left && left.layout.slot.contains(point))
+        let cleared = open.landing(at: point, travel: travel, lit: left.edge) { layout(device, .keyboard, at: $0) }
+        #expect(cleared == nil)
+        let restored = closed.landing(at: point, travel: travel, lit: cleared?.edge) { layout(device, at: $0) }
+        #expect(restored?.position == left.position)
+    }
+
+    @Test func aLongToolbarGoesInToTheHandleWhileItTurns() {
+        var shape = ToolbarShape(of: Self.column, edge: .right), last: CGFloat = 760
+        for angle in stride(from: CGFloat(90), through: 45, by: -3) {
+            shape.angle = angle
+            #expect(shape.shownLength(shortest: 98) <= last)
+            last = shape.shownLength(shortest: 98)
+        }
+        #expect(abs(last - 98) < 0.01)
+        shape.angle = 0
+        #expect(shape.shownLength(shortest: 98) == 760)
     }
 
     /// The button that opened the keyboard is still under the finger.
@@ -1176,5 +1702,186 @@ private extension CGRect {
         #expect(wait == CoveredArea.shrinkage && area.regions == clock)
         area.settle()
         #expect(area.regions == camera && area.least == camera)
+    }
+}
+
+@Suite struct DuoClearanceTests {
+    @Test(arguments: [82.0, 174.0])
+    func aBottomToolbarLeavesRoomForTheHandleBelowTheClock(end: Double) throws {
+        var screen = Device.shutDuo.screen
+        screen.hasTallPanels = true
+        screen.column?.free = end..<666
+        for height: Double? in [nil, 50, 1500] {
+            screen.bottomPanel = .init(content: .spaces, height: height)
+            let page = SessionLayout(screen, panel: .page, position: .init(edge: .bottom), contents: mac, hasAppRow: true)
+            let frame = try #require(page.panel)
+            let range = try #require(page.panelHeights)
+            #expect(range.contains(screen.size.height - frame.minY))
+            #expect(page.slot.minY >= end && frame.minY > page.slot.maxY)
+            #expect(page.desktop.minY >= screen.safe.top && page.desktop.height >= 120)
+            #expect(page.desktop.maxX <= 382 || page.desktop.minY >= end)
+            #expect(!page.desktop.covers(page.slot))
+        }
+    }
+
+    @Test(arguments: [DisplayEdge.left, .right])
+    func theHandleKeepsThePlainTrackpadAtLeastAsTall(edge: DisplayEdge) throws {
+        var screen = Device.shutDuo.screen
+        screen.hasTallPanels = true
+        screen.padContent = .trackpad
+        let place = ControlStripPosition(edge: edge)
+        let before = SessionLayout(screen, panel: .trackpad, position: place, contents: mac)
+        screen.bottomPanel = .init(content: .trackpad, height: nil)
+        let after = SessionLayout(screen, panel: .trackpad, position: place, contents: mac)
+        let old = try #require(before.panel).height - 16
+        let new = try #require(after.panel).height - 16 - SessionLayout.heightHandleInset
+        #expect(before.edge == edge && after.edge == edge)
+        #expect(new >= old)
+        #expect(after.desktop.height >= 120 && !after.desktop.covers(after.slot))
+    }
+
+    @Test(arguments: [false, true])
+    func draggingTheBottomPanelProtectsTheDesktopAndTheApps(fullScreen: Bool) throws {
+        var screen = Device.shutDuo.screen
+        screen.hasTallPanels = true
+        screen.column?.free = 82..<666
+        screen.isFullScreen = fullScreen
+        if fullScreen { screen.safe.top = 0 }
+        for edge in [DisplayEdge.left, .right, .bottom, .top] {
+            for content in [SessionLayout.Screen.PadContent.spaces, .appNotice] {
+                for height: Double? in [nil, 50, 380, 1500] {
+                    screen.bottomPanel = .init(content: content, height: height)
+                    let place = ControlStripPosition(edge: edge)
+                    let page = SessionLayout(screen, panel: .page, position: place, contents: mac, hasAppRow: content == .spaces)
+                    let pad = SessionLayout(screen, panel: .trackpad, position: place, contents: mac, hasAppRow: content == .spaces)
+                    #expect(page.panel == pad.panel)
+                    let frame = try #require(page.panel)
+                    let heights = try #require(page.panelHeights)
+                    #expect(heights.contains(screen.size.height - frame.minY))
+                    #expect(!frame.covers(page.slot) && !frame.covers(page.desktop))
+                    #expect(page.desktop.height >= 120)
+                    if content == .spaces {
+                        let deck = frame.height - 16 - SessionLayout.heightHandleInset - SessionLayout.appRow
+                            - (edge.isVertical ? 0 : DeckLayout.bottomMargin(screen.safe.bottom))
+                        let cards = try #require(MacMapLayout.height(inDeckOf: deck))
+                        #expect(cards >= MacMapLayout.target)
+                        let usable = deck - cards - WorkspaceMapLayout.actionsHeight - 2 * WorkspaceMapLayout.rowSpacing
+                        #expect(usable >= (height == nil ? 128 : 64))
+                    }
+                }
+            }
+        }
+        for panel in [SessionLayout.Panel.keyboard, .more] {
+            #expect(SessionLayout(screen, panel: panel, contents: mac).panelHeights == nil)
+        }
+        screen.size = CGSize(width: 678, height: 466)
+        #expect(SessionLayout(screen, panel: .trackpad, contents: mac).panelHeights == nil)
+    }
+
+
+    @Test func theInlineAppsActionsLeaveAUsableTrackpad() throws {
+        let deck = DeckLayout(in: ViewSize(width: 366, height: 109), mapHeight: WorkspaceMapLayout.actionsHeight, inlineActions: true)
+        let pad = try #require(deck.trackpadRegions.first)
+        #expect(deck.keys.height == 44)
+        #expect(pad.y == 45 && pad.height == 64)
+        #expect(deck.keys.maxY < pad.y)
+        let short = DeckLayout(in: ViewSize(width: 366, height: 108), mapHeight: WorkspaceMapLayout.actionsHeight, inlineActions: true)
+        #expect(short.trackpadRegions.isEmpty)
+    }
+
+    @Test(arguments: [DisplayEdge.left, .right], [true, false])
+    func aClockOnlyTakesTheCornerItCovers(side: DisplayEdge, showsClock: Bool) throws {
+        for size in [CGSize(width: 951, height: 669), CGSize(width: 669, height: 951)] {
+            let right = side == .right
+            let safe = ViewInsets(top: showsClock ? 54 : 0, left: right ? 0 : 84, bottom: 34, right: right ? 84 : 0)
+            let clock = CGRect(x: right ? size.width - 75 : 9, y: 18, width: 66, height: 106)
+            let hinge: Range<CGFloat>? = size.width > size.height ? 455.5..<495.5 : nil
+            for fold in [nil, hinge] {
+                var screen = SessionLayout.Screen(size: size, safe: safe, isFullScreen: !showsClock, fold: fold, keyboard: 260, isLeftToRight: right)
+                screen.useInnerDisplay(occlusions: showsClock ? [clock] : [])
+                #expect(screen.column == nil && screen.safe.left == 0 && screen.safe.right == 0)
+                for edge in [DisplayEdge.left, .right, .bottom, .top] {
+                    let position = ControlStripPosition(edge: edge)
+                    let pane = SessionLayout.displayPanes(on: screen, position: position, contents: mac).size
+                    for kind in [SessionLayout.Panel.trackpad, .page, .more] {
+                        let layout = SessionLayout(screen, panel: kind, position: position, contents: mac, hasAppRow: true)
+                        let panel = try #require(layout.panel)
+                        #expect(!panel.covers(layout.slot) && !panel.covers(layout.desktop))
+                        for frame in [layout.desktop, layout.slot, panel] {
+                            #expect(frame.minY >= safe.top)
+                            if showsClock { #expect(!frame.covers(clock)) }
+                            if let fold { #expect(frame.maxX <= fold.lowerBound || frame.minX >= fold.upperBound) }
+                        }
+                        var changed = screen
+                        changed.aspect = layout.desktop.width / layout.desktop.height
+                        #expect(SessionLayout.displayPanes(on: changed, position: position, contents: mac).size == pane)
+                    }
+                    let alone = SessionLayout(screen, panel: nil, position: position, contents: mac)
+                    if !showsClock { #expect(alone.desktop.width == size.width - (edge.isVertical ? 68 : 0)) }
+                }
+            }
+        }
+    }
+
+    @Test func theOuterDisplayUsesTheWidthBelowTheCameraOnlyWhenItHelps() {
+        var screen = Device.shutDuo.screen
+        screen.column?.free = 83..<666
+        screen.hasTallPanels = true
+        screen.safe.top = 0
+        screen.isFullScreen = true
+        let left = ControlStripPosition(edge: .left)
+        let wide = SessionLayout(screen, panel: .page, position: left, contents: mac, hasAppRow: true)
+        #expect(wide.desktop.minY >= 83 && wide.desktop.maxX == screen.size.width)
+        #expect(wide.showsAppRow && !wide.slot.covers(wide.desktop))
+        screen.aspect = 0.7
+        let tall = SessionLayout(screen, panel: .trackpad, position: left, contents: mac)
+        #expect(tall.desktop.minY == 0 && tall.desktop.maxX == 382)
+    }
+
+    @Test func theUpperPaneInLaptopPoseKeepsItsTitleAndClock() {
+        var screen = SessionLayout.Screen(size: CGSize(width: 951, height: 320), safe: ViewInsets(top: 54, left: 84))
+        screen.useInnerDisplay(occlusions: [CGRect(x: 10, y: 16, width: 60, height: 90)])
+        #expect(screen.dockedInsets == ViewInsets(top: 54, left: 70))
+        screen.aspect = 5
+        #expect(screen.dockedInsets == ViewInsets(top: 106))
+        screen.useInnerDisplay(occlusions: [])
+        #expect(screen.dockedInsets == ViewInsets(top: 54))
+    }
+
+    @Test func thePadGetsShorterOnlyWhenTheDesktopCanGrow() throws {
+        var screen = Device.shutDuo.screen
+        screen.hasTallPanels = true
+        screen.safe.top = 0
+        screen.column?.free = 82..<666
+        let left = ControlStripPosition(edge: .left)
+        func make(_ collapsed: Bool = false) -> SessionLayout {
+            SessionLayout(screen, panel: screen.padContent == .spaces ? .page : .trackpad, position: left,
+                          collapsed: collapsed, contents: mac, hasAppRow: screen.padContent != .trackpad)
+        }
+        screen.padContent = .spaces
+        let wide = make()
+        #expect(wide.desktop.width == 398 && wide.panel?.height == wide.basePanelHeight)
+        let collapsed = make(true)
+        #expect(collapsed.desktop.width == 466 && !collapsed.desktop.covers(collapsed.bar))
+        #expect(try #require(collapsed.panel).height >= 16 + 50 + 72 + 56 + 64)
+        screen.column?.free = 174..<666
+        let titled = make()
+        #expect(titled.desktop.minY >= 174 && titled.panel?.height == 258)
+        screen.padContent = .trackpad
+        screen.aspect = 932.0 / 1752
+        let tall = make()
+        #expect(tall.desktop.height == 568 && tall.panel?.height == 80)
+        #expect(tall.desktop.maxX == 382 && tall.desktop.minY == 0)
+        #expect(tall.slot == wide.slot)
+    }
+
+    @Test func aMissingReportOrAWindowKeepsItsMargins() {
+        let safe = ViewInsets(top: 54, right: 84)
+        var screen = SessionLayout.Screen(size: CGSize(width: 951, height: 669), safe: safe)
+        screen.useInnerDisplay(occlusions: nil)
+        #expect(screen.safe == safe)
+        screen.isWindowed = true
+        screen.useInnerDisplay(occlusions: [])
+        #expect(screen.safe == safe)
     }
 }

@@ -3,8 +3,8 @@
 
 import XCTest
 
-/// The Apps and Workspaces pages above a trackpad as short as an iPhone's keyboard: what they have at a glance, and the
-/// whole Apps page behind Full View.
+/// The Apps and Workspaces pages above a trackpad as short as an iPhone's keyboard: what they have at a glance, and every
+/// workspace behind Full View where even those don't fit.
 final class CompactPagesTests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
@@ -24,21 +24,10 @@ final class CompactPagesTests: XCTestCase {
         }
         app.buttons["more-menu"].waitToExist(30).waitForFrame("at rest") { !$0.isEmpty }
         app.press(.desktop)
-        let button = app.buttons["full-page"].waitToExist()
-        XCTAssertTrue(button.wait(for: \.isHittable, toEqual: true, timeout: 5))
-        XCTAssertGreaterThanOrEqual(min(button.frame.width, button.frame.height), 43.9)
+        XCTAssertTrue(app.buttons["mac-apps-spotlight"].waitToExist().wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertFalse(app.buttons["full-page"].exists)
         XCTAssertGreaterThanOrEqual(app.element("deck-trackpad").frame.height, 63.9)
         return app
-    }
-
-    @MainActor
-    private func still(_ app: XCUIApplication) -> [CGRect] { ["remote-picture", "control-strip", "deck-trackpad"].map { app.element($0).frame } }
-
-    @MainActor
-    private func close(_ app: XCUIApplication) {
-        app.buttons["full-page-done"].tap()
-        XCTAssertTrue(app.buttons["full-page-done"].waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["full-page"].wait(for: \.isHittable, toEqual: true, timeout: 5))
     }
 
     @MainActor
@@ -97,40 +86,87 @@ final class CompactPagesTests: XCTestCase {
         }
     }
 
+    /// One row of Spaces, three keys and a trackpad that takes taps right to its corners.
     @MainActor
-    func testTheMacsWindowsAndAppNamesAreOnTheWholePage() throws {
+    func testTheMacsSpacesAreInOneRow() throws {
         let app = try open("mac-spaces-displays")
         app.buttons["apps-show"].tapAtRest()
         app.buttons["Trust"].firstMatch.waitToExist().tap()
-        app.buttons["space-1"].waitToExist()
+        let first = app.buttons["space-1"].waitToExist()
         app.macApp("com.apple.mail").waitToExist()
-        let before = still(app)
+        for id in ["space-2", "space-3", "space-8"] { XCTAssertEqual(app.buttons[id].frame.minY, first.frame.minY, accuracy: 0.5, id) }
+        let keys = ["spotlight", "missionControl", "quit"].map { app.buttons["mac-apps-\($0)"].frame }
+        XCTAssertTrue(keys[0].maxX < keys[1].minX && keys[1].maxX < keys[2].minX, "\(keys)")
+        for id in ["mac-apps-hide", "mac-sleep", "mac-battery", "full-page"] { XCTAssertFalse(app.element(id).exists, id) }
         capture("compact-apps", app)
-
-        // A stroke that begins on the button is the trackpad's.
-        let button = app.buttons["full-page"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        button.press(forDuration: 0.05, thenDragTo: button.withOffset(CGVector(dx: -90, dy: 30)))
-        XCTAssertFalse(app.buttons["full-page-done"].waitForExistence(timeout: 1))
-        app.expectRemoteDisplay(staysAt: "0 key presses, 0 clicks")
-        capture("compact-apps-after-stroke", app)
-
-        app.buttons["full-page"].tap()
-        let page = app.element("full-page-content").waitToExist()
-        let name = page.buttons["app-com.apple.mail"].waitToExist()
-        XCTAssertGreaterThan(name.frame.height, 55, "its name is under the icon")
-        let windows = page.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'window-'"))
-        XCTAssertTrue(windows.firstMatch.waitToExist().wait(for: \.isHittable, toEqual: true, timeout: 5))
-        XCTAssertGreaterThanOrEqual(min(windows.firstMatch.frame.width, windows.firstMatch.frame.height), 43.9)
-        capture("full-apps", app)
-        // Finder's window, on the third Space.
-        let window = page.buttons["window-32"].waitToExist()
-        window.tap()
-        XCTAssertTrue(page.buttons["space-3"].wait(for: \.isSelected, toEqual: true, timeout: 10))
-        close(app)
-        XCTAssertEqual(still(app), before)
+        let corner = app.element("deck-trackpad").waitToExist()
+        corner.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0)).withOffset(CGVector(dx: -12, dy: 12)).tap()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: " 1 clicks"), "\(app.remoteDisplay.value ?? "")")
     }
 
-    /// All of the text can be read at the largest size, on the short page and on the whole one.
+    /// A short keyboard leaves room for the Mac's actions and the pad. Trackpad still has the running apps.
+    @MainActor
+    func testTheMacsActionsKeepTheirPlaceOnAShortPanel() throws {
+        var app = XCUIApplication.minibook(scenario: "mac-apps", autoConnect: true)
+        app.buttons["more-menu"].waitToExist(30)
+        let size = app.windowFrame.size
+        try XCTSkipUnless(size.width < 492 && size.height > 800, "only on an iPhone held upright")
+        app.terminate()
+        app = XCUIApplication.minibook(scenario: "mac-apps", autoConnect: true, extra: .keyboardReach(150, in: size, bottom: 34) + ["-MiniBookQuestionStays"])
+        app.buttons["more-menu"].waitToExist(30)
+        if !app.isOpen(.trackpad) { app.press(.trackpad) }
+        app.openMoreRows()
+        app.tapMoreRow(app.element("show-windows"))
+        app.buttons["Trust"].firstMatch.waitToExist().tap()
+        let safari = app.macApp("com.apple.Safari")
+        XCTAssertTrue(safari.waitToExist().waitForValue(containing: "In front"))
+        app.press(.desktop)
+        let quit = app.buttons["mac-apps-quit"]
+        quit.waitToExist().waitForFrame("on the short panel") { !$0.isEmpty }
+        XCTAssertFalse(app.element("app-row").exists)
+        XCTAssertGreaterThanOrEqual(app.element("deck-trackpad").frame.height, 63.9)
+        for action in ["spotlight", "missionControl", "quit"] {
+            let key = app.buttons["mac-apps-\(action)"].waitToExist()
+            XCTAssertTrue(key.isHittable && app.windowFrame.contains(key.frame))
+        }
+        capture("short-mac-actions", app)
+        quit.tap()
+        XCTAssertEqual(app.staticTexts["quit-question"].waitToExist().label, "Quit Safari?")
+        app.buttons["quit-cancel"].tap()
+        app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
+        try XCTSkipUnless(app.turnToLandscape(), "the interface did not rotate on this device")
+        XCTAssertTrue(safari.waitToExist().waitForValue(containing: "In front"))
+        app.element("app-row").waitToExist()
+        if MacSpacesTests.hasSpaces { app.buttons["space-1"].waitToExist() }
+        capture("mac-actions-after-turn", app)
+    }
+
+    /// A panel too low for the workspaces leads to all of them.
+    @MainActor
+    func testWorkspacesWithoutRoomAreBehindFullView() throws {
+        var app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true)
+        app.buttons["more-menu"].waitToExist(30)
+        let size = app.windowFrame.size
+        try XCTSkipUnless(size.width < 492 && size.height > 800, "only on an iPhone held upright")
+        app.terminate()
+        app = XCUIApplication.minibook(scenario: "omarchy", autoConnect: true, extra: .keyboardReach(160, in: size, bottom: 34))
+        app.buttons["more-menu"].waitToExist(30).waitForFrame("at rest") { !$0.isEmpty }
+        app.press(.desktop)
+        let button = app.buttons["full-page"].waitToExist()
+        XCTAssertTrue(button.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        capture("workspaces-without-room", app)
+        // A stroke that begins on the button is the trackpad's.
+        let middle = button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: -90, dy: 30)))
+        XCTAssertFalse(app.buttons["full-page-done"].waitForExistence(timeout: 1))
+        button.tap()
+        app.element("full-page-content").waitToExist()
+        capture("full-workspaces", app)
+        app.buttons["full-page-done"].tap()
+        XCTAssertTrue(button.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    }
+
+    /// All of the text can be read at the largest size, on the short page.
     @MainActor
     func testTheGuidanceGrowsWithTheText() throws {
         let plain = try open("mac-spaces-displays")
@@ -144,18 +180,12 @@ final class CompactPagesTests: XCTestCase {
         XCTAssertGreaterThan(text.frame.height, small.height * 4)
         XCTAssertTrue(app.windowFrame.insetBy(dx: 8, dy: 0).minX <= text.frame.minX && text.frame.maxX <= app.windowFrame.maxX - 8)
         capture("compact-guidance-largest-text", app)
-        app.buttons["full-page"].tap()
-        let page = app.element("full-page-content").waitToExist(), end = page.staticTexts["apps-guidance"].waitToExist()
-        let whole = page.scrollViews.containing(.staticText, identifier: "apps-guidance").firstMatch.waitToExist()
-        capture("full-guidance-largest-text", app)
-        for _ in 0..<8 where end.frame.maxY > whole.frame.maxY { whole.swipeUp(velocity: .slow) }
-        XCTAssertLessThanOrEqual(end.frame.maxY, whole.frame.maxY + 1, "the end of it can be scrolled to")
-        capture("full-guidance-largest-text-end", app)
-        // Signing in from here still gets its question.
-        let signIn = page.buttons["apps-show"].waitToExist()
-        // With nothing scrolled away, a swipe down would close the page.
-        if !signIn.isHittable { whole.swipeDown(velocity: .slow) }
-        signIn.tap()
+        let whole = app.scrollViews.containing(.staticText, identifier: "apps-guidance").firstMatch.waitToExist()
+        for _ in 0..<12 where text.frame.maxY > whole.frame.maxY { whole.swipeUp(velocity: .slow) }
+        XCTAssertLessThanOrEqual(text.frame.maxY, whole.frame.maxY + 1, "the end of it can be scrolled to")
+        capture("compact-guidance-largest-text-end", app)
+        for _ in 0..<12 where !show.isHittable { whole.swipeDown(velocity: .slow) }
+        show.tap()
         app.buttons["Trust"].firstMatch.waitToExist()
     }
 }

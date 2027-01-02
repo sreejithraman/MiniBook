@@ -8,6 +8,7 @@ import RemoteDesktopCore
 import RemoteDesktopInteraction
 @testable import RemoteDesktopRender
 import RemoteDesktopSimulated
+import RemoteDesktopTransport
 import Synchronization
 import Testing
 @testable import MiniBookKit
@@ -664,7 +665,7 @@ import Testing
         #expect(abs(frame.height - 664) < 1)
     }
 
-    @Test func onlyDroppingTheToolbarOnAnotherAxisResizesTheDesktop() async throws {
+    @Test func temporaryInsetsLeaveTheRequestedDisplayAloneUntilTheToolbarDrops() async throws {
         var fixture = try Fixture()
         fixture.computer.display = .fitToDevice
         let model = fixture.makeModel()
@@ -1471,5 +1472,394 @@ import Testing
         var lowercase = computer
         lowercase.host = "studio.local"
         #expect(SecretKey.remoteDesktopPassword(for: lowercase) == .remoteDesktopPassword(for: computer))
+    }
+}
+
+@MainActor
+@Suite struct PanelFitTests {
+    private func stage(_ screen: SessionLayout.Screen, on model: SessionModel, deviceScale: Double = 2) -> CGSize {
+        let panes = model.displayPanes(on: screen, position: .init(edge: .left), contents: ToolbarContents())
+        model.stageLayoutChanged(size: screen.size, safeArea: screen.safe, deviceScale: deviceScale,
+                                 displayPane: panes.size, alternatePanes: panes.alternatives)
+        return panes.size
+    }
+
+    @Test func automaticHeightFollowsThePictureUntilTheHandleMoves() throws {
+        let fixture = try Fixture()
+        let model = fixture.makeModel()
+        defer { model.disconnect() }
+        var screen = SessionLayout.Screen(size: CGSize(width: 466, height: 678), safe: .init(bottom: 34, right: 84),
+                                          isFullScreen: true, column: .init(edge: .right, width: 84, free: 82..<666), keyboard: 262)
+        screen.hasTallPanels = true
+        screen.padContent = .trackpad
+        var viewport = ViewportModel(viewSize: ViewSize(width: 466, height: 678), contentSize: PixelSize(width: 2560, height: 1600))
+        func measure() throws -> (edge: CGFloat, gap: CGFloat) {
+            screen.bottomPanel = model.bottomPanel
+            let layout = SessionLayout(screen, panel: .trackpad, position: .init(edge: .right), contents: ToolbarContents())
+            viewport.safeAreaInsets = layout.insets(in: screen.size)
+            let frame = try #require(layout.panel)
+            let edge = frame.minY - layout.spareHeight(under: viewport, on: screen)
+            return (edge, edge - viewport.contentFrame.maxY)
+        }
+        let start = try measure()
+        #expect(abs(start.gap - 8) < 0.01)
+        model.setBottomPanelHeight(screen.size.height - start.edge - 35, isFinal: false)
+        #expect(try measure().edge == start.edge + 35)
+        model.finishBottomPanelDrag()
+        #expect(try measure().edge == start.edge + 35)
+        model.setBottomPanelHeight(nil)
+        #expect(try measure().gap == start.gap)
+    }
+
+    @Test(arguments: [true, false])
+    func identifyingAMacKeepsTheDisplayAndMakesRoomForApps(canShowSpaces: Bool) async throws {
+        var scenario = fastScenario()
+        scenario.fileTransferCanBrowse = false
+        var fixture = try Fixture([scenario])
+        fixture.backend = RecordingBackend([scenario], id: BackendID.appleScreenSharing)
+        fixture.computer.display = .fitToDevice
+        if canShowSpaces {
+            fixture.ssh = SSHServices(connector: ScriptedSSHConnector(.init()), hostKeys: InMemoryKnownHostsStore(),
+                                      keys: SSHKeyStore(secrets: fixture.secrets))
+        }
+        var preferences = SessionPreferences(defaults: fixture.defaults)
+        preferences.inputPanel = .trackpad
+        preferences.bottomPanelHeight = 118
+        preferences.save(to: fixture.defaults)
+        let model = fixture.makeModel()
+        defer { model.disconnect() }
+        var screen = SessionLayout.Screen(size: CGSize(width: 466, height: 678), safe: .init(top: 44, bottom: 34, right: 84),
+                                          column: .init(edge: .right, width: 84, free: 174..<666), keyboard: 262)
+        screen.hasTallPanels = true
+        #expect(model.kind == nil)
+        let first = stage(screen, on: model)
+        model.start()
+        try await waitUntil { model.phase == .connected && model.selectedDisplay?.kind == .virtual && !model.isDisplayReconfiguring }
+        let mac = try #require(fixture.backend.sessions.first)
+        #expect(model.showsAppsPage)
+        model.setDeckPage(.apps)
+        screen.bottomPanel = model.bottomPanel
+        #expect(model.bottomPanel.content == (canShowSpaces ? .spaces : .appNotice))
+        #expect(model.bottomPanel.inlineNotice == !canShowSpaces)
+        let layout = SessionLayout(screen, panel: .page, position: .init(edge: .left), contents: ToolbarContents(), hasAppRow: canShowSpaces)
+        let usable = try #require(layout.panel).height - 16 - SessionLayout.heightHandleInset
+        #expect(usable >= (canShowSpaces ? 50 + 72 + 56 + 64 : DeckLayout.leastInlineHeight))
+        #expect(stage(screen, on: model) == first)
+        await model.waitUntilPaneIsSizedFor(answered: true)
+        #expect(mac.requestedDisplays.isEmpty)
+        model.setBottomPanelHeight(nil)
+        let reset = stage(screen, on: model)
+        #expect(reset == CGSize(width: 398, height: canShowSpaces ? 202 : 350))
+        await model.waitUntilPaneIsSizedFor(answered: true)
+        #expect(mac.requestedDisplays.count == 1)
+        model.setBottomPanelHeight(118, isFinal: false)
+        #expect(stage(screen, on: model) == reset)
+        model.finishBottomPanelDrag()
+        let committed = stage(screen, on: model)
+        await model.waitUntilPaneIsSizedFor(answered: true)
+        #expect(mac.requestedDisplays.count == 2)
+        model.setInputPanel(.hidden)
+        model.setInputPanel(.trackpad)
+        #expect(stage(screen, on: model) == committed)
+        model.setBottomPanelHeight(nil)
+        #expect(stage(screen, on: model) == reset)
+    }
+
+    @Test(arguments: [true, false])
+    func unfoldingFromABookThroughALaptopRestoresTheFlatPanelAndItsDisplay(visible: Bool) async throws {
+        var fixture = try Fixture()
+        fixture.computer.display = .fitToDevice
+        let model = fixture.makeModel()
+        defer { model.disconnect() }
+        model.setInputContext(isBook: false, accessories: [])
+        if visible { model.setInputPanel(.trackpad) }
+        let flat = SessionLayout.Screen(size: CGSize(width: 669, height: 951), safe: .init(top: 82, bottom: 34), keyboard: 300)
+        let first = stage(flat, on: model)
+        model.start()
+        try await waitUntil { model.phase == .connected && model.selectedDisplay?.kind == .virtual && !model.isDisplayReconfiguring }
+        let mac = try #require(fixture.backend.sessions.first)
+        model.setInputContext(isBook: true, accessories: [])
+        if visible { model.setInputPanel(.hidden) }
+        #expect(model.uiState.inputPanel == (visible ? .hidden : .trackpad))
+        let book = SessionLayout.Screen(size: CGSize(width: 951, height: 669), fold: 455..<495, keyboard: 227)
+        _ = stage(book, on: model)
+        await model.waitUntilPaneIsSizedFor(answered: true)
+        #expect(mac.requestedDisplays.count == 1)
+        model.setDeckDocked(true)
+        model.setInputContext(isBook: false, accessories: [])
+        _ = stage(.init(size: CGSize(width: 951, height: 320)), on: model)
+        await model.waitUntilPaneIsSizedFor(answered: true)
+        #expect(mac.requestedDisplays.count == 2)
+        model.setDeckDocked(false)
+        model.setInputContext(isBook: false, accessories: [])
+        #expect(model.uiState.inputPanel == (visible ? .trackpad : .hidden))
+        #expect(stage(flat, on: model) == first)
+        await model.waitUntilPaneIsSizedFor(answered: true)
+        #expect(mac.requestedDisplays.count == 3)
+        let sent = try #require(mac.requestedDisplays.last?.first?.pointSize)
+        #expect(abs(Double(sent.width) - first.width * Double(sent.height) / first.height) < 4)
+    }
+
+    @Test func choosingAnotherKeyboardKeepsTheOpenTrackpadDisplay() async throws {
+        var fixture = try Fixture()
+        fixture.computer.display = .fitToDevice
+        let model = fixture.makeModel()
+        defer { model.disconnect() }
+        model.setLargeScreen(.pad)
+        model.setInputPanel(.trackpad)
+        func screen() -> SessionLayout.Screen {
+            let window = ViewSize(width: 1032, height: 1376)
+            let ui = model.uiState
+            let reach = ui.hasOwnKeyboard ? DeckLayout.keyboardReach(in: window, bottomInset: 34, choice: ui.keyboardChoice)
+                : ui.keyboardReaches.reach(in: window, bottomInset: 34)
+            return .init(size: CGSize(width: 1032, height: 1376), safe: .init(top: 70, bottom: 34), keyboard: reach,
+                         grip: SessionLayout.grip, hasOwnKeyboard: ui.hasOwnKeyboard)
+        }
+        let first = stage(screen(), on: model)
+        model.start()
+        try await waitUntil { model.phase == .connected && model.selectedDisplay?.kind == .virtual && !model.isDisplayReconfiguring }
+        let mac = try #require(fixture.backend.sessions.first)
+        for choice in [KeyboardChoice.keyboardAndTrackpad, .system, .keyboard] {
+            model.setKeyboardChoice(choice)
+            #expect(model.uiState.keyboardChoice == choice)
+            #expect(stage(screen(), on: model) == first)
+            await model.waitUntilPaneIsSizedFor(answered: true)
+            model.setInputPanel(.trackpad)
+            #expect(stage(screen(), on: model) == first)
+            await model.waitUntilPaneIsSizedFor(answered: true)
+            #expect(mac.requestedDisplays.isEmpty)
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func openDuoFitsTheTitleStateAtRelease(fullScreen: Bool) async throws {
+        var fixture = try Fixture()
+        fixture.computer.display = .fitToDevice
+        fixture.kind = .mac
+        let model = fixture.makeModel()
+        defer { model.disconnect() }
+        model.setLargeScreen(.duo)
+        model.setFullScreen(!fullScreen)
+        model.setInputPanel(.trackpad)
+        // The stage supplies the measured title height even while the title is hidden.
+        var screen = SessionLayout.Screen(size: CGSize(width: 669, height: 951), safe: .init(top: 82, bottom: 34))
+        screen.hasTallPanels = true
+        let automatic = stage(screen, on: model, deviceScale: 3)
+        model.start()
+        try await waitUntil { model.phase == .connected && model.selectedDisplay?.kind == .virtual && !model.isDisplayReconfiguring }
+        let mac = try #require(fixture.backend.sessions.first)
+        model.setFullScreen(fullScreen)
+        model.setBottomPanelHeight(452, isFinal: false)
+        #expect(stage(screen, on: model, deviceScale: 3) == automatic)
+        model.finishBottomPanelDrag()
+        let released = stage(screen, on: model, deviceScale: 3)
+        #expect(released == CGSize(width: 601, height: fullScreen ? 491 : 409))
+        await model.waitUntilPaneIsSizedFor(answered: true)
+        #expect(mac.requestedDisplays.count == 1)
+        for state in [!fullScreen, fullScreen, !fullScreen] {
+            model.setFullScreen(state)
+            #expect(stage(screen, on: model, deviceScale: 3) == released)
+            await model.waitUntilPaneIsSizedFor(answered: true)
+            #expect(mac.requestedDisplays.count == 1)
+        }
+        model.setBottomPanelHeight(427)
+        #expect(stage(screen, on: model, deviceScale: 3) == CGSize(width: 601, height: fullScreen ? 434 : 516))
+        await model.waitUntilPaneIsSizedFor(answered: true)
+        #expect(mac.requestedDisplays.count == 2)
+    }
+
+    @Test(arguments: [DisplayEdge.bottom, .left])
+    func openDuoFillsTheHiddenTitleAtTheUsualHeight(edge: DisplayEdge) throws {
+        var fixture = try Fixture()
+        fixture.computer.display = .fitToDevice
+        fixture.kind = .mac
+        let model = fixture.makeModel()
+        defer { model.disconnect() }
+        model.setLargeScreen(.duo)
+        var screen = SessionLayout.Screen(size: CGSize(width: 669, height: 951), safe: .init(top: 82, bottom: 34))
+        screen.hasTallPanels = true
+        func pane() -> CGSize {
+            model.displayPanes(on: screen, position: .init(edge: edge), contents: ToolbarContents()).size
+        }
+        model.setInputPanel(.trackpad)
+        let titled = pane()
+        model.setInputPanel(.hidden)
+        model.setFullScreen(true)
+        model.setInputPanel(.trackpad)
+        let full = pane()
+        #expect(full == CGSize(width: titled.width, height: titled.height + 82))
+        model.setFullScreen(false)
+        #expect(pane() == full)
+        model.setFullScreen(true)
+        model.setBottomPanelHeight(452)
+        #expect(pane() != full)
+        model.setBottomPanelHeight(nil)
+        #expect(pane() == full)
+    }
+
+    @Test func onlyTheReleasedHeightIsSavedAndSent() async throws {
+        var fixture = try Fixture()
+        fixture.computer.display = .fitToDevice
+        fixture.kind = .mac
+        let model = fixture.makeModel()
+        defer { model.disconnect() }
+        var screen = SessionLayout.Screen(size: CGSize(width: 466, height: 678), safe: .init(top: 44, bottom: 34, right: 84),
+                                          column: .init(edge: .right, width: 84, free: 82..<666), keyboard: 262)
+        screen.hasTallPanels = true
+        model.setSidePanelWidth(340)
+        model.setInputPanel(.trackpad)
+        func stage() -> CGSize {
+            screen.bottomPanel = model.bottomPanel
+            return self.stage(screen, on: model, deviceScale: 3)
+        }
+        let initial = stage()
+        model.start()
+        try await waitUntil { model.phase == .connected && model.selectedDisplay?.kind == .virtual && !model.isDisplayReconfiguring }
+        let mac = try #require(fixture.backend.sessions.first)
+        for height in [240.0, 265, 310] {
+            model.setBottomPanelHeight(height, isFinal: false)
+            #expect(stage() == initial)
+            let preview = SessionLayout(screen, panel: .trackpad, position: .init(edge: .left), contents: ToolbarContents())
+            let panel = try #require(preview.panel)
+            #expect(panel.minY == screen.size.height - CGFloat(height))
+            await model.waitUntilPaneIsSizedFor(answered: true)
+            #expect(mac.requestedDisplays.isEmpty)
+        }
+        #expect(SessionPreferences(defaults: fixture.defaults).bottomPanelHeight == nil)
+        model.finishBottomPanelDrag()
+        let larger = stage()
+        // Fit uses the column width (84) even when the camera alone ends at 82.
+        #expect(larger == CGSize(width: 398, height: 268))
+        await model.waitUntilPaneIsSizedFor(answered: true)
+        #expect(mac.requestedDisplays.count == 1)
+        let saved = SessionPreferences(defaults: fixture.defaults)
+        #expect(saved.bottomPanelHeight == 310 && saved.sidePanelWidth == 340)
+        model.setDeckPage(.apps)
+        #expect(stage() == larger)
+        await model.waitUntilPaneIsSizedFor(answered: true)
+        #expect(mac.requestedDisplays.count == 1)
+        model.setBottomPanelHeight(nil)
+        #expect(stage() == initial)
+        await model.waitUntilPaneIsSizedFor(answered: true)
+        #expect(mac.requestedDisplays.count == 2)
+        #expect(SessionPreferences(defaults: fixture.defaults).bottomPanelHeight == nil)
+    }
+
+    @Test(arguments: [true, false])
+    func aSavedTrackpadStartsAtTheSizeItReopensAt(canShowSpaces: Bool) async throws {
+        var scenario = fastScenario()
+        scenario.fileTransferCanBrowse = false
+        var fixture = try Fixture([scenario])
+        fixture.computer.display = .fitToDevice
+        fixture.kind = .mac
+        if canShowSpaces {
+            fixture.ssh = SSHServices(connector: ScriptedSSHConnector(.init()), hostKeys: InMemoryKnownHostsStore(),
+                                      keys: SSHKeyStore(secrets: fixture.secrets))
+        }
+        var preferences = SessionPreferences(defaults: fixture.defaults)
+        preferences.inputPanel = .trackpad
+        preferences.isFullScreen = true
+        preferences.save(to: fixture.defaults)
+        let model = fixture.makeModel()
+        defer { model.disconnect() }
+        var screen = SessionLayout.Screen(size: CGSize(width: 466, height: 678), safe: .init(top: 44, bottom: 34, right: 84),
+                                          column: .init(edge: .right, width: 84, free: 82..<666), keyboard: 262)
+        screen.hasTallPanels = true
+        let first = stage(screen, on: model, deviceScale: 3)
+        #expect(first == CGSize(width: 398, height: canShowSpaces ? 202 : 350))
+        screen.column?.free = 174..<666
+        #expect(stage(screen, on: model, deviceScale: 3) == first)
+        model.start()
+        try await waitUntil { model.phase == .connected && model.selectedDisplay?.kind == .virtual && !model.isDisplayReconfiguring }
+        let mac = try #require(fixture.backend.sessions.first)
+        screen.aspect = first.width / first.height
+        for fullScreen in [false, true, false] {
+            model.setFullScreen(fullScreen)
+            screen.isFullScreen = fullScreen
+            screen.column?.free = (fullScreen ? 82.0 : 174.0)..<666
+            #expect(stage(screen, on: model, deviceScale: 3) == first)
+            await model.waitUntilPaneIsSizedFor(answered: true)
+            #expect(mac.requestedDisplays.isEmpty)
+        }
+        #expect(stage(screen, on: model, deviceScale: 3) == first)
+        await model.waitUntilPaneIsSizedFor(answered: true)
+        #expect(mac.requestedDisplays.isEmpty)
+        model.setInputPanel(.hidden)
+        #expect(stage(screen, on: model, deviceScale: 3) != first)
+        await model.waitUntilPaneIsSizedFor(answered: true)
+        #expect(mac.requestedDisplays.count == 1)
+        model.setInputPanel(.trackpad)
+        #expect(stage(screen, on: model, deviceScale: 3) == first)
+        await model.waitUntilPaneIsSizedFor(answered: true)
+        #expect(mac.requestedDisplays.count == 2)
+    }
+
+    @Test(arguments: [true, false])
+    func thePanelSharesOneDisplayUntilClosed(fit: Bool) async throws {
+        var fixture = try Fixture()
+        fixture.computer.display = fit ? .fitToDevice : .remoteDisplays
+        fixture.kind = .mac
+        let model = fixture.makeModel()
+        defer { model.disconnect() }
+        var screen = SessionLayout.Screen(size: CGSize(width: 402, height: 874), safe: .init(top: 116, bottom: 34), keyboard: 301)
+        let original = stage(screen, on: model, deviceScale: 3)
+        model.start()
+        try await waitUntil { model.phase == .connected && !model.isDisplayReconfiguring }
+        let mac = try #require(fixture.backend.sessions.first)
+        func check(_ count: Int, _ width: CGFloat, _ height: CGFloat) async {
+            let target = stage(screen, on: model, deviceScale: 3)
+            await model.waitUntilPaneIsSizedFor(answered: true)
+            #expect(mac.requestedDisplays.count == (fit ? count : 0))
+            guard fit else { return }
+            #expect(target == CGSize(width: width, height: height))
+            if let request = mac.requestedDisplays.last?.first {
+                let size = request.pointSize
+                #expect(abs(Double(size.width) - width * Double(size.height) / height) < 4)
+            }
+        }
+        #expect(original == CGSize(width: 334, height: 724))
+        model.setInputPanel(.trackpad)
+        await check(1, 334, 449)
+        model.setDeckPage(.apps)
+        #expect(model.deckPage == .apps)
+        screen.aspect = 0.4
+        await check(1, 334, 449)
+        model.openMore()
+        await check(1, 334, 449)
+        model.controls.closeMore()
+        model.uiState.isPasswordEntryPresented = true
+        await check(1, 334, 449)
+        model.uiState.isPasswordEntryPresented = false
+        model.setControlsCollapsed(true)
+        model.setInputPanel(.systemKeyboard)
+        model.noteKeyboardReach(347, in: .init(width: 402, height: 874), bottomInset: 34)
+        screen.risen = 347
+        await check(1, 334, 449)
+        model.setInputPanel(.trackpad)
+        model.setControlsCollapsed(false)
+        await check(1, 334, 449)
+        screen = .init(size: CGSize(width: 951, height: 669), safe: .init(top: 54, bottom: 34), keyboard: 227)
+        await check(2, 555, 581)
+        model.setSidePanelWidth(388, isFinal: false)
+        await check(2, 555, 581)
+        model.setSidePanelWidth(388)
+        await check(3, 487, 581)
+        screen.fold = 455.5..<495.5
+        await check(4, 379.5, 581)
+        screen = .init(size: CGSize(width: 669, height: 951), safe: .init(top: 54, bottom: 34), keyboard: 311)
+        await check(5, 601, 578)
+        screen = .init(size: CGSize(width: 466, height: 678), safe: .init(top: 44, bottom: 0, right: 84),
+                       column: .init(edge: .right, width: 84, free: 82..<666), keyboard: 262)
+        screen.hasTallPanels = true
+        await check(6, 398, 364)
+        screen.aspect = 398.0 / 364
+        screen.padContent = .trackpad
+        await check(6, 398, 364)
+        model.setInputPanel(.hidden)
+        await check(7, 314, 634)
+        model.setInputPanel(.systemKeyboard)
+        await check(7, 314, 634)
+        model.setInputPanel(.hidden)
+        await check(7, 314, 634)
     }
 }

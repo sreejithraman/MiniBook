@@ -20,14 +20,27 @@ final class MacSpacesTests: XCTestCase {
         try XCTSkipUnless(Self.hasSpaces)
         let app = openSpaces("mac-apps")
         let first = app.buttons["space-1"], third = app.buttons["space-3"]
+        let map = app.scrollViews.containing(.button, identifier: "space-1").firstMatch
+        func reveal(_ card: XCUIElement) {
+            let visible = map.frame.insetBy(dx: -1, dy: -1)
+            func isWhole(_ frame: CGRect) -> Bool { !frame.isEmpty && visible.contains(frame) }
+            for _ in 0..<4 {
+                let frame = card.frame
+                if isWhole(frame) { break }
+                if frame.midX > visible.midX { map.swipeLeft(velocity: .slow) } else { map.swipeRight(velocity: .slow) }
+            }
+            card.waitForFrame("fully visible in \(visible)", where: isWhole)
+        }
         XCTAssertTrue(first.isSelected)
         XCTAssertEqual(app.buttons["space-2"].label, "Music")
+        reveal(third)
         tapFoot(of: third)
         // Control, and an arrow for each of two Spaces.
         XCTAssertTrue(app.waitForRemoteDisplay(containing: " 3 key presses"), "\(app.remoteDisplay.value ?? "")")
         XCTAssertTrue(third.wait(for: \.isSelected, toEqual: true, timeout: 10) && !first.isSelected)
 
         // Mail is only there, so the Mac goes to it by itself.
+        reveal(first)
         pick("com.apple.mail", window: "window-12", on: first, in: app)
         XCTAssertTrue(first.wait(for: \.isSelected, toEqual: true, timeout: 10))
         app.expectRemoteDisplay(staysAt: " 3 key presses")
@@ -46,16 +59,34 @@ final class MacSpacesTests: XCTestCase {
         app.toolbarKey("pinned-keys").tap()
         let edit = app.buttons["edit-from-shortcuts"].waitToExist()
         let grid = edit.frame.union(app.element("shortcut-pages").waitToExist().frame).insetBy(dx: -16, dy: -16)
-        let (presses, card) = try XCTUnwrap(cards.first { !grid.intersects($0.card.frame) }, "Shortcuts covers the Spaces: \(grid)")
+        let map = app.scrollViews.containing(.button, identifier: "space-1").firstMatch
+        let viewport = map.frame.intersection(app.windowFrame)
+        // The bottom 44 points select the Space even when the card has window buttons.
+        func visibleFoot(_ frame: CGRect, in viewport: CGRect) -> CGRect {
+            let foot = CGRect(x: frame.minX, y: frame.maxY - 44, width: frame.width, height: 44)
+            return foot.intersection(frame).intersection(viewport).insetBy(dx: 8, dy: 8)
+        }
+        let candidates = cards.map { entry in
+            let frame = entry.card.frame
+            let point = CGPoint(x: frame.midX, y: frame.maxY - 22)
+            return (entry.presses, entry.card, frame: frame, point: point)
+        }
+        let (presses, card, _, point) = try XCTUnwrap(candidates.first {
+            visibleFoot($0.frame, in: viewport).contains($0.point) && !grid.contains($0.point)
+        }, "No Space clear of Shortcuts \(grid) in \(viewport), cards \(candidates.map { $0.frame })")
+        let origin = app.frame.origin
+        let target = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: point.x - origin.x, dy: point.y - origin.y))
 
-        tapFoot(of: card)
+        target.tap()
         XCTAssertTrue(edit.waitForNonExistence(timeout: 5))
         // As long as the Mac takes to follow a card.
         Thread.sleep(forTimeInterval: 2)
         app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks", timeout: 5)
         XCTAssertTrue(first.isSelected && !card.isSelected)
 
-        tapFoot(of: card)
+        let foot = visibleFoot(card.frame, in: map.frame.intersection(app.windowFrame))
+        guard foot.contains(point) else { return XCTFail("The Space's foot \(foot) no longer contains \(point)") }
+        target.tap()
         app.expectRemoteDisplay(staysAt: " \(presses) key presses, 0 clicks", timeout: 10)
         XCTAssertTrue(card.wait(for: \.isSelected, toEqual: true, timeout: 5))
     }

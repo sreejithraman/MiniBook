@@ -96,8 +96,8 @@ extension DeckLayout {
         ViewSize(width: fullPageButton.width + WorkspaceMapLayout.rowSpacing, height: fullPageButton.height + WorkspaceMapLayout.rowSpacing)
     }
 
-    /// What is left for a Mac's Spaces above the page's keys and the least trackpad: big enough to tap. `nil` where it is not.
-    /// The trackpad gives way where that makes room for a second row of them.
+    /// What is left for a Mac's apps, or for what there is to say instead, above the page's keys and the least trackpad. `nil`
+    /// where nothing would be big enough to tap. The trackpad gives way where that makes room for two rows.
     public static func compactAppsHeight(inDeckOf height: Double) -> Double? {
         let room = height - WorkspaceMapLayout.actionsHeight - 2 * WorkspaceMapLayout.rowSpacing, cards = room - WorkspaceMapLayout.minimumTrackpad
         let twoRows = 2 * MacMapLayout.minimumCard.height + MacMapLayout.rowSpacing

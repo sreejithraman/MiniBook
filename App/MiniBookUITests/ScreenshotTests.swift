@@ -771,16 +771,14 @@ final class ScreenshotTests: XCTestCase {
                 if !listed.isEmpty { app.buttons[listed].waitToExist() }
             }
         }
-        // An iPad has room for every window of these.
-        guard UIDevice.current.userInterfaceIdiom == .phone else { return }
-        capture("63d-workspace-more-windows", scenario: "omarchy-crowded", autoConnect: true, settle: 1.5) { app in
+        capture("63d-workspace-more-windows", scenario: "omarchy-layouts", autoConnect: true, settle: 1.5) { app in
             app.openWorkspaceMap()
             app.buttons["map-show-windows"].tapAtRest()
             app.buttons["Trust"].firstMatch.waitToExist().tap()
             XCTAssertTrue(app.buttons["Trust"].firstMatch.waitForNonExistence(timeout: 5))
             app.showWorkspaceMap()
-            app.buttons["more-windows-2"].waitToExist().tap()
-            app.buttons["listed-window-0xb3"].waitToExist()
+            app.buttons["more-windows-3"].waitToExist().tap()
+            app.buttons["listed-window-0xc4"].waitToExist()
         }
     }
 
@@ -806,11 +804,11 @@ final class ScreenshotTests: XCTestCase {
     func testMacAppsOnAShortDeck() {
         capture("60c-session-mac-apps-short-deck", scenario: "mac-apps", autoConnect: true, extra: ["-MiniBookFoldOverride", "docked"]) { app in
             app.press(.desktop)
-            app.buttons["mac-apps-hide"].waitToExist()
+            app.buttons["mac-apps-quit"].waitToExist()
             app.openMoreRows()
             app.tapMoreRow(app.element("show-windows"))
             app.buttons["Trust"].firstMatch.waitToExist().tap()
-            app.element("mac-battery").waitToExist()
+            XCTAssertTrue(app.macApp("com.apple.Safari").waitToExist().waitForValue(containing: "In front", timeout: 10))
         }
     }
 
@@ -870,7 +868,7 @@ final class ScreenshotTests: XCTestCase {
                 // Half of the outer display has room for the page's keys only. The inner one has more.
                 if pose == "docked", app.windowFrame.height < 800 {
                     app.press(.desktop)
-                    app.buttons["mac-apps-hide"].waitToExist()
+                    app.buttons["mac-apps-quit"].waitToExist()
                 } else {
                     showSpaces(of: "mac-spaces-eight", in: app)
                 }

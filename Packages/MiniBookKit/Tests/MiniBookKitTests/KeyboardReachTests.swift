@@ -66,6 +66,27 @@ import Testing
         #expect(saved.reach(in: ViewSize(width: 466, height: 956), bottomInset: 34) == 306)
     }
 
+    @Test func theMacsActionsStayAboveTheTrackpadWhenThePhoneTurns() throws {
+        for size in [CGSize(width: 320, height: 568), CGSize(width: 568, height: 320), CGSize(width: 320, height: 568)] {
+            let upright = size.width < size.height
+            let reach = KeyboardReaches.estimate(in: ViewSize(width: size.width, height: size.height), bottomInset: 0)
+            let screen = SessionLayout.Screen(size: size, safe: ViewInsets(top: upright ? 20 : 0), keyboard: reach, aspect: 1.6)
+            let page = SessionLayout(screen, panel: .page, position: .init(edge: .bottom), contents: ToolbarContents(), hasAppRow: true)
+            let panel = try #require(page.panel)
+            let margins = SessionLayout.PanelMargins(of: panel, on: screen)
+            let height = panel.height - 16 - margins.bottom
+            let row = page.showsAppRow && WorkspaceMapLayout.keepsAppRow(inDeckOf: height)
+            let deck = height - (row ? SessionLayout.appRow : 0)
+            #expect(row == upright)
+            if !upright { #expect(panel.height == 162 && margins.bottom == 0 && height == 146) }
+            let cards = try #require(MacMapLayout.height(inDeckOf: deck) ?? WorkspaceMapLayout.appsHeight(inDeckOf: deck))
+            let pad = DeckLayout(in: ViewSize(width: panel.width - 16, height: deck),
+                                 mapHeight: cards + WorkspaceMapLayout.rowSpacing + WorkspaceMapLayout.actionsHeight)
+            #expect(upright ? cards >= 44 : cards == 0)
+            #expect(pad.trackpadRegions.first.map { $0.height >= DeckLayout.minimumPadHeight } == true)
+        }
+    }
+
     /// Every iPhone held upright keeps a trackpad worth having, on an estimate too.
     @Test(arguments: [(320.0, 568.0, 0.0, 20.0), (375, 667, 0, 20), (375, 812, 34, 50), (393, 852, 34, 59), (402, 874, 34, 62),
                       (430, 932, 34, 59), (440, 956, 34, 62)])
@@ -79,24 +100,19 @@ import Testing
         // Under the row of apps there is a row of Spaces and one of the page's keys, each big enough to tap, and the least
         // trackpad.
         let deck = panel.height - SessionLayout.appRow - max(bottom - 12, 8)
-        let cards = try #require(WorkspaceMapLayout.cardsHeight(inDeckOf: deck) ?? DeckLayout.compactAppsHeight(inDeckOf: deck))
+        let cards = try #require(MacMapLayout.height(inDeckOf: deck))
         let pad = DeckLayout(in: ViewSize(width: width - 16, height: deck), mapHeight: cards + WorkspaceMapLayout.rowSpacing + WorkspaceMapLayout.actionsHeight).trackpadRegions[0]
         #expect(pad.height >= DeckLayout.minimumPadHeight - 0.01 && pad.maxY <= deck + 0.01)
-        // Where the whole page needs a button, it is in the trackpad's corner and leaves most of it.
-        let button = DeckLayout.fullPageButton(in: pad)
-        #expect(button.maxX == pad.maxX && button.y == pad.y && button.height >= 44)
-        #expect(button.width * button.height < pad.width * pad.height * 0.4)
         let map = ViewSize(width: width - 16, height: cards)
         for spaces in [1, 4, 8, 16] {
-            let grid = MacMapLayout(spaces: spaces, aspect: 1512 / 982, in: map)
-            #expect(grid.card.height >= 44 && grid.card.width >= 44 && grid.card.height * Double(grid.rows) <= map.height + 0.01)
+            let row = MacMapLayout(spaces: spaces, in: map)
+            #expect(row.card.height >= 44 && row.card.width >= 44 && row.card.height <= map.height + 0.01)
             // None is left out: the rest are on pages to turn to.
-            #expect(grid.pages * grid.columns * grid.rows >= spaces)
+            #expect(row.pages * row.columns >= spaces)
         }
-        // From an iPhone without a Home button on, six are in view, and only for them is the trackpad any lower.
-        let six = MacMapLayout(spaces: 6, aspect: 1512 / 982, in: map), many = MacMapLayout(spaces: 12, aspect: 1512 / 982, in: map)
-        #expect(bottom == 0 || six.pages == 1 && many.columns * many.rows == 6)
-        #expect(pad.height >= 96 - 0.01 || many.rows == 2)
+        #expect(pad.height >= 96 - 0.01)
+        // What there is to say instead of them has its room too.
+        #expect(WorkspaceMapLayout.cardsHeight(inDeckOf: deck) ?? DeckLayout.compactAppsHeight(inDeckOf: deck) != nil)
     }
 
     /// An Omarchy desktop's workspaces and their six buttons are on every iPhone held upright, in a panel as tall as the
@@ -124,11 +140,14 @@ import Testing
         #expect((size.width - 5 * 2) / 6 >= 44)
         let map = WorkspaceMapLayout(workspaces: Array(1...5), current: 1, empty: [4, 5], in: ViewSize(width: size.width, height: cards))
         #expect(map.cards.count == 5)
+        let window = HyprlandState.Window(id: "0xa", label: "Foot", title: "Terminal", place: .init(frame: ViewRect(x: 0, y: 0, width: 1, height: 1)))
         for card in map.cards {
             #expect(card.frame.width >= 44 && card.frame.height >= 44 && card.frame.maxY <= cards + 0.01)
-            let tiles = WorkspaceMapLayout.tiles(for: 1, in: card.frame.size, isCurrent: card.workspace == 1)
-            // The others are empty.
-            #expect(card.workspace > 3 || tiles.frames.allSatisfy { $0.height >= 44 })
+            if card.workspace <= 3 {
+                let tiles = WorkspaceTiles(for: [window], focused: nil, in: card.frame.size)
+                let target = try #require(tiles.tiles.first).target
+                #expect(target.height >= 44 && target.minY >= WorkspaceMapLayout.headerHeight && target.maxY <= card.frame.height)
+            }
         }
     }
 

@@ -74,6 +74,9 @@ struct GestureGuide: View {
             if session.zoomsWithTrackpad {
                 topic("plus.magnifyingglass", "Zoom at the Pointer", "Pinch on the trackpad to zoom the desktop at the pointer.", .fingers(2, .pinch))
             }
+            if session.uiState.isBottomPanelResizable {
+                topic("arrow.up.and.down", "Resize the Trackpad", "Drag the handle above the trackpad. Double-tap it for the usual height.", .fingers(1, .vertical))
+            }
             if session.uiState.isSidePanelResizable {
                 topic("arrow.left.and.right", "Resize the Trackpad", "Drag the handle at the edge beside the desktop. Double-tap it for the usual width.", .fingers(1, .horizontal))
             }

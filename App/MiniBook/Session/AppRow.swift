@@ -22,16 +22,16 @@ struct AppRow: View {
     }
 }
 
-/// The same row on top of the iOS keyboard, which is as wide as the screen.
+/// The same row on top of the iOS keyboard, which is as wide as the screen. Always laid out from left to right, as its `margins` are.
 struct KeyboardAppRow: View {
     let session: SessionModel
-    let insets: ViewInsets
+    let margins: SessionLayout.PanelMargins
     static let height = AppRow.height
 
     var body: some View {
         AppRow(session: session)
-            .padding(.leading, insets.left + 8)
-            .padding(.trailing, insets.right + 8)
+            .padding(.leading, margins.leading + 8)
+            .padding(.trailing, margins.trailing + 8)
             .frame(maxWidth: .infinity)
             .frame(height: Self.height)
             // Down behind the keyboard's rounded corners.

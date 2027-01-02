@@ -149,10 +149,13 @@ final class ToolbarTests: XCTestCase {
     /// Full View covers the toolbar, and a nudge under it would be used up unseen.
     @MainActor
     func testANudgeWaitsUntilFullViewHasClosed() throws {
-        let app = XCUIApplication.minibook(nudgesToolbar: true, extra: ["-toolbar.nudges", "0"])
+        var app = XCUIApplication.minibook(nudgesToolbar: true, extra: ["-toolbar.nudges", "0"])
         let size = app.windowFrame.size
-        try XCTSkipUnless(size.width < 492 && size.height > size.width, "only on an iPhone held upright")
-        let computer = app.buttons["computer-Studio Mac"], keys = app.element("toolbar-key-strip"), panels = app.buttons["panels"]
+        try XCTSkipUnless(size.width < 492 && size.height > 800, "only on an iPhone held upright")
+        app.terminate()
+        // Only the workspaces have a Full View, in a panel too low for them.
+        app = XCUIApplication.minibook(scenario: "omarchy", nudgesToolbar: true, extra: ["-toolbar.nudges", "0"] + .keyboardReach(160, in: size, bottom: 34))
+        let computer = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'computer-'")).firstMatch, keys = app.element("toolbar-key-strip"), panels = app.buttons["panels"]
         let full = app.buttons["full-page"], done = app.buttons["full-page-done"]
         func place(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate { app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y)) }
         // The first session is to learn where things are. A look for them takes longer than a nudge waits.
@@ -380,14 +383,14 @@ final class ToolbarTests: XCTestCase {
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
         let button = app.element("toolbar-key-strip").exists ? app.toolbarKey("pinned-keys") : app.buttons["pinned-keys"].waitToExist()
         XCTAssertEqual(button.label, "Shortcuts")
-        button.tap()
-        app.buttons["F1–F12"].waitToExist().tap()
-        app.buttons["pinned-key.58"].waitToExist()
-        app.expectRemoteDisplay(staysAt: " 0 key presses")
-        app.buttons["More Keys"].tap()
-        app.buttons["pinned-key.80"].waitToExist()
-        // A tap on the desktop only closes it.
-        closeKeys(app)
+        closeKeys(app, opening: button) {
+            app.buttons["F1–F12"].waitToExist().tap()
+            app.buttons["pinned-key.58"].waitToExist()
+            app.expectRemoteDisplay(staysAt: " 0 key presses")
+            app.buttons["More Keys"].tap()
+            let shortcuts = app.descendants(matching: .popover).containing(.button, identifier: "edit-from-shortcuts").firstMatch
+            shortcuts.buttons["pinned-key.80"].waitToExist()
+        }
         button.tap()
         app.buttons["edit-from-shortcuts"].waitToExist().tap()
         app.buttons["close-toolbar-editor"].waitToExist().tap()
@@ -406,35 +409,162 @@ final class ToolbarTests: XCTestCase {
         }
     }
 
-    /// Closes Shortcuts with a tap on the desktop, as far as can be from the title bar, the toolbar, the grid and
-    /// the edges of the screen. iOS gives a tap that closes a popover to this app's own controls under it too.
+    /// The popover can hide controls from the app snapshot while still passing a dismissal tap to them.
     @MainActor
-    private func closeKeys(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+    private func closeKeys(_ app: XCUIApplication, opening button: XCUIElement, edge: XCUIApplication.ScreenEdge? = nil,
+                           file: StaticString = #filePath, line: UInt = #line, inspect: () -> Void = {}) {
+        struct Surface: Equatable {
+            let window, display, bar: CGRect
+            let row, keys: CGRect?
+            let keyboards: [CGRect]
+            let panels: [String: Bool]
+        }
+        let context = edge.map { "\($0)" } ?? "Editor"
+        let side = edge == .left || edge == .right
+        let strip = app.element("control-strip"), row = app.element("toolbar-keys"), keys = app.element("toolbar-key-strip")
+        func surface() -> Surface? {
+            guard let bar = try? strip.snapshot(), !bar.frame.isEmpty,
+                  let display = (try? app.remoteDisplay.snapshot())?.frame, !display.isEmpty else { return nil }
+            let window = app.windowFrame.intersection(app.frame)
+            guard !window.isEmpty, window.contains(bar.frame) else { return nil }
+            let hasRow = row.exists, hasKeys = keys.exists
+            let detached = hasRow ? (try? row.snapshot())?.frame : nil
+            let scrolling = hasKeys ? (try? keys.snapshot())?.frame : nil
+            guard !hasRow || detached?.isEmpty == false, !hasKeys || scrolling?.isEmpty == false else { return nil }
+            if let scrolling, !(detached ?? bar.frame).insetBy(dx: -1, dy: -1).contains(scrolling) { return nil }
+            var keyboards: [CGRect] = []
+            for keyboard in app.keyboards.allElementsBoundByIndex {
+                guard let frame = (try? keyboard.snapshot())?.frame, !frame.isEmpty else { return nil }
+                keyboards.append(frame)
+            }
+            var panels: [String: Bool] = [:]
+            if let folded = bar.descendant("panels") {
+                guard !folded.label.isEmpty else { return nil }
+                panels[folded.label] = folded.isSelected
+            } else {
+                for id in ["show-apps", "show-workspaces", "show-system-keyboard", "show-mac-keyboard", "show-trackpad", "expand-trackpad"] {
+                    panels[id] = bar.descendant(id)?.isSelected
+                }
+                guard panels["show-system-keyboard"] != nil || panels["show-mac-keyboard"] != nil,
+                      panels["show-trackpad"] != nil || panels["expand-trackpad"] != nil else { return nil }
+            }
+            return Surface(window: window, display: display, bar: bar.frame, row: detached, keys: scrolling,
+                           keyboards: keyboards, panels: panels)
+        }
+
+        func frames(_ type: XCUIElement.ElementType, in part: any XCUIElementSnapshot) -> [CGRect] {
+            (part.elementType == type ? [part.frame] : []) + part.children.flatMap { frames(type, in: $0) }
+        }
+        let idle = "typed “”, 0 key presses, 0 clicks, 0 secondary clicks, 0 scrolls, 0 touches, 0 passwords"
+        let bar = strip.frameAtRest(file: file, line: line)
+        guard let before = surface(), before.bar == bar, let underlying = try? app.snapshot(),
+              (app.remoteDisplay.value as? String)?.contains(idle) == true, button.isHittable else {
+            return XCTFail("\(context) Shortcuts are not ready on a settled toolbar", file: file, line: line)
+        }
+        let navigation = frames(.navigationBar, in: underlying)
+        if side {
+            guard let settled = try? app.snapshot(), frames(.navigationBar, in: settled) == navigation else {
+                return XCTFail("\(context) navigation changed before opening", file: file, line: line)
+            }
+        }
+        button.tap()
+        inspect()
         let edit = app.buttons["edit-from-shortcuts"].waitToExist(file: file, line: line)
-        var taken = [edit.frame.union(app.element("shortcut-pages").waitToExist(file: file, line: line).frame).insetBy(dx: -12, dy: -12)]
-        func look(_ part: XCUIElementSnapshot) {
-            if [.button, .navigationBar, .popover, .segmentedControl].contains(part.elementType)
-                || ["control-strip", "laptop-controls"].contains(part.identifier) { taken.append(part.frame) }
-            part.children.forEach(look)
+        let pages = app.element("shortcut-pages").waitToExist(file: file, line: line)
+
+        if edge != nil { settle() }
+
+        struct Grid: Equatable {
+            let header, picker: CGRect
+            let popovers, titles: [CGRect]
+            var frame: CGRect { header.union(picker) }
         }
-        guard let screen = try? app.snapshot() else { return XCTFail("nothing to look at", file: file, line: line) }
-        look(screen)
-        // The edges of the screen, and the status bar, are the system's: a tap there may never reach the popover.
-        let window = screen.frame, display = app.remoteDisplay, desktop = display.frame
-        taken.append(CGRect(x: window.minX, y: window.minY, width: window.width, height: 64))
-        func room(_ point: CGPoint) -> CGFloat {
-            taken.map { hypot(max($0.minX - point.x, 0, point.x - $0.maxX), max($0.minY - point.y, 0, point.y - $0.maxY)) }
-                .reduce(min(point.x - window.minX, window.maxX - point.x, window.maxY - point.y), min)
+        let window = before.window, desktop = before.display.intersection(window)
+        func exposed() -> (grid: Grid, places: [CGRect])? {
+            guard surface() == before, let screen = try? app.snapshot(),
+                  let header = screen.descendant("edit-from-shortcuts")?.frame, !header.isEmpty,
+                  let picker = screen.descendant("shortcut-pages")?.frame, !picker.isEmpty,
+                  desktop.width > 32, desktop.height > 32 else { return nil }
+            let grid = Grid(header: header, picker: picker, popovers: frames(.popover, in: screen), titles: frames(.navigationBar, in: screen))
+            var places = [desktop.insetBy(dx: 16, dy: 16)]
+            func exclude(_ frame: CGRect) {
+                guard !frame.isEmpty else { return }
+                let blocked = frame.insetBy(dx: -16, dy: -16)
+                places = places.flatMap { area -> [CGRect] in
+                    let overlap = area.intersection(blocked)
+                    guard !overlap.isEmpty else { return [area] }
+                    return [
+                        CGRect(x: area.minX, y: area.minY, width: area.width, height: overlap.minY - area.minY),
+                        CGRect(x: area.minX, y: overlap.maxY, width: area.width, height: area.maxY - overlap.maxY),
+                        CGRect(x: area.minX, y: overlap.minY, width: overlap.minX - area.minX, height: overlap.height),
+                        CGRect(x: overlap.maxX, y: overlap.minY, width: area.maxX - overlap.maxX, height: overlap.height),
+                    ].filter { !$0.isEmpty }
+                }
+            }
+            exclude(CGRect(x: window.minX, y: window.minY, width: window.width, height: 64))
+            exclude(CGRect(x: window.minX, y: window.maxY - 34, width: window.width, height: 34))
+            exclude(bar)
+            if let row = before.row { exclude(row) }
+            if let keys = before.keys { exclude(keys) }
+            before.keyboards.forEach(exclude)
+            exclude(grid.frame.insetBy(dx: -16, dy: -16))
+            let controls = ["control-strip", "toolbar-keys", "toolbar-key-strip", "laptop-controls", "deck-trackpad", "mac-keyboard", "more-panel"]
+            func look(_ part: any XCUIElementSnapshot) {
+                if [.button, .navigationBar, .popover, .segmentedControl, .keyboard, .key, .statusBar, .tabBar].contains(part.elementType)
+                    || controls.contains(part.identifier) { exclude(part.frame) }
+                part.children.forEach(look)
+            }
+            look(underlying)
+            look(screen)
+            return (grid, places)
         }
-        let places = (1..<20).flatMap { x in (1..<20).map { y in CGVector(dx: Double(x) / 20, dy: Double(y) / 20) } }
-        func at(_ place: CGVector) -> CGPoint {
-            CGPoint(x: desktop.minX + place.dx * desktop.width, y: desktop.minY + place.dy * desktop.height)
+
+        // At large sizes a side strip and the popover can cover every tap below the title.
+        // Check the actual frames across the full height, independently of the padding around the grid.
+        func coversDesktop(_ grid: Grid) -> Bool {
+            guard side, bar.height > bar.width, navigation.count == 1, let title = navigation.first,
+                  grid.titles.isEmpty || grid.titles == navigation, window.contains(title), !title.isEmpty,
+                  title.minY <= window.minY + 64, title.maxY >= window.minY + 64,
+                  title.minX <= desktop.minX, title.maxX >= desktop.maxX,
+                  grid.popovers.count == 1, let popover = grid.popovers.first, window.contains(popover),
+                  popover.contains(grid.frame),
+                  !popover.contains(bar) else { return false }
+            let left = desktop.minX + 16, right = desktop.maxX - 16
+            let top = max(desktop.minY, title.maxY) + 16, bottom = min(desktop.maxY, window.maxY - 34) - 16
+            let (first, last) = edge == .left ? (bar, popover) : (popover, bar)
+            return top < bottom && bar.minY <= top && bar.maxY >= bottom && popover.minY <= top && popover.maxY >= bottom
+                && first.minX <= left && first.maxX >= last.minX && last.maxX >= right && first.midX < last.midX
         }
-        guard let clear = places.max(by: { room(at($0)) < room(at($1)) }), room(at(clear)) >= 16 else {
-            return XCTFail("no part of the desktop is clear of the controls", file: file, line: line)
+
+        guard let first = exposed() else { return XCTFail("\(context) missing or changed controls", file: file, line: line) }
+        if edge != nil {
+            guard desktop.contains(first.grid.frame), !before.bar.intersects(first.grid.frame) else {
+                return XCTFail("\(context) grid \(first.grid.frame) outside \(desktop) or over \(before.bar)", file: file, line: line)
+            }
         }
-        display.coordinate(withNormalizedOffset: clear).tap()
-        XCTAssertTrue(edit.waitForNonExistence(timeout: 5), file: file, line: line)
+        if let area = first.places.max(by: { min($0.width, $0.height) < min($1.width, $1.height) }) {
+            let origin = app.frame.origin
+            let target = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: area.midX - origin.x, dy: area.midY - origin.y))
+            let point = target.screenPoint
+            guard let now = exposed(), now.grid == first.grid, target.screenPoint == point,
+                  area.contains(point), now.places.contains(where: { $0.contains(point) }) else {
+                return XCTFail("\(context) dismissal point changed", file: file, line: line)
+            }
+            target.tap()
+        } else {
+            guard coversDesktop(first.grid), let now = exposed(), now.grid == first.grid, now.places.isEmpty, edit.isHittable else {
+                return XCTFail("\(context) cannot establish a safe tap or complete side coverage", file: file, line: line)
+            }
+            edit.tap()
+            let done = app.buttons["close-toolbar-editor"].waitToExist(file: file, line: line)
+            done.tap()
+            XCTAssertTrue(done.waitForNonExistence(timeout: 5), "\(context) editor still open", file: file, line: line)
+        }
+        XCTAssertTrue(edit.waitForNonExistence(timeout: 5), "\(context) Edit still present", file: file, line: line)
+        XCTAssertTrue(pages.waitForNonExistence(timeout: 5), "\(context) pages still present", file: file, line: line)
+        let unchanged = app.stays { surface() == before && !edit.exists && !pages.exists }
+        XCTAssertTrue(unchanged, "\(context) toolbar, panel or keyboard changed", file: file, line: line)
+        app.expectRemoteDisplay(staysAt: idle, context, file: file, line: line)
     }
 
     /// A hardware keyboard is Shortcuts' while it is open, and the next key after it is the computer's again.
@@ -493,6 +623,88 @@ final class ToolbarTests: XCTestCase {
         app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
     }
 
+    /// With a panel open the bottom is in the middle of an upright screen, and a side can be nearer to the finger than the screen's own bottom.
+    @MainActor
+    func testTheToolbarLandsNearAPlaceAndGoesBackFromAnywhereElse() throws {
+        let app = connect()
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        app.press(.trackpad)
+        let pad = app.element("deck-trackpad").waitToExist(), strip = app.element("control-strip")
+        settle()
+        try XCTSkipUnless(pad.frame.minY > app.remoteDisplay.frame.midY, "needs the trackpad below the desktop")
+        app.moveToolbar(to: .right)
+        settle()
+        let place = strip.frame, outline = CGPoint(x: pad.frame.midX, y: pad.frame.minY - 34)
+        holdToolbar(at: CGVector(dx: outline.x + 10, dy: outline.y + 140), in: app, for: 0.2)
+        settle()
+        XCTAssertEqual(strip.frame, place)
+        holdToolbar(at: CGVector(dx: outline.x, dy: outline.y), in: app, for: 0.2)
+        strip.waitForFrame("on the outline") { $0.width > $0.height && abs($0.midY - outline.y) < 20 }
+        app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
+    }
+
+    /// The finger is still, on the bottom outline, as the trackpad comes up under it.
+    @MainActor
+    func testAPanelThatOpensDuringADragTakesTheLandingPlaceAway() throws {
+        let app = connect(extra: ["-MiniBookOpensDuringDrag", "trackpad"])
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        let strip = app.element("control-strip"), display = app.remoteDisplay.frame
+        try XCTSkipUnless(display.height > display.width, "needs the trackpad below the desktop")
+        app.moveToolbar(to: .top)
+        // The trackpad has opened by now, in the first drag.
+        app.element("deck-trackpad").waitToExist()
+        app.press(.trackpad)
+        XCTAssertTrue(app.element("deck-trackpad").waitForNonExistence(timeout: 5))
+        settle()
+        let place = strip.frame
+        holdToolbar(at: CGVector(dx: display.midX, dy: display.maxY - 30), in: app)
+        XCTAssertTrue(app.element("deck-trackpad").exists)
+        strip.waitForFrame("back at the top") { $0.width > $0.height && abs($0.midY - place.midY) < 30 }
+        app.press(.trackpad)
+        settle()
+        XCTAssertEqual(strip.frame, place)
+    }
+
+    /// Nor is a side kept for later that iOS's keyboard leaves no room for.
+    @MainActor
+    func testAKeyboardThatOpensDuringADragLeavesNoSideBehind() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = connect(extra: ["-MiniBookOpensDuringDrag", "keyboard", "-session.keyboard.pad", "system", "-session.keyboard.duo", "system"])
+        XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
+        let strip = app.element("control-strip"), display = app.remoteDisplay.frame
+        try XCTSkipUnless(app.windowFrame.width > app.windowFrame.height && app.windowFrame.height < 420, "needs an iPhone on its side")
+        holdToolbar(at: CGVector(dx: app.windowFrame.midX, dy: 30), in: app)
+        let keyboard = app.keyboards.firstMatch.waitToExist()
+        let keyboardTop = keyboard.frame.minY
+        app.press(.keyboard)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        settle()
+        XCTAssertGreaterThan(strip.frame.width, strip.frame.height)
+        let top = strip.frame
+        XCTAssertLessThan(top.midY, display.midY)
+        // Inside the left slot, below even the bottom destination once the keyboard comes up.
+        let point = CGVector(dx: top.minX + 22, dy: display.maxY - 104)
+        XCTAssertGreaterThan(point.dy - top.maxY, 76)
+        XCTAssertGreaterThan(point.dy - (keyboardTop - 8), 76)
+        holdToolbar(at: point, in: app)
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        XCTAssertTrue(app.buttons["collapse-controls"].waitForValue(containing: "Left outline cleared during hold"))
+        app.press(.keyboard)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        settle()
+        XCTAssertGreaterThan(strip.frame.width, strip.frame.height, "\(strip.frame)")
+        XCTAssertEqual(strip.frame, top)
+    }
+
+    /// Until what opens during the drag is there.
+    @MainActor
+    private func holdToolbar(at point: CGVector, in app: XCUIApplication, for duration: TimeInterval = 7) {
+        app.buttons["collapse-controls"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: XCUIApplication.toolbarHold, thenDragTo: app.coordinate(withNormalizedOffset: .zero).withOffset(point),
+                   withVelocity: .default, thenHoldForDuration: duration)
+    }
+
     /// A control that moves the toolbar takes the next touch where it was, for 400 milliseconds.
     private func settle() { Thread.sleep(forTimeInterval: 0.8) }
 
@@ -500,17 +712,15 @@ final class ToolbarTests: XCTestCase {
     func testTheKeysOpenBesideTheToolbarAtEveryEdge() {
         let app = connect(extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"])
         XCTAssertTrue(app.waitForRemoteDisplay(containing: "High Performance"))
-        let strip = app.element("control-strip"), screen = app.remoteDisplay.frame
-        for edge in [XCUIApplication.ScreenEdge.bottom, .left, .right] {
-            app.moveToolbar(to: edge)
+        func check(_ edge: XCUIApplication.ScreenEdge, line: UInt = #line) {
+            app.moveToolbar(to: edge, line: line)
             settle()
-            (app.element("toolbar-key-strip").exists ? app.toolbarKey("pinned-keys") : app.buttons["pinned-keys"]).tap()
-            let grid = app.buttons["edit-from-shortcuts"].waitToExist().frame.union(app.element("shortcut-pages").waitToExist().frame)
-            settle()
-            XCTAssertTrue(screen.contains(grid), "\(edge): \(grid) outside \(screen)")
-            XCTAssertFalse(grid.intersects(strip.frame), "\(edge): \(grid) over \(strip.frame)")
-            closeKeys(app)
+            let button = app.element("toolbar-key-strip").exists ? app.toolbarKey("pinned-keys", line: line) : app.buttons["pinned-keys"]
+            closeKeys(app, opening: button, edge: edge, line: line)
         }
+        check(.bottom)
+        check(.left)
+        check(.right)
         app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
     }
 

@@ -42,15 +42,6 @@ public struct ToolbarTravel: Sendable, Equatable {
         if start != nil, arrival == nil, Self.isSame(place, target) { arrival = time }
     }
 
-    /// The handle's place, in which ``ToolbarShift`` has the say.
-    /// - Parameter jumps: With Reduce Motion the toolbar is at its target at once.
-    public static func handle(_ length: CGFloat, at place: CGRect, to target: CGRect, jumps: Bool, isLeftToRight: Bool = true) -> CGRect {
-        guard length > 0 else { return .null }
-        let shown = ToolbarDrag.capsule(in: jumps ? target : place, isLeftToRight: isLeftToRight)
-        let end: CGRectEdge = shown.height > shown.width ? .maxYEdge : isLeftToRight ? .maxXEdge : .minXEdge
-        return shown.divided(atDistance: length, from: end).slice
-    }
-
     public var isUnseen: Bool { start != nil && sight == nil }
     public mutating func isDrawn(at time: TimeInterval) { if isUnseen { sight = time } }
 
@@ -59,6 +50,13 @@ public struct ToolbarTravel: Sendable, Equatable {
     }
 
     private func isMoving(at time: TimeInterval) -> Bool { start.map { time < min(max(arrival ?? .infinity, sight ?? .infinity), $0 + limit) } ?? false }
+
+    /// Both the bar and the separate keys can pass over the actual handle. Only new touches ask.
+    public func intercepts(_ point: CGPoint, at time: TimeInterval, handle: ToolbarShape?, pickedUp: Bool = false, panelRefuses: Bool = false) -> Bool {
+        if pickedUp, target?.contains(point) == true { return true }
+        if handle?.containsHandle(point) == true { return false }
+        return panelRefuses || refuses(point, at: time)
+    }
 
     /// Whether the point was part of the move at `time`.
     public func refuses(_ point: CGPoint, at time: TimeInterval) -> Bool {

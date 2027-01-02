@@ -9,10 +9,26 @@ made from the section for its version, so write entries as plain text for tester
 - If a connection closes while MiniBook is still preparing a file you dropped, that file is no longer sent after MiniBook
   reconnects. A notice says that it wasn't sent, and asks you to drop it again. To try it: drop a large file that's still
   in iCloud onto your computer's desktop, leave MiniBook for a minute, then come back.
+- The Mac's Apps panel is simpler. Your Spaces are in one row that you swipe sideways, and the keys below are Spotlight,
+  Mission Control and Quit. Quit now asks first, right where you tapped. Hide App, Sleep and the Mac's battery are in
+  More, and the Full View button is gone from this panel. To try it: with Show Apps on, open the apps panel and swipe
+  the Spaces, then tap Quit and Cancel.
 - The toolbar's keys ignore taps while the toolbar is moving by itself.
+- Omarchy workspaces now show windows where they are on your screen. Turn on Show Windows, resize a window or float it over another, then hold the workspace to choose a small window.
 - On computers that support resizing, Fit This Device now fills the space around the toolbar.
-  Try moving the toolbar from the bottom to the top or a side, then open and close the keyboard.
+  Drag the handle above Trackpad or Apps up for a taller trackpad or down for more desktop. Double-tap it to reset the height.
+  Open Trackpad or Apps to fit the desktop in the space left above or beside the panel. Switch between the two,
+  then close the panel to restore the larger desktop. Resizing can move windows on your computer.
   Text may look smaller in windows where Retina won't fit at every toolbar position.
+- On an open iPhone Duo, the desktop and panels now use the space below the clock on either side. On the outer screen,
+  the desktop can fit below the camera, and the trackpad, Apps and the row above iOS's keyboard reach across where clear.
+  Try opening Apps with the toolbar on the left, then turn your Duo sideways. On a folded Duo with Fit This Device,
+  tap the info button in the Apps row for Remote Login instructions when the Mac’s apps aren’t available.
+- Dragging the toolbar is steadier. It stays small and under your finger until you let go, and an outline shows only when
+  you're near a place where it can land. Let go on the outline and it lands there. Let go anywhere else and it goes back.
+  To try it: open the trackpad, hold the toolbar's handle and drag it to each side.
+- On a closed iPhone Duo held upright, the trackpad gets shorter when that makes more room for the desktop.
+  Drag the toolbar to the left, open Trackpad or Apps, then shrink the toolbar to see how much fits.
 - When MiniBook types a password and leaves Return to you, a Return button appears if the keyboard is closed.
   It stays for six seconds, or longer with VoiceOver or Switch Control on. To try it, open the trackpad, select
   a password field on your Mac, tap Mac Password, then tap Return.
@@ -94,8 +110,8 @@ made from the section for its version, so write entries as plain text for tester
   when you tap it. To try it: with the iOS keyboard open, tap More, scroll, then tap More again.
 - Paste's choices and the extra keys open over the desktop, and the iOS keyboard stays up.
 - The handle at the end of the toolbar shrinks it to a small pill when you tap it, and brings it back when you tap it again.
-  It's the lighter end with six dots. Hold it until the dots become arrows, then drag to move the toolbar. Outlines show
-  the places it can go, and the filled one is where it will land. To try it: hold the handle, then drag to each edge of
+  It's the lighter end with six dots. Hold it until the dots become arrows, then drag to move the toolbar. Near
+  each place it can go, an outline shows where it will land. To try it: hold the handle, then drag to each edge of
   the screen.
 - iPad and an open iPhone Duo now have MiniBook's own keyboard, with your computer's keys. The keyboard and trackpad
   each have a button that's always there, one tap apart. Upright, the toolbar, the desktop and the row of workspaces
@@ -150,7 +166,6 @@ made from the section for its version, so write entries as plain text for tester
 - Fixed: Open Settings on the tip beside Paste was hard to read.
 - Paste now says Nothing to Paste when you haven’t copied any text. It names the setting first only when iOS really refused.
   A copy that takes a moment to arrive, such as one from your Mac or iPad, gets up to three seconds, also with ⌘V.
-- The Apps page on an upright iPhone shows six Spaces at a time, not three. The trackpad below them is a little lower.
 - Fixed: on the Workspaces map, a wide card could show “+1” though it had room for the window.
 - Fixed: with the largest text sizes, a large label covered the desktop while you moved the toolbar.
 - Fixed: near a corner of the screen, a tip’s arrow could point past its button.
@@ -178,7 +193,7 @@ made from the section for its version, so write entries as plain text for tester
   Desktop Only is now called Fit & Hide Controls.
 - MiniBook is better at remembering whether you had the keyboard or the trackpad open. If a mouse is
   connected when a session opens, the trackpad starts hidden.
-- On an upright iPhone, Full View opens the whole Apps page. The Workspaces page has its map and buttons right in the panel,
+- On an upright iPhone, the Workspaces page has its map and buttons right in the panel,
   with a trackpad below them where there's room.
 - On the map of workspaces, those with windows have the most room, and an empty one is a small tile to tap or to drop a
   window on. To try it: drag a window to an empty workspace, and the map makes room for it.
@@ -327,7 +342,6 @@ made from the section for its version, so write entries as plain text for tester
 - App icons on the Apps page now show at once when you connect to a saved Mac again, instead of loading
   each time. MiniBook keeps them on your device, out of backups, and deletes them when you delete the
   Mac, change its address or turn Show Apps off.
-- The Mac's battery and Sleep are now on the Apps page also where there's only room for its row of keys.
 - More now has Applications, under On the Mac, which opens the Mac's Applications panel. In Edit
   Toolbar you can put it on the toolbar too. On macOS 15 and earlier it should open Launchpad instead,
   but we haven't been able to try that. If you have such a Mac, let us know what it does.

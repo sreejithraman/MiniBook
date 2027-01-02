@@ -145,6 +145,19 @@ import Testing
         #expect(!model.uiState.isDragging)
     }
 
+    @Test(arguments: [true, false]) func resizingTheTrackpadEndsIt(isFinal: Bool) async throws {
+        let model = try await Fixture().connectedModel()
+        defer { model.disconnect() }
+        model.setInputPanel(.trackpad)
+        try await drag(model, on: .deck)
+        #expect(model.uiState.isDragging)
+        model.setBottomPanelHeight(320, isFinal: isFinal)
+        #expect(!model.uiState.isDragging)
+        let pointer = model.uiState.pointer
+        touch(model, .moved, x: 320, on: .deck)
+        #expect(!model.uiState.isDragging && model.uiState.pointer == pointer)
+    }
+
     /// The button is where it ends up before what happened on the way is told.
     @Test func aDragThatIsAlreadyOverLeavesNoRing() throws {
         let ui = try Fixture().makeModel().uiState

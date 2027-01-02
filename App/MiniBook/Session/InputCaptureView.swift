@@ -31,6 +31,7 @@ struct InputCapture: View {
     var deckShowsKeys = false
     /// The deck only: the panel it belongs to.
     var deckPanel: DeckSurface?
+    var followsDesktop = false
     /// The deck only: the parts of the view that are trackpad while no finger is down, in the view's
     /// coordinates. Each is an element of its own for VoiceOver and UI tests.
     var trackpadFrames: [CGRect] = []
@@ -56,6 +57,7 @@ private struct InputCaptureHost: UIViewRepresentable {
         view.deckLayout = capture.deckLayout
         view.deckShowsKeys = capture.deckShowsKeys
         view.deckPanel = capture.deckPanel
+        view.followsDesktop = capture.followsDesktop
         view.trackpadFrames = capture.trackpadFrames
         // Read so that this view is refreshed when the status changes; the value itself is computed
         // on demand in the view.
@@ -155,6 +157,9 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     var refusesKeys: Bool { surface == .stage && (session?.controls.hasFocus == true || session?.holdsKeysBack == true || isCovered) }
     private var closedPanelWithEscape = false
     fileprivate var touchIDs: [UITouch: Int] = [:]
+    fileprivate var followsDesktop = false
+    /// Where this view was as the first of these fingers came down.
+    private var gestureOrigin = CGPoint.zero
     private var wantsKeyboardFocus = false
     fileprivate var showsSoftwareKeyboard = false
     /// Stands in for the keyboard while it should be hidden: the view stays first responder, so a
@@ -352,8 +357,15 @@ final class InputCaptureView: UIView, UIKeyInput, UIPointerInteractionDelegate {
     /// both fingers move together. The Pencil and the mouse are each a pointer of their own.
     private func forward(_ touches: Set<UITouch>, phase: TouchSample.Phase, event: UIEvent?) {
         var samples: [TouchSample] = []
+        let origin = convert(CGPoint.zero, to: nil)
+        if touchIDs.isEmpty { gestureOrigin = origin }
         for touch in touches {
-            let location = ViewPoint(touch.preciseLocation(in: self))
+            var location = ViewPoint(touch.preciseLocation(in: self))
+            if followsDesktop {
+                // A pinch on the trackpad can move its top, which is no movement of the fingers.
+                location.x += origin.x - gestureOrigin.x
+                location.y += origin.y - gestureOrigin.y
+            }
             switch touch.type {
             case .indirectPointer where surface == .stage:
                 // A mouse or trackpad click: the touch lasts as long as a button is held.

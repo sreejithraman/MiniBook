@@ -303,7 +303,7 @@ import Testing
 
 @MainActor
 @Suite(.timeLimit(.minutes(10))) struct HyprlandDeskTests {
-    private struct Shell: SSHSessionHandle {
+    struct Shell: SSHSessionHandle {
         var server = Endpoint(host: "omarchy", port: 22)
         var answer: @Sendable (String) async throws -> Data
         func makeTunnel(to peer: Endpoint, hostFromServer: String) -> any TransportProvider { SimulatedTransport(peer: peer, isTunnelled: true) }
@@ -2045,6 +2045,57 @@ private final class HeldFiles: FileTransfer {
         }
     }
 
+    /// Full View on an iPhone held upright: two in a row, as large as each other whichever is current, over a low row of the
+    /// empty ones. Selecting one moves no card.
+    @Test(arguments: [1, 2, 3, 5]) func aTallMapHasRowsInPlaceOfNarrowCards(current: Int) {
+        let size = ViewSize(width: 386, height: 620)
+        let cards = WorkspaceMapLayout(workspaces: Array(1...5), current: current, empty: [5], in: size).cards
+        #expect(cards.map(\.workspace) == [1, 2, 3, 4, 5] && cards.map(\.frame.y) == [0, 0, 288, 288, 576])
+        #expect(cards.prefix(4).allSatisfy { $0.frame.width == 189 && $0.frame.height == 280 })
+        #expect(cards[4].frame == ViewRect(x: 0, y: 576, width: 386, height: 44))
+    }
+
+    private static let tallMaps = [ViewSize(width: 304, height: 420), ViewSize(width: 359, height: 520), ViewSize(width: 386, height: 620), ViewSize(width: 424, height: 700), ViewSize(width: 366, height: 500)]
+
+    /// Empty ones between the others, also the current one: all in order, apart, in view and reached by a dragged window.
+    @Test(arguments: tallMaps, uses + [
+        Use(count: 5, filled: [1, 3, 5], current: 2), Use(count: 5, filled: [1, 3, 5], current: 3), Use(count: 5, filled: [1, 2], current: 5),
+        Use(count: 10, filled: [1, 2, 3, 8], current: 7), Use(count: 13, filled: Set(1...13), current: 9), Use(count: 10, filled: [2, 5, 6, 9], current: 2),
+    ])
+    private func everyWorkspaceOfATallMapIsInOrderAndReached(size: ViewSize, use: Use) {
+        let layout = WorkspaceMapLayout(workspaces: use.workspaces, current: use.current, empty: use.empty, in: size), cards = layout.cards
+        #expect(cards.map(\.workspace) == use.workspaces)
+        for (card, next) in zip(cards, cards.dropFirst()) {
+            #expect(next.frame.y == card.frame.y ? next.frame.x >= card.frame.maxX + 2 : next.frame.y >= card.frame.maxY + 7.99 && next.frame.x == 0)
+        }
+        // Thirteen with windows don't fit in such rows on the smallest: there they are as narrow as on any other map.
+        let least = size.width < 320 && use.filled.count == 13 ? 36 : 43.99
+        for card in cards {
+            #expect(min(card.frame.width, card.frame.height) >= least && card.frame.maxX <= size.width + 0.01 && card.frame.maxY <= size.height + 0.01, "\(card)")
+            for point in [card.frame.center, ViewPoint(x: card.frame.minX + 1, y: card.frame.minY + 1), ViewPoint(x: card.frame.maxX - 1, y: card.frame.maxY - 1)] {
+                #expect(layout.dropTarget(at: point) == card.workspace)
+            }
+            // Room for the button for the windows put away.
+            if card.workspace == use.current { #expect(card.frame.width >= 80 || card.frame.height >= 65, "\(card)") }
+        }
+    }
+
+    /// Even when a panel grows taller than it is wide, only Full View can add rows.
+    @Test func onlyATallMapHasThoseRows() {
+        func rows(_ size: ViewSize) -> Int { Set(WorkspaceMapLayout(workspaces: Array(1...5), current: 1, empty: [5], in: size).cards.map(\.frame.y)).count }
+        for deck in stride(from: 0.0, through: 1500, by: 0.5) {
+            #expect((WorkspaceMapLayout.workspacesHeight(inDeckOf: deck) ?? 0) <= WorkspaceMapLayout.highestInADeck)
+        }
+        for height in [235.0, 236, 387, 620] {
+            let cards = WorkspaceMapLayout(workspaces: Array(1...5), current: 1, empty: [5],
+                                           in: ViewSize(width: 386, height: height), inDeck: true).cards
+            #expect(Set(cards.map(\.frame.y)).count == 2)
+        }
+        #expect(rows(ViewSize(width: 200, height: 235)) == 2)
+        #expect(Self.maps.allSatisfy { $0.width > $0.height && rows($0) <= 2 })
+        #expect(rows(ViewSize(width: 386, height: 386)) == 2 && rows(ViewSize(width: 386, height: 620)) == 3)
+    }
+
     /// Two windows above each other, both by name, on an iPhone 17 Pro.
     @Test func aWorkspaceAboveEmptyOnesShowsBothItsWindows() {
         let cards = WorkspaceMapLayout(workspaces: Array(1...5), current: 1, empty: [4, 5], in: ViewSize(width: 386, height: 179)).cards
@@ -2123,6 +2174,16 @@ private final class HeldFiles: FileTransfer {
         #expect(WorkspaceMapLayout.workspacesHeight(inDeckOf: 286) == 166 && pad(286) == 64)
         #expect(WorkspaceMapLayout.workspacesHeight(inDeckOf: 333) == 197 && pad(333) == 80)
         #expect(WorkspaceMapLayout.workspacesHeight(inDeckOf: 900) == 214)
+        // What a panel is taller than that is for the one of them that is at the bottom.
+        for spare in [0.0, 27, 70, 120] {
+            for deck in [216.0, 277, 285] {
+                let cards = WorkspaceMapLayout.workspacesHeight(inDeckOf: deck, spare: spare) ?? 0
+                #expect(cards == deck - 50 + spare)
+                #expect(DeckLayout(in: ViewSize(width: 386, height: deck + spare), mapHeight: cards + 50).trackpadRegions.isEmpty)
+            }
+            #expect(WorkspaceMapLayout.workspacesHeight(inDeckOf: 286, spare: spare) == 166)
+            #expect(WorkspaceMapLayout.workspacesHeight(inDeckOf: 215, spare: spare) == nil)
+        }
     }
 
     /// Beside each other where one above the other doesn't fit, before any is only counted.

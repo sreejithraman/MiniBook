@@ -8,7 +8,7 @@ public import RemoteDesktopInteraction
 /// All the cards are always in view, in the order of their numbers, so that a window can be dragged to any
 /// of them: up to six in a row where there is width for them, otherwise in two. The workspaces with windows
 /// have the room, the current one the most with its windows side by side, and an empty one is only as large
-/// as a finger needs it.
+/// as a finger needs it. Full View held upright has more rows instead of narrow cards.
 public struct WorkspaceMapLayout: Sendable, Hashable {
     public struct Card: Sendable, Hashable, Identifiable {
         public var workspace: Int
@@ -65,6 +65,9 @@ public struct WorkspaceMapLayout: Sendable, Hashable {
     /// The room for the sign of a workspace's layout after its number.
     public static let layoutWidth = 14.0
 
+    /// The upper limit before adding any spare height below the desktop.
+    static let highestInADeck = leastWorkspaces + DeckLayout.minimumPadHeight + rowSpacing
+
     /// The height of an Omarchy desktop's workspaces on a deck this tall. On a short one they and their buttons have all of
     /// it, without a trackpad. `nil` where not even those fit.
     public static func workspacesHeight(inDeckOf height: Double) -> Double? {
@@ -73,6 +76,12 @@ public struct WorkspaceMapLayout: Sendable, Hashable {
         let beside = room - rowSpacing
         guard beside - DeckLayout.minimumPadHeight >= leastWorkspaces else { return room }
         return min(mostHeight, max(leastWorkspaces, beside - workspacesTrackpad))
+    }
+
+    /// The same on a deck that is `spare` taller than it has to be. The trackpad has that, or the workspaces where there is none:
+    /// under them it would be too low to use, and come and go as the desktop is zoomed.
+    public static func workspacesHeight(inDeckOf height: Double, spare: Double) -> Double? {
+        workspacesHeight(inDeckOf: height).map { $0 + actionsHeight + rowSpacing < height ? $0 : $0 + spare }
     }
 
     /// The height of a Mac's apps on a deck this tall, or `nil` where there is no room for them with
@@ -86,8 +95,12 @@ public struct WorkspaceMapLayout: Sendable, Hashable {
 
     /// - Parameter empty: Those without windows. The current one is as large as if it had some: it is lit, and may have the
     ///   button for the windows put away.
-    public init(workspaces: [Int], current: Int?, empty: Set<Int> = [], in size: ViewSize) {
+    public init(workspaces: [Int], current: Int?, empty: Set<Int> = [], in size: ViewSize, inDeck: Bool = false) {
         guard !workspaces.isEmpty, size.width > 0, size.height > 0 else { return }
+        if !inDeck, size.height > Self.highestInADeck, size.height > size.width, let rows = Self.tallRows(of: workspaces, empty: empty, in: size) {
+            cards = Self.cards(in: rows, widest: nil, small: empty, of: size)
+            return
+        }
         // Room for a window's name in every card.
         let least = Self.minimumTile.width + 2 * Self.padding
         let equal = (size.width - Self.spacing * Double(workspaces.count - 1)) / (Double(workspaces.count - 1) + Self.currentWidth)
@@ -117,6 +130,55 @@ public struct WorkspaceMapLayout: Sendable, Hashable {
             let other = arranged(first)
             if room(other) > most + 0.01 { (cards, most) = (other, room(other)) }
         }
+    }
+
+    /// The workspaces with windows above each other, or from four on two in a row, as large as each other whichever is
+    /// current. The empty ones are in low rows between them, or a single one is beside others that would otherwise need a row more.
+    /// `nil` where it is too low for that, or there are no windows.
+    private static func tallRows(of workspaces: [Int], empty: Set<Int>, in size: ViewSize) -> [ArraySlice<Int>]? {
+        let count = workspaces.count { !empty.contains($0) }
+        guard count > 0 else { return nil }
+        /// How many rows have windows, how many empty cards are in those, and how many rows there are: the fewer the better.
+        typealias Cost = (full: Int, beside: Int, rows: Int)
+        func cost(of row: ArraySlice<Int>, most: Int) -> Cost? {
+            let small = row.count(where: empty.contains), full = row.count - small
+            let room = size.width - spacing * Double(row.count - 1)
+            if full == 0 {
+                // Any of them can become current and need the button for windows put away.
+                return room / Double(small) >= numberWidth + awayWidth ? (0, 0, 1) : nil
+            }
+            return full <= most && small <= 1 && (room - emptySide * Double(small)) / Double(full) >= minimumTile.width + 2 * padding ? (1, small, 1) : nil
+        }
+        var fallback: [ArraySlice<Int>]?
+        for most in (count < 4 ? 1 : 2)...max(2, count) {
+            // Keep the best arrangement at each height. A preferred prefix with separate empty rows
+            // can leave too little room for the last workspaces.
+            typealias Plan = (cost: Cost, rows: [ArraySlice<Int>])
+            var best: [[Double: Plan]] = [[0: ((0, 0, 0), [])]]
+            for end in 1...workspaces.count {
+                var choices: [Double: Plan] = [:]
+                for start in 0..<end {
+                    let numbers = workspaces[start..<end]
+                    guard let row = cost(of: numbers, most: most) else { continue }
+                    let height = row.full == 0 ? emptySide : headerHeight + 44 + padding
+                    for (used, before) in best[start] {
+                        let total = used + (start == 0 ? 0 : spacing) + height
+                        let sum = (before.cost.full + row.full, before.cost.beside + row.beside, before.cost.rows + 1)
+                        if let existing = choices[total], existing.cost < sum { continue }
+                        choices[total] = (sum, before.rows + [numbers])
+                    }
+                }
+                best.append(choices)
+            }
+            let plans = best[workspaces.count]
+            guard let preferred = plans.min(by: { $0.value.cost < $1.value.cost }) else { continue }
+            if preferred.key <= size.height { return preferred.value.rows }
+            // Preserve the usual rows whenever they fit, even if that means trying more cards across.
+            if fallback == nil {
+                fallback = plans.filter { $0.key <= size.height }.values.min { $0.cost < $1.cost }?.rows
+            }
+        }
+        return fallback
     }
 
     private static func cards(in rows: [ArraySlice<Int>], widest: Int?, small: Set<Int>, of size: ViewSize) -> [Card] {
@@ -190,14 +252,17 @@ public struct WorkspaceMapLayout: Sendable, Hashable {
     /// The room for a number of two digits beside the smallest such button.
     public static let tightNumberWidth = 26.0
 
+    /// What a card has for its windows.
+    static func tileArea(in card: ViewSize) -> ViewRect {
+        ViewRect(x: padding, y: headerHeight, width: max(0, card.width - 2 * padding), height: max(0, card.height - headerHeight - padding))
+    }
+
+    /// Windows spread evenly. ``WorkspaceTiles`` has them where they are.
     /// - Parameters:
     ///   - headerReserve: What the card's header has at its end.
     ///   - numberWidth: What it has at its start.
     public static func tiles(for count: Int, in card: ViewSize, isCurrent: Bool, headerReserve: Double = 0, numberWidth: Double = numberWidth) -> Tiles {
-        let area = ViewRect(
-            x: padding, y: headerHeight,
-            width: max(0, card.width - 2 * padding), height: max(0, card.height - headerHeight - padding)
-        )
+        let area = tileArea(in: card)
         func fitting(_ length: Double, _ minimum: Double) -> Int { max(1, Int((length + tileSpacing) / (minimum + tileSpacing))) }
         let mostRows = fitting(area.height, minimumTile.height)
         // The others' are above each other, by name, for as long as they all fit that way.

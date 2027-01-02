@@ -277,6 +277,7 @@ struct MorePanel: View {
     let session: SessionModel
     @State private var page: MorePage?
     @State private var finger = RowFinger()
+    @State private var isAskingToSleep = false
     /// Why the tile that was tapped cannot be used, in place of the name for a moment.
     @State private var reason: String?
     @Environment(\.dynamicTypeSize) private var textSize
@@ -321,6 +322,9 @@ struct MorePanel: View {
             try? await Task.sleep(for: .seconds(4))
             if !Task.isCancelled { reason = nil }
         }
+        // The battery, Hide App and Sleep go by what the Mac says now.
+        .onAppear { session.macDesk.beginWatching() }
+        .onDisappear { session.macDesk.endWatching() }
         .accessibilityAction(.escape, close)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("more-panel")
@@ -372,6 +376,7 @@ struct MorePanel: View {
             .accessibilityValue(isSecure ? session.title : "\(session.title), \(String(localized: "Not Secure"))")
             .accessibilityIdentifier("connection-menu")
         }
+        if session.showsAppsPage, let battery = session.macDesk.state?.battery { MacBattery(battery: battery).fixedSize() }
         let exit = SessionCommandCatalog.moreExit
         Button(role: .destructive) { leave { session.run(exit) } } label: {
             Text(exit.title)
@@ -413,7 +418,8 @@ struct MorePanel: View {
         return ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: min(tileWidth, textSize.isAccessibilitySize ? 220 : 120)), spacing: 8, alignment: .top)], spacing: 8) {
                 ForEach(SessionCommandCatalog.moreTiles(session.controls.morePlan, in: context, hasKeyboardChoice: session.offersKeyboardChoice,
-                                                            isLargeText: textSize.isAccessibilitySize), id: \.self) { item in
+                                                            isLargeText: textSize.isAccessibilitySize,
+                                                            hasMacState: session.hasMacState), id: \.self) { item in
                     switch item {
                     case .command(let command): tile(command, in: context)
                     case .passwords:
@@ -421,6 +427,24 @@ struct MorePanel: View {
                     case .keyboards:
                         tile(symbol: "keyboard", title: String(localized: "Keyboard Type"), name: String(localized: "Keyboard Type"),
                              value: session.uiState.keyboardChoice.title, identifier: "keyboard-types") { page = .keyboards }
+                    case .hideApp:
+                        let hide = MacShortcut.hide.shortcut.title
+                        tile(symbol: "eye.slash", title: hide, name: hide, value: session.frontApp?.name,
+                             unavailable: session.canPerform(.hide) ? nil : Self.notNow, identifier: "mac-hide-app") {
+                            // First, while the Mac is still watched.
+                            session.perform(MacShortcut.hide)
+                            close()
+                        }
+                    case .sleep:
+                        tile(symbol: "moon.zzz", title: String(localized: "Sleep"), name: String(localized: "Sleep"),
+                             unavailable: session.canSleepMac ? nil : Self.notNow, identifier: "mac-sleep") { isAskingToSleep = true }
+                            // On iPad, beside the tile that asked.
+                            .confirmationDialog("Put “\(session.title)” to Sleep?", isPresented: $isAskingToSleep, titleVisibility: .visible) {
+                                // More stays open to watch the Mac until the session ends with it.
+                                Button("Sleep") { session.sleepMac() }.accessibilityIdentifier("mac-sleep-confirm")
+                            } message: {
+                                Text("Its screen goes dark and the session ends.")
+                            }
                     }
                 }
             }
@@ -465,9 +489,11 @@ struct MorePanel: View {
         }
     }
 
+    private static let notNow = String(localized: "Not available right now.")
+
     private func unavailable(_ command: SessionCommand, in context: SessionCommandContext) -> String? {
         if command == .curtain, case .unavailable(let reason) = session.features.curtain { return reason.explanation }
-        return SessionCommandCatalog.isEnabled(command, in: context) ? nil : String(localized: "Not available right now.")
+        return SessionCommandCatalog.isEnabled(command, in: context) ? nil : Self.notNow
     }
 
     private func tile(symbol: String?, isOmarchy: Bool = false, title: String, name: String, value: String? = nil, isFilled: Bool = false, isSwitch: Bool = false,

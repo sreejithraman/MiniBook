@@ -97,12 +97,12 @@ extension XCUIApplication {
     }
 
     /// Holds the toolbar's handle and takes it to the middle of `edge`, and waits until it is there.
-    func moveToolbar(to edge: ScreenEdge, file: StaticString = #filePath, line: UInt = #line) {
+    func moveToolbar(to edge: ScreenEdge, height: CGFloat = 0.5, file: StaticString = #filePath, line: UInt = #line) {
         let handle = buttons["collapse-controls"].exists ? buttons["collapse-controls"] : buttons["expand-controls"].waitToExist(file: file, line: line)
         let screen = remoteDisplay.frame
         let (x, y): (CGFloat, CGFloat) = switch edge {
-        case .left: (0.04, 0.5)
-        case .right: (0.96, 0.5)
+        case .left: (0.04, height)
+        case .right: (0.96, height)
         case .top: (0.5, 0.06)
         case .bottom: (0.5, 0.95)
         }
@@ -539,7 +539,7 @@ extension XCUIApplication {
     /// Leaves full screen from More.
     func exitFullScreen() {
         tapSessionControl("exit-full-screen")
-        navigationBars.firstMatch.waitToExist()
+        buttons["title-connection"].waitToExist()
     }
 
     // A hidden navigation bar can still be in the hierarchy. Its title is a button or static text.
