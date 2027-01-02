@@ -90,7 +90,7 @@ struct FoldContext: Hashable {
 
 /// Where everything goes on this screen. The stage and the deck each work it out, from the same facts.
 @MainActor
-struct ScreenArrangement {
+struct ScreenArrangement: Equatable {
     let screen: SessionLayout.Screen
     let contents: ToolbarContents
     let layout: SessionLayout

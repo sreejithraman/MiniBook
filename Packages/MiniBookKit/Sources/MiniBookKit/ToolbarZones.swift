@@ -101,6 +101,14 @@ public struct ToolbarContents: Sendable, Hashable {
     public var pillLength: CGFloat {
         ToolbarPlan.handle + ToolbarPlan.padding + CGFloat([keptButton != .nothing, isTransferring].count { $0 }) * ToolbarPlan.button
     }
+
+    /// Measured from the handle end. More and the pill's transfer indicator occupy the same button beside the handle.
+    public func revealedButtons(length: CGFloat, beneathPill: Bool) -> Range<CGFloat> {
+        guard beneathPill else { return 0..<length }
+        let near = keptButton == .more || isTransferring ? ToolbarShape.handleLength + ToolbarPlan.button : 0
+        let far = keptButton == .nothing || keptButton == .more ? 0 : ToolbarPlan.button + ToolbarPlan.padding / 2
+        return near..<max(near, length - far)
+    }
 }
 
 /// How the toolbar is shown at one length: the panels, the keys, the actions and the handle, always in this order. Only the

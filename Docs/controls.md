@@ -53,8 +53,8 @@
   Omarchy desktops and other computers each keep their own set, on this device. At the largest text
   sizes holding a key shows its name large, so use More there.
 - **Shrink or move the toolbar.** Tap the handle to shrink the toolbar to a small pill, and tap it again to bring it
-  back. Hold the handle until its dots become arrows, then drag it to another edge. Outlines show where it can go, and
-  the filled one is where it will land. MiniBook remembers one place for upright and one for sideways.
+  back. Hold the handle until its dots become arrows, then drag it to another edge. Near a place it can go, an
+  outline shows where it will land. Let go anywhere else and it goes back. MiniBook remembers one place for upright and one for sideways.
   With **Scale to Fit**, the desktop can use the space behind the small toolbar.
 - **On an iPhone Duo**, the toolbar starts at the bottom while the Duo is open and upright, and beside the camera while it is shut, on its side or held like a book.
   It keeps clear of the camera and clock, and gets shorter when the Dynamic Island grows. Hold its handle to

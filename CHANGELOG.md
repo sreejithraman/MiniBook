@@ -17,6 +17,9 @@ made from the section for its version, so write entries as plain text for tester
   above iOS's keyboard now use the full width of the screen wherever they're clear of the camera and clock. On an open Duo
   held sideways, so does MiniBook's keyboard. To try it: close your Duo, hold it upright with the toolbar at the bottom,
   then open the trackpad.
+- Dragging the toolbar is steadier. It stays small and under your finger until you let go, and an outline shows only when
+  you're near a place where it can land. Let go on the outline and it lands there. Let go anywhere else and it goes back.
+  To try it: open the trackpad, hold the toolbar's handle and drag it to each side.
 - When MiniBook types a password and leaves Return to you, a Return button appears if the keyboard is closed.
   It stays for six seconds, or longer with VoiceOver or Switch Control on. To try it, open the trackpad, select
   a password field on your Mac, tap Mac Password, then tap Return.
@@ -98,8 +101,8 @@ made from the section for its version, so write entries as plain text for tester
   when you tap it. To try it: with the iOS keyboard open, tap More, scroll, then tap More again.
 - Paste's choices and the extra keys open over the desktop, and the iOS keyboard stays up.
 - The handle at the end of the toolbar shrinks it to a small pill when you tap it, and brings it back when you tap it again.
-  It's the lighter end with six dots. Hold it until the dots become arrows, then drag to move the toolbar. Outlines show
-  the places it can go, and the filled one is where it will land. To try it: hold the handle, then drag to each edge of
+  It's the lighter end with six dots. Hold it until the dots become arrows, then drag to move the toolbar. Near
+  each place it can go, an outline shows where it will land. To try it: hold the handle, then drag to each edge of
   the screen.
 - iPad and an open iPhone Duo now have MiniBook's own keyboard, with your computer's keys. The keyboard and trackpad
   each have a button that's always there, one tap apart. Upright, the toolbar, the desktop and the row of workspaces
