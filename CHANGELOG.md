@@ -14,6 +14,7 @@ made from the section for its version, so write entries as plain text for tester
   More, and the Full View button is gone from this panel. To try it: with Show Apps on, open the apps panel and swipe
   the Spaces, then tap Quit and Cancel.
 - The toolbar's keys ignore taps while the toolbar is moving by itself.
+- Omarchy workspaces now show windows where they are on your screen. Turn on Show Windows, resize a window or float it over another, then hold the workspace to choose a small window.
 - On computers that support resizing, Fit This Device now fills the space around the toolbar.
   Try moving the toolbar from the bottom to the top or a side, then open and close the keyboard.
   Text may look smaller in windows where Retina won't fit at every toolbar position.

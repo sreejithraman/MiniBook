@@ -371,9 +371,8 @@ private struct WorkspaceCard: View {
         let tileArea = ViewSize(width: size.width, height: size.height - (awayPlace == .bottom ? WorkspaceMapLayout.headerHeight : 0))
         let layout = WorkspaceMapLayout.hasRoomForLayout(in: size.width, windows: all.count, headerReserve: reserve) ? state.layouts[workspace] : nil
         let startWidth = WorkspaceMapLayout.numberWidth + (layout == nil ? 0 : WorkspaceMapLayout.layoutWidth)
-        let tiles = WorkspaceMapLayout.tiles(for: all.count, in: tileArea, isCurrent: isCurrent, headerReserve: reserve, numberWidth: startWidth)
+        let tiles = WorkspaceTiles(for: all, focused: state.focusedWindow, in: tileArea, headerReserve: reserve, numberWidth: startWidth)
         let numberWidth = startWidth + (tiles.more.map { $0.y == 0 ? $0.width : 0 } ?? 0)
-        let windows = all.keeping(state.focusedWindow, inFirst: tiles.frames.count)
         ZStack(alignment: .topLeading) {
             // The whole card goes to its workspace, wherever there is no window.
             Button { if !isListOpen, !slide.isHolding { goToWorkspace() } } label: {
@@ -390,7 +389,7 @@ private struct WorkspaceCard: View {
             }
             .buttonStyle(StripButtonStyle())
             .accessibilityLabel("Workspace \(workspace)")
-            .accessibilityValue([Text("^[\(windows.count) window](inflect: true)"), state.layouts[workspace].map { Text($0.name) }].compactMap(\.self)
+            .accessibilityValue([Text("^[\(all.count) window](inflect: true)"), state.layouts[workspace].map { Text($0.name) }].compactMap(\.self)
                 .reduce(Text(verbatim: "")) { $0 == Text(verbatim: "") ? $1 : Text("\($0), \($1)") })
             .accessibilityAddTraits(isCurrent ? .isSelected : [])
             .accessibilityAction(named: "Show Windows") { if !all.isEmpty { isListOpen = true } }
@@ -408,17 +407,29 @@ private struct WorkspaceCard: View {
             case nil:
                 EmptyView()
             }
-            ForEach(Array(zip(windows, tiles.frames)), id: \.0.id) { window, frame in
-                tile(window)
-                    .frame(width: frame.width, height: frame.height)
-                    .offset(x: frame.x, y: frame.y)
+            ForEach(Array(tiles.tiles.enumerated()), id: \.element.id) { index, item in
+                tile(item)
+                    .frame(width: item.target.width, height: item.target.height)
+                    .offset(x: item.target.x, y: item.target.y)
+                    .zIndex(Double(item.level + 1))
+                    // Read in their order on the desktop, whichever is on top.
+                    .accessibilitySortPriority(-Double(index + 1))
+            }
+            ForEach(WorkspaceTiles.Edge.allCases.filter(tiles.continues.contains), id: \.self) { edge in
+                ContinuesMark(edge: edge)
+                    .frame(width: tileArea.width, height: tileArea.height - WorkspaceMapLayout.headerHeight, alignment: edge.alignment)
+                    .offset(y: WorkspaceMapLayout.headerHeight)
+                    .zIndex(Double(tiles.tiles.count + 1))
             }
             if let more = tiles.more {
-                overflow(Array(windows.dropFirst(tiles.frames.count)))
+                overflow(tiles.rest, isAlone: tiles.tiles.isEmpty)
+                    .accessibilitySortPriority(-Double(tiles.tiles.count + 1))
                     .frame(width: more.width, height: more.height)
                     .offset(x: more.x, y: more.y)
             }
         }
+        // What goes on past the card ends at its edge.
+        .clipShape(.rect(cornerRadius: KeyTone.surfaceRadius))
         .background {
             ZStack {
                 if isCurrent {
@@ -447,21 +458,34 @@ private struct WorkspaceCard: View {
         .accessibilityElement(children: .contain)
     }
 
-    private func tile(_ window: HyprlandState.Window) -> some View {
+    private func tile(_ tile: WorkspaceTiles.Tile) -> some View {
+        let window = tile.window
         let isFocused = window.id == state.focusedWindow
         let dragging = dragging(window)
+        let detail = window.label == window.title ? window.app ?? "" : window.title
         // The finger that opened the list lifts on the tile too.
-        return Button { if !isListOpen, !slide.isHolding { focus(window) } } label: { WindowTile(window: window, image: icon(window), isFocused: isFocused, isOnTile: isCurrent) }
+        return Button {
+            guard !isListOpen, !slide.isHolding else { return }
+            if tile.canBeTapped { focus(window) } else { goToWorkspace() }
+        } label: {
+            WindowTile(window: window, image: icon(window), isFocused: isFocused, isOnTile: isCurrent, isFloating: tile.isFloating, tabs: tile.tabs, cut: tile.cut, size: CGSize(width: tile.frame.width, height: tile.frame.height))
+                .frame(width: tile.frame.width, height: tile.frame.height)
+                .offset(x: tile.frame.x - tile.target.x, y: tile.frame.y - tile.target.y)
+                .frame(width: tile.target.width, height: tile.target.height, alignment: .topLeading)
+                .contentShape(.rect)
+        }
             .buttonStyle(StripButtonStyle())
             .opacity(window.id == draggedWindow ? 0.35 : 1)
             .gesture(WindowDragging(space: dragging.space) { location in
                 // Held first, the finger is on its way to a row of the list.
-                if location == nil || !slide.isHolding { dragging.onChange(location) }
+                if location == nil || !slide.isHolding && tile.canBeTapped { dragging.onChange(location) }
             } onDrop: { if !slide.isHolding { dragging.onDrop($0) } })
             // The tile has room for only one of them, and may show no more than the icon.
             .accessibilityLabel(Text(verbatim: window.label))
-            .accessibilityValue(Text(verbatim: window.label == window.title ? window.app ?? "" : window.title))
-            .accessibilityHint("Drag to move it to another workspace")
+            .accessibilityValue(tile.tabs > 1 ? Text("\(detail), ^[\(tile.tabs) window](inflect: true) in tabs") : Text(verbatim: detail))
+            .accessibilityHint(tile.canBeTapped ? "Drag to move it to another workspace" : "Use actions to move it to another workspace")
+            // No finger has to find it.
+            .accessibilityAction { focus(window) }
             .accessibilityAddTraits(isFocused ? .isSelected : [])
             .accessibilityShowsLargeContentViewer { Text(verbatim: window.title) }
             .accessibilityActions {
@@ -556,12 +580,21 @@ private struct WorkspaceCard: View {
         }
     }
 
-    private func overflow(_ windows: [HyprlandState.Window]) -> some View {
+    /// - Parameter isAlone: There is no tile on the card, and the button has their place.
+    private func overflow(_ windows: [HyprlandState.Window], isAlone: Bool) -> some View {
         let hasFocus = windows.contains { $0.id == state.focusedWindow }
         return WindowListButton(isHeld: { slide.isHolding || isListOpen }) {
             rows(for: windows)
         } label: {
-            Text(verbatim: "+\(windows.count)")
+            ViewThatFits(in: .horizontal) {
+                if isAlone {
+                    Text("^[\(windows.count) window](inflect: true)").padding(.horizontal, 6)
+                    Text(verbatim: "\(windows.count)")
+                } else {
+                    Text(verbatim: "+\(windows.count)")
+                }
+            }
+                .lineLimit(1)
                 .font(.footnote.weight(.medium).monospacedDigit())
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 // Only where there is no room for a single tile.
@@ -569,18 +602,42 @@ private struct WorkspaceCard: View {
                 .background(hasFocus ? accent.highlight : .clear, in: .rect(cornerRadius: KeyTone.cornerRadius))
                 .contentShape(.rect)
         }
-        .accessibilityLabel(Text("^[\(windows.count) more window](inflect: true) on Workspace \(workspace)"))
+        .accessibilityLabel(isAlone ? Text("^[\(windows.count) window](inflect: true)") : Text("^[\(windows.count) more window](inflect: true) on Workspace \(workspace)"))
         .accessibilityIdentifier("more-windows-\(workspace)")
     }
 }
 
-private extension [HyprlandState.Window] {
-    /// The window with the focus is always among those with a tile.
-    func keeping(_ focused: HyprlandState.Window.ID?, inFirst count: Int) -> Self {
-        guard count > 0, let index = firstIndex(where: { $0.id == focused }), index >= count else { return self }
-        var windows = self
-        windows.insert(windows.remove(at: index), at: count - 1)
-        return windows
+private extension WorkspaceTiles.Edge {
+    var alignment: Alignment {
+        switch self {
+        case .left: .leading
+        case .right: .trailing
+        case .top: .top
+        case .bottom: .bottom
+        }
+    }
+}
+
+/// At the edge of a card whose layout has more windows there.
+private struct ContinuesMark: View {
+    let edge: WorkspaceTiles.Edge
+
+    private var symbol: String {
+        switch edge {
+        case .left: "chevron.compact.left"
+        case .right: "chevron.compact.right"
+        case .top: "chevron.compact.up"
+        case .bottom: "chevron.compact.down"
+        }
+    }
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .padding(1)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
@@ -590,7 +647,19 @@ private struct WindowTile: View {
     let isFocused: Bool
     /// On the lit tile of the workspace on screen, where the others step back from the one with the focus.
     var isOnTile = false
+    /// Over others, which are not to show through.
+    var isFloating = false
+    var tabs = 1
+    var cut: Set<WorkspaceTiles.Edge> = []
+    var size = CGSize.zero
     @Environment(\.sessionAccent) private var accent
+    @ScaledMetric(relativeTo: .caption2) private var digitWidth = 7.5
+    @ScaledMetric(relativeTo: .caption2) private var digitHeight = 14
+
+    /// The number of tabs is shown whole or not at all. VoiceOver says it either way.
+    private var showsTabs: Bool {
+        tabs > 1 && size.width >= CGFloat(String(tabs).count) * digitWidth + 14 && size.height >= digitHeight + 6
+    }
 
     var body: some View {
         // By the size of the tile and never by the name, so that the tiles of a card look alike.
@@ -605,21 +674,47 @@ private struct WindowTile: View {
                 .padding(.horizontal, 4)
                 nameBesideIcon(width: 62)
                 WindowIcon(window: window, image: image, side: 22)
+                WindowIcon(window: window, image: image, side: 14)
             }
             Text(verbatim: window.label)
                 .frame(minWidth: 32, idealWidth: 32, maxWidth: .infinity)
                 .padding(.horizontal, 6)
             // Nothing of a name is left on a tile this narrow but its dots.
             Text(verbatim: String((window.app ?? window.label).prefix(1)).uppercased())
+            Color.clear
         }
             .font(.footnote.weight(.medium))
             .lineLimit(1)
             .truncationMode(.tail)
+            // Clear of the number of tabs, and of the sign that the layout goes on.
+            .padding(.leading, cut.contains(.left) ? 9 : 0)
+            .padding(.trailing, showsTabs ? 17 : cut.contains(.right) ? 9 : 0)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .foregroundStyle(!isFocused ? .primary : isOnTile ? accent.glyph : accent.mark)
-            .background(fill, in: .rect(cornerRadius: KeyTone.cornerRadius))
-            .flatOutline()
+            .overlay(alignment: .topTrailing) {
+                if showsTabs {
+                    Text(verbatim: "\(tabs)")
+                        .font(.caption2.weight(.bold).monospacedDigit())
+                        .padding(.horizontal, 4)
+                        .background(Color(uiColor: .systemGray3), in: .capsule)
+                        .foregroundStyle(.primary)
+                        .padding(3)
+                }
+            }
+            .background(fill, in: shape)
+            .background(isFloating ? Color(uiColor: .systemGray5) : .clear, in: shape)
+            .overlay { if isFloating { shape.stroke(.primary.opacity(0.25), lineWidth: 1) } }
+            .clipShape(shape)
+            .flatOutline(!isFloating && cut.isEmpty)
             .contentShape(.rect)
+    }
+
+    /// Square where the window goes on past the card.
+    private var shape: UnevenRoundedRectangle {
+        let radius = KeyTone.cornerRadius
+        func corner(_ edges: WorkspaceTiles.Edge...) -> CGFloat { cut.isDisjoint(with: edges) ? radius : 0 }
+        return UnevenRoundedRectangle(topLeadingRadius: corner(.left, .top), bottomLeadingRadius: corner(.left, .bottom),
+                                      bottomTrailingRadius: corner(.right, .bottom), topTrailingRadius: corner(.right, .top))
     }
 
     /// Away from the lit tile the one with the focus brings its own ground along.

@@ -771,16 +771,14 @@ final class ScreenshotTests: XCTestCase {
                 if !listed.isEmpty { app.buttons[listed].waitToExist() }
             }
         }
-        // An iPad has room for every window of these.
-        guard UIDevice.current.userInterfaceIdiom == .phone else { return }
-        capture("63d-workspace-more-windows", scenario: "omarchy-crowded", autoConnect: true, settle: 1.5) { app in
+        capture("63d-workspace-more-windows", scenario: "omarchy-layouts", autoConnect: true, settle: 1.5) { app in
             app.openWorkspaceMap()
             app.buttons["map-show-windows"].tapAtRest()
             app.buttons["Trust"].firstMatch.waitToExist().tap()
             XCTAssertTrue(app.buttons["Trust"].firstMatch.waitForNonExistence(timeout: 5))
             app.showWorkspaceMap()
-            app.buttons["more-windows-2"].waitToExist().tap()
-            app.buttons["listed-window-0xb3"].waitToExist()
+            app.buttons["more-windows-3"].waitToExist().tap()
+            app.buttons["listed-window-0xc4"].waitToExist()
         }
     }
 
