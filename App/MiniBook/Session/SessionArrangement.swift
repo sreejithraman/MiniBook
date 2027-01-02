@@ -81,7 +81,6 @@ struct SessionArrangement<Stage: View, Deck: View>: View {
             .environment(\.layoutDirection, .leftToRight)
             .ignoresSafeArea()
         }
-        .safeAreaPadding(.trailing, foldOverride == .open ? FoldContext.simulatedColumn : 0)
         // The stand-in's fold is half the height offered here; a real fold does not move when a
         // keyboard comes up.
         .ignoresSafeArea(foldOverride == nil ? [] : .keyboard)
@@ -163,6 +162,8 @@ private struct DockedArrangement<Stage: View, Deck: View>: View {
     var body: some View {
         GeometryReader { proxy in
             let fold = context.division ?? CGRect(x: 0, y: proxy.size.height / 2 - 6, width: proxy.size.width, height: 12)
+            let deckTop = proxy.safeAreaInsets.top + fold.maxY
+            let clearSides: Edge.Set = context.occlusions?.allSatisfy { $0.maxY <= deckTop } == true ? .horizontal : []
             VStack(spacing: 0) {
                 stage
                     .frame(height: max(0, fold.minY))
@@ -172,6 +173,7 @@ private struct DockedArrangement<Stage: View, Deck: View>: View {
                     .accessibilityHidden(true)
                 deck
                     .frame(maxHeight: .infinity)
+                    .ignoresSafeArea(.container, edges: clearSides)
             }
         }
         // The panes are the fold's, whatever comes up over them: a system keyboard covers the deck

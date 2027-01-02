@@ -16,18 +16,19 @@ made from the section for its version, so write entries as plain text for tester
 - The toolbar's keys ignore taps while the toolbar is moving by itself.
 - Omarchy workspaces now show windows where they are on your screen. Turn on Show Windows, resize a window or float it over another, then hold the workspace to choose a small window.
 - On computers that support resizing, Fit This Device now fills the space around the toolbar.
-  Try moving the toolbar from the bottom to the top or a side, then open and close the keyboard.
+  Drag the handle above Trackpad or Apps up for a taller trackpad or down for more desktop. Double-tap it to reset the height.
+  Open Trackpad or Apps to fit the desktop in the space left above or beside the panel. Switch between the two,
+  then close the panel to restore the larger desktop. Resizing can move windows on your computer.
   Text may look smaller in windows where Retina won't fit at every toolbar position.
-- On an iPhone Duo, panels no longer leave an empty strip below the camera. The trackpad, the apps panel and the row of apps
-  above iOS's keyboard now use the full width of the screen wherever they're clear of the camera and clock. On an open Duo
-  held sideways, so does MiniBook's keyboard. To try it: close your Duo, hold it upright with the toolbar at the bottom,
-  then open the trackpad.
+- On an open iPhone Duo, the desktop and panels now use the space below the clock on either side. On the outer screen,
+  the desktop can fit below the camera, and the trackpad, Apps and the row above iOS's keyboard reach across where clear.
+  Try opening Apps with the toolbar on the left, then turn your Duo sideways. On a folded Duo with Fit This Device,
+  tap the info button in the Apps row for Remote Login instructions when the Mac’s apps aren’t available.
 - Dragging the toolbar is steadier. It stays small and under your finger until you let go, and an outline shows only when
   you're near a place where it can land. Let go on the outline and it lands there. Let go anywhere else and it goes back.
   To try it: open the trackpad, hold the toolbar's handle and drag it to each side.
-- On an iPhone Duo held upright with the toolbar at a side or the top, the trackpad and the apps panel now start right below the desktop,
-  so there's no empty gap between them. The trackpad gets the extra height, and gives it back when you zoom in. To try it:
-  drag the toolbar to the left edge, open the trackpad, then zoom in and out.
+- On a closed iPhone Duo held upright, the trackpad gets shorter when that makes more room for the desktop.
+  Drag the toolbar to the left, open Trackpad or Apps, then shrink the toolbar to see how much fits.
 - When MiniBook types a password and leaves Return to you, a Return button appears if the keyboard is closed.
   It stays for six seconds, or longer with VoiceOver or Switch Control on. To try it, open the trackpad, select
   a password field on your Mac, tap Mac Password, then tap Return.

@@ -119,7 +119,7 @@ public enum ScenarioCatalog {
         "drop-files", "drop-displays", "slow-files", "reconnect-fails",
         "remote-closed", "files-send-only", "file-drag", "remote-drag", "omarchy", "omarchy-crowded", "omarchy-hidden", "omarchy-layouts", "omarchy-overlap", "omarchy-new", "omarchy-no-ssh", "omarchy-asleep", "omarchy-theme",
         "omarchy-ten", "omarchy-locked", "showcase", "saved-nearby",
-        "mac-apps", "mac-spaces-one", "mac-spaces-eight", "mac-spaces-displays", "mac-spaces-backup", "mac-spaces-off", "mac-accent",
+        "mac-apps", "mac-apps-fit", "mac-spaces-one", "mac-spaces-eight", "mac-spaces-displays", "mac-spaces-backup", "mac-spaces-off", "mac-accent",
         "locked", "locked-asleep", "locked-apps", "password-field", "password-field-notice", "password-field-only", "password-field-closes", "password-field-drops",
     ]
 
@@ -439,7 +439,7 @@ public enum ScenarioCatalog {
             setup.hyprland = hyprland
             if name == "omarchy-locked" { setup.lockScreen = ScriptedLockScreen(password: "linux", desktop: hyprland) }
             return setup
-        case "mac-apps", "mac-spaces-one", "mac-spaces-eight", "mac-spaces-displays", "mac-spaces-backup", "mac-spaces-off", "mac-accent":
+        case "mac-apps", "mac-apps-fit", "mac-spaces-one", "mac-spaces-eight", "mac-spaces-displays", "mac-spaces-backup", "mac-spaces-off", "mac-accent":
             // A Mac with Remote Login on: its Spaces and running apps on the Apps page, once signed in
             // over SSH. The backup's tells only what is on screen, and "mac-spaces-off" has the shortcuts
             // that move between them turned off. "mac-accent" has purple as its accent colour.
@@ -464,6 +464,7 @@ public enum ScenarioCatalog {
             mac.canStep = name != "mac-spaces-off"
             if name == "mac-accent" { mac.accent = 5 }
             setup.mac = ScriptedMac(mac)
+            if name == "mac-apps-fit" { setup.primaryComputer = { $0.display = .fitToDevice } }
             return setup
         case "locked", "locked-asleep":
             // The Mac locks a moment after connecting, and unlocks for its password and Return. Its

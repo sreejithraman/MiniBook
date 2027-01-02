@@ -539,7 +539,7 @@ extension XCUIApplication {
     /// Leaves full screen from More.
     func exitFullScreen() {
         tapSessionControl("exit-full-screen")
-        navigationBars.firstMatch.waitToExist()
+        buttons["title-connection"].waitToExist()
     }
 
     // A hidden navigation bar can still be in the hierarchy. Its title is a button or static text.

@@ -95,6 +95,22 @@ final class SessionFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testFitThisDeviceResizesOnceForAppsAndTrackpadTogether() {
+        let app = XCUIApplication.minibook(scenario: "fit-to-device", autoConnect: true, extra: ["-session.inputPanel", "hidden"])
+        app.expectRemoteDisplay(staysAt: ", display requests 0")
+        app.press(.trackpad)
+        app.element("deck-trackpad").waitToExist()
+        app.expectRemoteDisplay(staysAt: ", display requests 1")
+        app.press(.desktop)
+        XCTAssertTrue(app.wait(5) { app.isOpen(.desktop) })
+        app.expectRemoteDisplay(staysAt: ", display requests 1")
+        app.press(.trackpad)
+        app.expectRemoteDisplay(staysAt: ", display requests 1")
+        app.press(.trackpad)
+        app.expectRemoteDisplay(staysAt: ", display requests 2")
+    }
+
+    @MainActor
     func testEachTurnResizesOnceWithTheKeyboardOpenOrInFullScreen() throws {
         let app = XCUIApplication.minibook(scenario: "fit-to-device", autoConnect: true)
         let screen = app.remoteDisplay.waitToExist().frame

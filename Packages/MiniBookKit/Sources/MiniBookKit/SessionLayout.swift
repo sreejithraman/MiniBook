@@ -17,6 +17,8 @@ public struct SessionLayout: Sendable, Hashable {
         public var free: Range<CGFloat>
         /// In full screen the desktop has the column while nothing else is there, except for this much of it.
         public var covered: CGFloat?
+        /// Where the column starts when the clock is away.
+        public var cameraEnd: CGFloat?
         /// Of a camera in it, from the side of the screen.
         public var centre: CGFloat?
 
@@ -84,6 +86,25 @@ public struct SessionLayout: Sendable, Hashable {
         /// Of a Duo held like a book, across the screen.
         public var fold: Range<CGFloat>?
         public var column: Column?
+        /// The clock and signal can occupy a corner of the inner display. The rest of that edge is usable.
+        fileprivate var status: CGRect?
+        fileprivate var sizingDisplay = false
+
+        public mutating func useInnerDisplay(occlusions: [CGRect]?) {
+            guard !isWindowed else { return }
+            column = nil
+            guard let occlusions else { return }
+            let bounds = occlusions.filter { $0.intersects(CGRect(origin: .zero, size: size)) && $0.maxY > safe.top }
+                .reduce(CGRect.null) { $0.union($1) }
+            // Keep the system margin if the obstruction extends down the side.
+            guard bounds.isNull || (bounds.maxY < size.height / 2 && (bounds.maxX < size.width / 2 || bounds.minX > size.width / 2)) else { return }
+            status = bounds.isNull ? nil : bounds
+            if abs(safe.left - safe.right) > SessionLayout.thickness / 2 {
+                let margin = min(safe.left, safe.right)
+                safe.left = margin
+                safe.right = margin
+            }
+        }
         /// How far up from the bottom of the screen its keyboard goes, on screen or not. The other panels go as far.
         public var keyboard: CGFloat
         /// It is MiniBook's own, which is a panel like the others: beside a toolbar at a side, never under it.
@@ -98,6 +119,16 @@ public struct SessionLayout: Sendable, Hashable {
         public var isLeftToRight: Bool
         /// A panel below the desktop may have what that leaves empty above it, unless the toolbar is between the two. As on a Duo.
         public var hasTallPanels = false
+        /// What shares the panel with the trackpad on the outer display.
+        public enum PadContent: Sendable, Hashable { case trackpad, apps, workspaces, spaces, appNotice }
+        public var padContent: PadContent?
+        /// Reserve the same room on both pages, including before the first list of apps arrives.
+        public struct BottomPanel: Sendable, Hashable {
+            var content: PadContent
+            var height: Double?
+            public internal(set) var inlineNotice = true
+        }
+        public var bottomPanel: BottomPanel?
         /// The squares in the lower corners with which an iPad's window is resized, also the one that shows nothing. The system
         /// takes a finger there first.
         public var grip: CGFloat
@@ -119,6 +150,21 @@ public struct SessionLayout: Sendable, Hashable {
             self.aspect = aspect.isFinite && aspect > 0 ? aspect : 1.6
             self.isLeftToRight = isLeftToRight
             self.grip = grip
+        }
+
+        /// In laptop pose the upper pane has no toolbar or panel of its own.
+        public var dockedInsets: ViewInsets {
+            let room = clear(CGRect(x: safe.left, y: safe.top, width: size.width - safe.left - safe.right, height: size.height - safe.top))
+            return ViewInsets(top: room.minY, left: room.minX, bottom: safe.bottom, right: size.width - room.maxX)
+        }
+
+        /// Whichever side of the clock fits more of this desktop.
+        fileprivate func clear(_ room: CGRect) -> CGRect {
+            guard let status, room.intersects(status) else { return room }
+            let beside = status.midX < size.width / 2 ? room.divided(atDistance: status.maxX - room.minX, from: .minXEdge).remainder
+                : room.divided(atDistance: room.maxX - status.minX, from: .maxXEdge).remainder
+            let below = room.divided(atDistance: status.maxY - room.minY, from: .minYEdge).remainder
+            return min(below.width, below.height * aspect) > min(beside.width, beside.height * aspect) ? below : beside
         }
 
         /// Panels are beside the desktop, not below it.
@@ -169,6 +215,8 @@ public struct SessionLayout: Sendable, Hashable {
     public let isPanelBeside: Bool
     /// Of the open panel. The keyboard's has the row of apps above the keys, if any.
     public let panel: CGRect?
+    /// Decide which rows fit before sharing space between the desktop and the trackpad.
+    public let basePanelHeight: CGFloat?
     /// The row of apps is at the top of the panel.
     public let showsAppRow: Bool
     /// `nil` without MiniBook's own keyboard, or with no row or panel.
@@ -180,7 +228,11 @@ public struct SessionLayout: Sendable, Hashable {
     /// How wide the panel beside the desktop can be dragged. `nil` for one that is below it, or half of a book, or where there
     /// is only room for the least.
     public let panelWidths: ClosedRange<CGFloat>?
+    public let panelHeights: ClosedRange<CGFloat>?
+    public static let heightHandleInset: CGFloat = 16
+    public static let heightHandleTarget: CGFloat = 32
     public let isPanelTall: Bool
+    private var pictureBottomWithoutClock: CGFloat?
 
     /// The toolbar across its length, and with the room between it and what is beside it.
     public static let thickness: CGFloat = 52
@@ -227,11 +279,23 @@ public struct SessionLayout: Sendable, Hashable {
     }
 
     /// The expanded toolbar at its saved edge and at each other edge where it fits.
-    public static func displayPanes(on screen: Screen, position: ControlStripPosition?, contents: ToolbarContents) -> (size: CGSize, alternatives: [CGSize]) {
-        let chosen = SessionLayout(screen, panel: nil, position: position, contents: contents)
+    public static func displayPanes(on screen: Screen, position: ControlStripPosition?, contents: ToolbarContents,
+                                    trackpad: Bool = false, hasAppRow: Bool = false, panelWidth: CGFloat? = nil)
+        -> (size: CGSize, alternatives: [CGSize]) {
+        var screen = screen
+        // A changing clock or desktop aspect must not feed back into the next display request.
+        screen.status = nil
+        screen.risen = nil
+        screen.aspect = 1.6
+        screen.sizingDisplay = true
+        func layout(_ position: ControlStripPosition?) -> SessionLayout {
+            SessionLayout(screen, panel: trackpad ? .trackpad : nil, position: position, contents: contents,
+                          hasAppRow: hasAppRow && !screen.hasOwnKeyboard, panelWidth: panelWidth)
+        }
+        let chosen = layout(position)
         var alternatives: [CGSize] = []
         for edge in DisplayEdge.allCases where edge != chosen.edge {
-            let other = SessionLayout(screen, panel: nil, position: .init(edge: edge), contents: contents)
+            let other = layout(.init(edge: edge))
             let size = other.desktop.size
             if other.edge == edge, size != chosen.desktop.size, !alternatives.contains(size) {
                 alternatives.append(size)
@@ -247,6 +311,7 @@ public struct SessionLayout: Sendable, Hashable {
         if let column = screen.column { return ControlStripPosition(edge: column.edge) }
         if screen.isUpright { return ControlStripPosition(edge: .bottom) }
         var usual = screen
+        usual.status = nil
         usual.aspect = 1.6
         usual.risen = nil
         let side = ControlStripPosition(edge: screen.isLeftToRight ? .right : .left, fraction: 0)
@@ -293,8 +358,8 @@ public struct SessionLayout: Sendable, Hashable {
 
         // iOS's keyboard is as wide as the screen, whatever is beside the desktop.
         let keyboard = min(kind == .keyboard ? screen.risen ?? screen.keyboard : screen.keyboard, height)
-        let reach = keyboard + (raisesPanels && keyboard > 0 ? Self.appRow : 0)
-        let panelTop = height - reach
+        var reach = keyboard + (raisesPanels && keyboard > 0 ? Self.appRow : 0)
+        var panelTop = height - reach
         var panelFrame: CGRect?
         var isAcross = false
         if kind == .keyboard, !screen.hasOwnKeyboard, reach > 0 {
@@ -308,8 +373,11 @@ public struct SessionLayout: Sendable, Hashable {
         let barEnd = height - screen.barMargin
         let bottom = isAcross ? min(panelTop - Self.gap, barEnd) : barEnd
         func sideSpan(to bottom: CGFloat) -> Range<CGFloat> {
-            let start = column.map { max($0.free.lowerBound + Self.gap, screen.isFullScreen ? 12 : 0) }
+            var start = column.map { max($0.free.lowerBound + Self.gap, screen.isFullScreen ? 12 : 0) }
                 ?? max(free.top, Self.gap) + (isWide ? 0 : Self.gap)
+            if let status = screen.status, (status.midX < width / 2) == (edge == .left) {
+                start = max(start, status.maxY + Self.gap)
+            }
             let end = min(bottom, height - screen.grip)
             return start..<max(start, min(end, column.map { $0.free.upperBound } ?? end))
         }
@@ -398,6 +466,14 @@ public struct SessionLayout: Sendable, Hashable {
 
         let isBeside = kind != nil && kind != .keyboard && isWide
         let isBelow = kind != nil && (kind == .keyboard ? screen.hasOwnKeyboard : !isWide)
+        if isBelow, kind == .trackpad || kind == .page, let panel = screen.bottomPanel,
+           let heights = Self.heights(for: panel, on: screen, edge: edge, usual: reach) {
+            panelHeights = heights.range
+            reach = min(max(panel.height.map { CGFloat($0) } ?? heights.usual, heights.range.lowerBound), heights.range.upperBound)
+            panelTop = height - reach
+        } else {
+            panelHeights = nil
+        }
         if isBelow, !edge.isVertical {
             panelFrame = CGRect(x: 0, y: panelTop, width: width, height: reach)
             free.bottom = panelTop - Self.gap
@@ -405,7 +481,12 @@ public struct SessionLayout: Sendable, Hashable {
         }
 
         if !edge.isVertical {
+            let y = edge == .bottom ? min(free.bottom, barEnd) - Self.thickness : max(free.top, Self.gap)
             var room = Self.offHinge(free.left..<max(free.left, free.right), of: screen)
+            if let status = screen.status, y < status.maxY {
+                if status.midX < width / 2 { room = min(room.upperBound, max(room.lowerBound, status.maxX))..<room.upperBound }
+                else { room = room.lowerBound..<max(room.lowerBound, min(room.upperBound, status.minX)) }
+            }
             // Also above a panel, so that opening one moves no button.
             if edge == .bottom, screen.grip > 0 {
                 let start = max(room.lowerBound, screen.grip - 12)
@@ -414,7 +495,6 @@ public struct SessionLayout: Sendable, Hashable {
             let most = max(ToolbarPlan.button, room.length - 24)
             plan = .fitting(most, contents: contents)
             let length = min(most, plan.length(of: contents))
-            let y = edge == .bottom ? min(free.bottom, barEnd) - Self.thickness : max(free.top, Self.gap)
             slot = CGRect(x: room.lowerBound + 12 + (most - length) * place.fraction, y: y, width: length, height: Self.thickness)
             if edge == .bottom { free.bottom = slot.minY - Self.gap } else { free.top = slot.maxY + Self.gap }
             if !collapsed {
@@ -441,6 +521,10 @@ public struct SessionLayout: Sendable, Hashable {
                 panelFrame = CGRect(x: x, y: top, width: length, height: free.bottom - top)
                 if isLeft { picture.left = max(picture.left, x + length + Self.gap) } else { picture.right = min(picture.right, x - Self.gap) }
             }
+            if let status = screen.status, let panel = panelFrame, panel.intersects(status) {
+                let start = status.maxY + Self.gap
+                panelFrame = CGRect(x: panel.minX, y: start, width: panel.width, height: max(0, panel.maxY - start))
+            }
         } else if isBelow, edge.isVertical {
             let top = max(free.top, panelTop)
             if screen.hasOwnKeyboard {
@@ -461,14 +545,128 @@ public struct SessionLayout: Sendable, Hashable {
         self.isInColumn = isInColumn
         isCollapsed = collapsed
         keys = keysFrame
-        panel = panelFrame
+        basePanelHeight = panelFrame?.height
         isPanelBeside = isBeside
         // Under a toolbar at the bottom it would have to take that along, and the keyboard has its own height.
-        isPanelTall = screen.hasTallPanels && isBelow && edge != .bottom && kind != .keyboard
+        let automatic = panelHeights == nil || screen.bottomPanel?.height == nil
+        isPanelTall = automatic && screen.hasTallPanels && isBelow && edge != .bottom && kind != .keyboard
         panelWidths = widths
         showsAppRow = hasAppRow && panelFrame != nil && kind != .more && (kind != .keyboard || raisesPanels || topRow != nil)
-        desktop = CGRect(x: picture.left, y: picture.top, width: max(0, picture.right - picture.left), height: max(0, picture.bottom - picture.top))
         bar = collapsed ? Self.pill(in: slot, edge: edge, contents: contents, isLeftToRight: screen.isLeftToRight) : slot
+        var room = screen.clear(CGRect(x: picture.left, y: picture.top, width: max(0, picture.right - picture.left), height: max(0, picture.bottom - picture.top)))
+        if screen.hasTallPanels, isBelow, kind != .keyboard, !isInColumn, let side = screen.column, let frame = panelFrame {
+            let saving = edge.isVertical && panelHeights == nil ? Self.sparePad(in: frame, content: screen.padContent) : 0
+            let limit = room.maxY + saving
+            // Give back only the height that buys a larger picture. A tall desktop fits beside the camera,
+            // a wide one below it. The collapsed handle can still be in the way on the way down.
+            let aspect = screen.aspect
+            func extended(_ rect: CGRect) -> CGRect {
+                let height = screen.sizingDisplay ? limit - rect.minY : min(limit - rect.minY, rect.width / aspect)
+                return CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: max(rect.height, height))
+            }
+            let beside = extended(room)
+            if !collapsed || !bar.intersects(beside) { room = beside }
+            if side.free.lowerBound > 0, side.free.upperBound >= limit {
+                let left = side.edge == .left ? 0 : room.minX
+                let right = side.edge == .right ? width : room.maxX
+                func below(_ end: CGFloat) -> CGRect {
+                    let top = max(room.minY, end + Self.gap)
+                    return extended(CGRect(x: left, y: top, width: right - left, height: max(0, picture.bottom - top)))
+                }
+                // Choose the larger clear area for a new display. With an existing picture compare its fitted width.
+                func capacity(_ rect: CGRect) -> CGFloat {
+                    screen.sizingDisplay ? rect.width * rect.height : min(rect.width, rect.height * aspect)
+                }
+                let across = panelHeights != nil && screen.sizingDisplay
+                let resizable = panelHeights != nil, toolbar = bar
+                func fits(_ candidate: CGRect) -> Bool {
+                    (!resizable || candidate.height >= Self.leastDesktop)
+                        && (across || capacity(candidate) > capacity(room)) && (!collapsed || !toolbar.intersects(candidate))
+                }
+                var under = below(side.free.lowerBound)
+                // An alert can bring the clock back. Fit around it without moving the controls under a finger.
+                if resizable, isPanelTall, !screen.sizingDisplay, screen.pose == .shutUpright,
+                   let end = side.cameraEnd, end > 0, end < side.free.lowerBound {
+                    let usual = below(end)
+                    if fits(usual) {
+                        let bottom = usual.midY + min(usual.height, usual.width / aspect) / 2
+                        pictureBottomWithoutClock = bottom
+                        under.size.height = max(0, bottom - under.minY)
+                    }
+                }
+                if fits(under) {
+                    room = under
+                }
+            }
+            panelFrame = frame.divided(atDistance: max(0, room.maxY - picture.bottom), from: .minYEdge).remainder
+        }
+        desktop = room
+        panel = panelFrame
+    }
+
+    /// Measure from the bottom of the window so that opening another page keeps the handle in place.
+    private static func heights(for panel: Screen.BottomPanel, on screen: Screen, edge: DisplayEdge, usual: CGFloat)
+        -> (range: ClosedRange<CGFloat>, usual: CGFloat)? {
+        let bottom = edge.isVertical && !screen.hasOwnKeyboard ? screen.panelMargin : DeckLayout.bottomMargin(screen.safe.bottom)
+        let insets = bottom + 16 + heightHandleInset
+        // The desktop can sit beside the clock. Only the panel and its toolbar have to start below it.
+        let top = screen.safe.top + (screen.isWindowed ? 44 : 0)
+        let desktopEnd = (edge == .top ? max(top, gap) : top) + leastDesktop
+        let clockEnd = (screen.column?.free.lowerBound ?? 0) + gap
+        let limit = screen.size.height - max(desktopEnd, clockEnd) - gap - (edge.isVertical ? 0 : depth)
+        let actions = WorkspaceMapLayout.actionsHeight + 2 * WorkspaceMapLayout.rowSpacing
+        // A short phone panel can show actions alone on a Mac or open the workspaces in Full View.
+        let compact = screen.pose == .upright && !screen.hasTallPanels && !screen.hasOwnKeyboard
+        let least: CGFloat
+        var preferred = usual
+        switch panel.content {
+        case .spaces:
+            // With MiniBook's keyboard the handle uses the gap below the shared row instead of the top inset.
+            let row = screen.hasOwnKeyboard ? MacMapLayout.target + heightHandleTarget - heightHandleInset : appRow
+            least = compact ? actions + DeckLayout.minimumPadHeight
+                : row + MacMapLayout.minimumCard.height + actions + WorkspaceMapLayout.minimumTrackpad
+            if screen.pose == .shutUpright { preferred = insets + appRow + MacMapLayout.rowHeight + actions + 128 }
+        case .appNotice, .trackpad:
+            let inline = screen.pose == .shutUpright && panel.content == .appNotice && panel.inlineNotice
+            if panel.content == .trackpad {
+                least = DeckLayout.minimumPadHeight
+            } else if inline {
+                least = DeckLayout.leastInlineHeight
+            } else {
+                least = compact ? actions + DeckLayout.minimumPadHeight : MacMapLayout.target + actions + WorkspaceMapLayout.minimumTrackpad
+            }
+            if screen.pose == .shutUpright && (inline || panel.content == .trackpad) {
+                preferred = insets + 174
+                if edge.isVertical, panel.content == .trackpad || edge == screen.column?.edge {
+                    preferred = max(preferred, usual + heightHandleInset)
+                }
+            }
+        case .workspaces:
+            least = compact ? WorkspaceMapLayout.actionsHeight + WorkspaceRowLayout.gapBelow + DeckLayout.minimumPadHeight
+                : WorkspaceMapLayout.leastWorkspaces + WorkspaceMapLayout.actionsHeight + WorkspaceMapLayout.rowSpacing
+            if screen.pose == .shutUpright { preferred = insets + WorkspaceMapLayout.leastWorkspaces + actions + 128 }
+        case .apps:
+            least = appRow + DeckLayout.minimumPadHeight
+        }
+        guard limit > insets + least else { return nil }
+        return ((insets + least)...limit, preferred)
+    }
+
+    private static func sparePad(in panel: CGRect, content: Screen.PadContent?) -> CGFloat {
+        let available = panel.height - 16 - DeckLayout.minimumPadHeight
+        switch content {
+        case .trackpad: return max(0, available)
+        case .apps: return max(0, available - appRow)
+        case .workspaces: return max(0, available - (WorkspaceMapLayout.actionsHeight + WorkspaceRowLayout.gapBelow))
+        case .appNotice:
+            guard WorkspaceMapLayout.cardsHeight(inDeckOf: panel.height - 16) == nil else { return 0 }
+            return max(0, panel.height - 16 - DeckLayout.leastInlineHeight)
+        case .spaces:
+            let deck = panel.height - 16 - appRow
+            guard let cards = MacMapLayout.height(inDeckOf: deck) else { return 0 }
+            return max(0, available - appRow - cards - WorkspaceMapLayout.actionsHeight - 2 * WorkspaceMapLayout.rowSpacing)
+        case nil: return 0
+        }
     }
 
     /// Across a book everything stays on the desktop's page.
@@ -576,10 +774,15 @@ public struct SessionLayout: Sendable, Hashable {
               viewport.viewSize == ViewSize(width: screen.size.width, height: screen.size.height) else { return 0 }
         var resting = viewport
         resting.safeAreaInsets = insets(in: screen.size)
-        var top = max(resting.contentFrame.maxY + Self.gap, desktop.minY)
+        let bottom = max(resting.contentFrame.maxY, pictureBottomWithoutClock ?? 0)
+        var top = max(bottom + Self.gap, desktop.minY)
+        if let panelHeights { top = max(top, screen.size.height - panelHeights.upperBound) }
         // In the column it stays as far below the camera and the clock.
         if let column = screen.column, column.edge == .right ? panel.maxX > screen.size.width - column.width : panel.minX < column.width {
             top = max(top, column.free.lowerBound + Self.gap)
+        }
+        if let status = screen.status, status.maxX > panel.minX, status.minX < panel.maxX {
+            top = max(top, status.maxY + Self.gap)
         }
         return max(0, panel.minY - top)
     }

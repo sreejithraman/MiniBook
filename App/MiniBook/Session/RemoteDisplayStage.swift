@@ -105,7 +105,7 @@ struct RemoteDisplayStage: View {
 
     private func stage(barEdge: HorizontalEdge?) -> some View {
         GeometryReader { proxy in
-            let stage = StageMeasurement(proxy, session: session, direction: layoutDirection, fold: fold, titleTop: titleTop)
+            let stage = StageMeasurement(proxy, session: session, direction: layoutDirection, fold: fold, hasColumnTitle: barEdge != nil, titleTop: titleTop)
             let size = stage.size, insets = stage.insets, safe = stage.safe, layout = stage.layout
             let picture = pictureInsets(size: size, safe: safe, layout: layout)
             // Words and buttons keep to the desktop's part of the screen, clear of the fold, the panel and the pill.
@@ -254,7 +254,7 @@ struct RemoteDisplayStage: View {
             .background {
                 // The renderer draws the desktop where it is told to, so each step of the way is told.
                 StageLayout(session: session, stage: stage, scale: displayScale, goal: picture, insets: picture)
-                    .animation(reduceMotion || session.uiState.isSidePanelDragged ? nil : .controls(), value: picture)
+                    .animation(reduceMotion || session.uiState.isPanelDragged ? nil : .controls(), value: picture)
                     // Turned or opened, it is another stage, and the one before has no more to say.
                     .id(size)
                     .transition(.identity)
@@ -279,20 +279,21 @@ private struct StageMeasurement {
     let panel: SessionModel.StagePanel
     let panes: (size: CGSize, alternatives: [CGSize])?
 
-    init(_ proxy: GeometryProxy, session: SessionModel, direction: LayoutDirection, fold: FoldContext, titleTop: CGFloat? = nil) {
+    init(_ proxy: GeometryProxy, session: SessionModel, direction: LayoutDirection, fold: FoldContext, hasColumnTitle: Bool, titleTop: CGFloat? = nil) {
         var margins = proxy.safeAreaInsets
         if fold.pose == .docked { margins.bottom = 0 }
         insets = margins
-        safe = ViewInsets(margins, layoutDirection: direction)
-        size = CGSize(width: proxy.size.width + safe.left + safe.right, height: proxy.size.height + safe.top + safe.bottom)
-        let arrangement = ScreenArrangement(of: session, size: size, safe: safe, fold: fold, isLeftToRight: direction == .leftToRight)
+        let measured = ViewInsets(margins, layoutDirection: direction)
+        size = CGSize(width: proxy.size.width + measured.left + measured.right, height: proxy.size.height + measured.top + measured.bottom)
+        let arrangement = ScreenArrangement(of: session, size: size, safe: measured, fold: fold, isLeftToRight: direction == .leftToRight)
+        safe = fold.pose == .docked ? arrangement.screen.dockedInsets : measured
         var screen = arrangement.screen
         screen.isLeftToRight = true
         self.screen = screen
         layout = arrangement.layout
         spareHeight = arrangement.spareHeight
         panel = session.stagePanel
-        panes = fold.pose == .docked ? nil : arrangement.displayPanes(titleTop: titleTop)
+        panes = fold.pose == .docked ? nil : arrangement.displayPanes(for: session, titleTop: titleTop, hasColumnTitle: hasColumnTitle)
     }
 }
 
@@ -435,7 +436,7 @@ struct StagePaneProbe: View {
         ZStack {
             ScreenHDRReader { session.windowScreenChanged(showsHDR: $0 || launchOptions.isHDRScreenOverride, screen: $1, maximumFPS: $2) }
             SessionArrangement(foldOverride: launchOptions.foldOverride) {
-                ConnectingPane(session: session)
+                VerticalBarEdgeReader { edge in ConnectingPane(session: session, hasColumnTitle: edge != nil) }
             } deck: {
                 EmptyView()
             }
@@ -446,13 +447,14 @@ struct StagePaneProbe: View {
 
 private struct ConnectingPane: View {
     let session: SessionModel
+    let hasColumnTitle: Bool
     @Environment(\.displayScale) private var displayScale
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.foldContext) private var fold
 
     var body: some View {
         GeometryReader { proxy in
-            let stage = StageMeasurement(proxy, session: session, direction: layoutDirection, fold: fold)
+            let stage = StageMeasurement(proxy, session: session, direction: layoutDirection, fold: fold, hasColumnTitle: hasColumnTitle)
             let largeScreen = ScreenArrangement.largeScreen(stage.size)
             // On large screens the toolbar keeps a button for each panel. Allow for them on the first request.
             Color.clear.onChange(of: largeScreen, initial: true) { _, new in session.setLargeScreen(new) }

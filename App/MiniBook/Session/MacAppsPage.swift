@@ -15,6 +15,8 @@ struct MacAppsPage: View {
     /// The same whatever the page shows, so that the keys and the trackpad below stay put. Zero in a
     /// deck with room for only the keys.
     let cardsHeight: CGFloat
+    let inlineNotice: Bool
+    @State private var explainsApps = false
     private var settings = LaptopKeyboardSettings()
     @State private var presses = 0
     @State private var images = AppIconImages()
@@ -37,9 +39,10 @@ struct MacAppsPage: View {
         return .seconds(5)
     }()
 
-    init(session: SessionModel, cardsHeight: CGFloat) {
+    init(session: SessionModel, cardsHeight: CGFloat, inlineNotice: Bool = false) {
         self.session = session
         self.cardsHeight = cardsHeight
+        self.inlineNotice = inlineNotice
     }
 
     var body: some View {
@@ -212,28 +215,23 @@ struct MacAppsPage: View {
                 .font(.footnote)
                 .foregroundStyle(Color.supportingText)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if session.showsWindows {
-                Label("The Mac Didn’t Answer", systemImage: "exclamationmark.triangle")
-                    .font(.footnote.weight(.semibold))
-                Text("MiniBook signed in, but the Mac didn’t say which apps are open. It may be at its login window, or someone else may be using its screen. Meanwhile, the keys below act on the app in front.")
-                    .font(.footnote)
-                    .foregroundStyle(Color.supportingText)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if session.offersWindows {
-                Text("See the Mac’s running apps here and switch between them. Uses SSH, so Remote Login needs to be on in the Mac’s System Settings › General › Sharing.")
-                    .font(.footnote)
-                    .foregroundStyle(Color.supportingText)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button("Show Apps") { session.setShowsWindows(true) }
-                    .buttonStyle(.compactAction)
-                    .accessibilityIdentifier("apps-show")
             } else {
-                Label("Apps Use SSH", systemImage: "terminal")
-                    .font(.footnote.weight(.semibold))
-                Text("To see the Mac’s running apps here, turn on Remote Login in its System Settings › General › Sharing. Meanwhile, the keys below act on the app in front.")
+                if session.showsWindows {
+                    Label("The Mac Didn’t Answer", systemImage: "exclamationmark.triangle")
+                        .font(.footnote.weight(.semibold))
+                } else if !session.offersWindows {
+                    Label("Apps Use SSH", systemImage: "terminal")
+                        .font(.footnote.weight(.semibold))
+                }
+                CompactAppsPage.explanation(for: session)
                     .font(.footnote)
                     .foregroundStyle(Color.supportingText)
                     .fixedSize(horizontal: false, vertical: true)
+                if !session.showsWindows, session.offersWindows {
+                    Button("Show Apps") { session.setShowsWindows(true) }
+                        .buttonStyle(.compactAction)
+                        .accessibilityIdentifier("apps-show")
+                }
             }
         }
         .padding(12)
@@ -253,6 +251,8 @@ struct MacAppsPage: View {
                     .onDisappear { session.cancelQuit(question) }
                     .transition(reduceMotion ? .opacity : .move(edge: .trailing))
                     .zIndex(1)
+            } else if inlineNotice {
+                actions(named: false)
             } else {
                 // Beside the picture there is only room for the icons. A name on only some of the keys looks broken.
                 ViewThatFits(in: .horizontal) {
@@ -280,6 +280,20 @@ struct MacAppsPage: View {
 
     private func actions(named: Bool) -> some View {
         HStack(spacing: Self.spacing) {
+            if inlineNotice {
+                Button { explainsApps = true } label: { Image(systemName: "info.circle") }
+                    .accessibilityLabel("About Show Apps")
+                    .accessibilityHint("Explains how to turn on Remote Login on your Mac.")
+                    .accessibilityIdentifier("apps-info")
+                    .alert("Remote Login", isPresented: $explainsApps) {
+                        if session.offersWindows && !session.showsWindows {
+                            Button("Show Apps") { session.setShowsWindows(true) }.accessibilityIdentifier("apps-show")
+                        }
+                        Button("Close", role: .cancel) {}
+                    } message: {
+                        CompactAppsPage.explanation(for: session)
+                    }
+            }
             ForEach(Self.shortcuts(for: session, cardsHeight: cardsHeight), id: \.self) { action($0, isNamed: named) }
         }
     }

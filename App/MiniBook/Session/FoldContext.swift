@@ -44,9 +44,6 @@ struct FoldContext: Hashable {
         return FoldContext()
     }
 
-    /// The column an iPhone Duo keeps for its camera and clock, for the stand-in that is open on its side.
-    static let simulatedColumn: CGFloat = 84
-
     /// Reads what is covered. The view has to reach under it: the system only tells about its own frame.
     @MainActor
     static func occlusions(in proxy: GeometryProxy) -> [CGRect]? {
@@ -54,23 +51,26 @@ struct FoldContext: Hashable {
         return proxy.reservedRegions(kind: .occlusion).filter(\.isActive).map(\.frame)
     }
 
-    /// The column an iPhone Duo keeps beside its camera and clock: on its side or shut, and at either side of the screen.
+    /// The column beside the camera and clock on the outer display, at either side of the screen.
     /// `nil` on every other screen, whose margins are the same at both sides. `insets` without the open panel's.
     func column(of size: CGSize, insets: ViewInsets, isFullScreen: Bool) -> SessionLayout.Column? {
         guard let occlusions, pose != .docked else { return nil }
         let isRight = insets.right > insets.left, width = isRight ? insets.right : insets.left
         guard width >= SessionLayout.thickness + 4, width - min(insets.left, insets.right) > SessionLayout.thickness / 2 else { return nil }
         let column = CGRect(x: isRight ? size.width - width : 0, y: 0, width: width, height: size.height)
-        guard let free = DeckLayout.freeSpan(height: size.height, occluded: occlusions.filter { $0.intersects(column.insetBy(dx: 12, dy: 0)) }.map { Double($0.minY)..<Double($0.maxY) })
+        guard let free = DeckLayout.freeSpan(height: size.height, occluded: occlusions.filter { $0.intersects(column) }.map { Double($0.minY)..<Double($0.maxY) })
         else { return nil }
         // The desktop does not move for what comes and goes.
         let inColumn = (leastOcclusions ?? []).filter { $0.intersects(column) }
         let covered = inColumn.map { isRight ? size.width - $0.minX : $0.maxX }.max() ?? 0
-        return SessionLayout.Column(edge: isRight ? .right : .left, width: width, free: free.lowerBound..<free.upperBound,
-                                    covered: isFullScreen ? min(covered, width) : nil,
-                                    // A camera is round and clear of the column's sides. What goes on to them is for the clock and the signal.
-                                    centre: inColumn.first { abs($0.width - $0.height) < 2 && column.insetBy(dx: 1, dy: 1).contains($0) }
-                                        .map { isRight ? size.width - $0.midX : $0.midX })
+        // A camera is round and clear of the column's sides. What goes on to them is for the clock and the signal.
+        let camera = inColumn.first { abs($0.width - $0.height) < 2 && column.insetBy(dx: 1, dy: 1).contains($0) }
+        var side = SessionLayout.Column(edge: isRight ? .right : .left, width: width, free: free.lowerBound..<free.upperBound,
+                                        covered: isFullScreen ? min(covered, width) : nil,
+                                        centre: camera.map { isRight ? size.width - $0.midX : $0.midX })
+        let usual = DeckLayout.freeSpan(height: size.height, occluded: inColumn.map { Double($0.minY)..<Double($0.maxY) })
+        side.cameraEnd = usual.map { CGFloat($0.lowerBound) }
+        return side
     }
 
     /// The context a `-MiniBookFoldOverride` argument stands for, in a container of the given size.
@@ -82,8 +82,7 @@ struct FoldContext: Hashable {
         case .book:
             return FoldContext(pose: .book, division: CGRect(x: (size.width - thickness) / 2, y: 0, width: thickness, height: size.height), isSimulated: true)
         case .open:
-            // In full screen nothing covers the column of a real one.
-            return FoldContext(occlusions: [], isSimulated: true)
+            return FoldContext(isSimulated: true)
         }
     }
 }
@@ -96,7 +95,6 @@ struct ScreenArrangement: Equatable {
     let layout: SessionLayout
     /// The panel goes up by this much more than its place in ``layout``.
     let spareHeight: CGFloat
-    private let hasColumnTitle: Bool
     private let position: ControlStripPosition?
     private let panel: SessionLayout.Panel?
     private let hasAppRow: Bool
@@ -110,7 +108,8 @@ struct ScreenArrangement: Equatable {
         let ui = session.uiState
         let isFullScreen = ui.showsFullScreen && !ui.isWindowed
         let window = ViewSize(width: size.width, height: size.height), picture = ui.viewport.contentSize
-        let column = fold.column(of: size, insets: safe, isFullScreen: isFullScreen)
+        let inner = Self.largeScreen(size) == .duo || (fold.pose != .flat && !fold.isSimulated)
+        let column = inner ? nil : fold.column(of: size, insets: safe, isFullScreen: isFullScreen)
         // The fold is told in the coordinates of the safe area.
         let division = fold.pose == .book ? fold.division?.offsetBy(dx: safe.left, dy: 0) : nil
         let hasOwnKeyboard = ui.hasOwnKeyboard
@@ -123,15 +122,25 @@ struct ScreenArrangement: Equatable {
             grip: UIDevice.current.userInterfaceIdiom == .pad ? SessionLayout.grip : 0, hasOwnKeyboard: hasOwnKeyboard,
             keyboardHasRow: session.showsWorkspaceStrip
         )
+        if inner { screen.useInnerDisplay(occlusions: fold.occlusions) }
         screen.hasTallPanels = screen.column != nil || Self.largeScreen(size) == .duo
-        self.screen = screen
-        contents = session.toolbarContents()
-        hasColumnTitle = screen.column != nil && !fold.isSimulated
-        let place = ui.toolbarPlaces[screen.pose] ?? ToolbarPlace()
-        position = place.position(on: screen)
         panel = ui.isMoreOpen ? .more : ui.isPasswordEntryPresented ? nil : ui.isKeyboardRequested || ui.deckSurface == .keyboard ? .keyboard
             : !ui.hasOverlayDeck ? nil : session.trackpadPage.isAboveTrackpad ? .page : .trackpad
         hasAppRow = session.hasAppRow
+        if screen.pose == .shutUpright {
+            if panel == .trackpad {
+                screen.padContent = !hasAppRow ? .trackpad : session.showsWorkspaceStrip ? .workspaces : .apps
+            } else if panel == .page, session.trackpadPage == .apps, hasAppRow, session.macDesk.map != nil {
+                screen.padContent = .spaces
+            } else if panel == .page, session.trackpadPage == .apps, !hasAppRow, session.bottomPanel.inlineNotice {
+                screen.padContent = .appNotice
+            }
+        }
+        if panel == .trackpad || panel == .page { screen.bottomPanel = session.bottomPanel }
+        self.screen = screen
+        contents = session.toolbarContents()
+        let place = ui.toolbarPlaces[screen.pose] ?? ToolbarPlace()
+        position = place.position(on: screen)
         panelWidth = ui.sidePanelWidth.map { CGFloat($0) }
         isCollapsed = ui.areControlsCollapsed
         lastRow = ui.topRow
@@ -147,14 +156,14 @@ struct ScreenArrangement: Equatable {
     static func largeScreen(_ size: CGSize) -> LargeScreen? { LargeScreen(size: size, isPad: UIDevice.current.userInterfaceIdiom == .pad) }
 
     /// Only the saved toolbar position counts. A drag previews other positions until the finger lifts.
-    func displayPanes(titleTop: CGFloat?) -> (size: CGSize, alternatives: [CGSize]) {
+    func displayPanes(for session: SessionModel, titleTop: CGFloat?, hasColumnTitle: Bool) -> (size: CGSize, alternatives: [CGSize]) {
         var usual = screen
         if let titleTop { usual.safe.top = titleTop }
         // A Duo can briefly show the navigation bar while changing screens. The session has its own title there.
         if hasColumnTitle { usual.safe.top = SessionScreen.columnTitleHeight }
         usual.isFullScreen = false
         usual.column?.covered = nil
-        return SessionLayout.displayPanes(on: usual, position: position, contents: contents)
+        return session.displayPanes(on: usual, position: position, contents: contents)
     }
 
     /// With the toolbar somewhere else.

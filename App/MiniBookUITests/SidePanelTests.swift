@@ -3,8 +3,7 @@
 
 import XCTest
 
-/// The trackpad beside the desktop, whose edge can be dragged, and the column of an open iPhone Duo between it
-/// and the edge of the screen.
+/// The trackpad beside the desktop and the toolbar on either side.
 final class SidePanelTests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
@@ -49,17 +48,16 @@ final class SidePanelTests: XCTestCase {
 
     /// On an open iPhone Duo, or an iPad that stands for one.
     @MainActor
-    func testTheToolbarHasTheColumnOfAnOpenDuoUntilItIsDraggedOut() throws {
+    func testTheToolbarAndTrackpadCanUseEitherSideOfAnOpenDuo() throws {
         let app = try launch(XCUIApplication.isOnDuo ? [] : ["-MiniBookFoldOverride", "open"])
         let screen = app.windowFrame
         try XCTSkipUnless(min(screen.width, screen.height) >= 600, "needs a screen as large as an open iPhone Duo's")
         let strip = app.element("control-strip"), pad = app.element("deck-trackpad")
-        func isInColumn(_ frame: CGRect) -> Bool { frame.minX >= screen.maxX - 84 && frame.height > frame.width }
-        strip.waitForFrame("in the column", where: isInColumn)
-        XCTAssertFalse(pad.frame.intersects(strip.frame))
-        app.moveToolbar(to: .left)
+        if strip.frame.minX > screen.midX || strip.frame.width > strip.frame.height { app.moveToolbar(to: .left) }
+        strip.waitForFrame("at the left edge") { $0.minX <= 9 && $0.height > $0.width }
         XCTAssertFalse(pad.frame.intersects(strip.frame))
         app.moveToolbar(to: .right)
-        strip.waitForFrame("back in the column", where: isInColumn)
+        strip.waitForFrame("at the right edge") { $0.maxX >= screen.maxX - 9 && $0.height > $0.width }
+        XCTAssertFalse(pad.frame.intersects(strip.frame))
     }
 }

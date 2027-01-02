@@ -471,6 +471,15 @@ public final class SessionModel: Identifiable {
     @ObservationIgnored private var keyRepeat: Task<Void, Never>?
     @ObservationIgnored private var activeShortcut: ActiveShortcut?
     @ObservationIgnored private var sizer: VirtualDisplaySizer?
+    /// Captured once for both pages. The keyboard can come and go, and a Mac can finish loading its apps in the meantime.
+    private struct TrackpadFit {
+        let reaches: KeyboardReaches
+        let keyboards: [LargeScreen: KeyboardChoice]
+        let hasAppRow: Bool
+        let content: SessionLayout.Screen.PadContent
+    }
+    private var trackpadFit: TrackpadFit?
+    private var fittedPanelWidth: Double?
     @ObservationIgnored private var fittedPane: ViewSize?
     @ObservationIgnored private var alternatePanes: [ViewSize] = []
     /// The pane that the current display was sized for, until the computer answers a resize.
@@ -614,6 +623,7 @@ public final class SessionModel: Identifiable {
         if computer.observeOnly { uiState.inputPanel = .hidden }
         lastShownPanel = preferences.inputPanel == .hidden ? preferences.defaultInputPanel : preferences.inputPanel
         inputPreferences = preferences
+        fittedPanelWidth = preferences.sidePanelWidth
         let gestures = preferences.gestureConfiguration
         touchInterpreter = TouchInterpreter(configuration: gestures)
         stageTrackpad = TrackpadInterpreter(configuration: gestures, zoomAnchor: .touchCentroid)
@@ -685,6 +695,7 @@ public final class SessionModel: Identifiable {
             ))
         }
         wantsWindows = savedDefaults?.bool(forKey: wantsWindowsKey) ?? false
+        updateTrackpadFit(for: uiState.inputPanel)
         for desktop in DesktopKind.allCases {
             uiState.pinned[desktop] = savedDefaults.flatMap { PinnedCommands(savedFor: desktop, in: $0) }
             uiState.keptButtonIDs[desktop] = savedDefaults?.string(forKey: ToolbarButton.preferenceKey(desktop))
@@ -1452,7 +1463,10 @@ public final class SessionModel: Identifiable {
             }
             resizeAnchor = nil
             displayedPane = pane
-            uiState.pointer = display.clamping(uiState.pointer)
+            if restart || pointerDisplay?.id == display.id {
+                uiState.pointer = display.clamping(uiState.pointer)
+                if !restart { showLocalPointer() }
+            }
         }
         if restart, let session {
             if previous?.id != display.id {
@@ -3305,6 +3319,7 @@ public final class SessionModel: Identifiable {
             keyboardClosed()
         }
         let closed = panel == .hidden ? uiState.openPanel : nil
+        updateTrackpadFit(for: panel)
         uiState.inputPanel = panel
         keepOnScreen(closed)
         if panel != .hidden, !uiState.isDeckDocked { lastShownPanel = panel }
@@ -3355,6 +3370,7 @@ public final class SessionModel: Identifiable {
         } else {
             if let before = inputPanelBeforeDocking {
                 inputPanelBeforeDocking = nil
+                updateTrackpadFit(for: before)
                 uiState.applyPanel { uiState.inputPanel = before }
                 putKeyboardAwayIfUnasked()
             }
@@ -3412,10 +3428,36 @@ public final class SessionModel: Identifiable {
     public func setSidePanelWidth(_ width: Double?, isFinal: Bool = true) {
         if uiState.isSidePanelDragged == isFinal { uiState.isSidePanelDragged = !isFinal }
         if uiState.sidePanelWidth != width { uiState.sidePanelWidth = width }
+        if isFinal { fittedPanelWidth = width }
         guard isFinal, let savedDefaults else { return }
         var preferences = SessionPreferences(defaults: savedDefaults)
         preferences.sidePanelWidth = width
         preferences.save(to: savedDefaults)
+    }
+
+    /// Keep the moving edge local. Only the release changes the saved height and the display request.
+    public func setBottomPanelHeight(_ height: Double?, isFinal: Bool = true) {
+        guard isFinal else {
+            uiState.draggedPanelHeight = height
+            return
+        }
+        uiState.draggedPanelHeight = nil
+        uiState.bottomPanelHeight = height
+        // A deliberate resize can use capabilities learned after the panel opened.
+        if trackpadFit != nil { updateTrackpadFit(for: .trackpad, refresh: true) }
+        guard let savedDefaults else { return }
+        var preferences = SessionPreferences(defaults: savedDefaults)
+        preferences.bottomPanelHeight = height
+        preferences.save(to: savedDefaults)
+    }
+
+    public func finishBottomPanelDrag() {
+        if let height = uiState.draggedPanelHeight { setBottomPanelHeight(height) }
+    }
+
+    public func setBottomPanelResizable(_ resizable: Bool) {
+        uiState.isBottomPanelResizable = resizable
+        if !resizable { uiState.draggedPanelHeight = nil }
     }
 
     /// The pointer goes on by itself after a flick on a trackpad.
@@ -3694,17 +3736,74 @@ public final class SessionModel: Identifiable {
         let more: Bool
         let password: Bool
         let width: Double?
+        let height: Double?
     }
 
     public var stagePanel: StagePanel {
         let page = deckPage
         return StagePanel(page: page, keyboard: page == .keyboard ? uiState.keyboardChoice : nil,
-                          more: uiState.isMoreOpen, password: uiState.isPasswordEntryPresented, width: uiState.sidePanelWidth)
+                          more: uiState.isMoreOpen, password: uiState.isPasswordEntryPresented, width: uiState.sidePanelWidth, height: uiState.bottomPanelHeight)
+    }
+
+    /// Reserve a place for Spaces even before the first list of apps arrives.
+    private var padContent: SessionLayout.Screen.PadContent {
+        if info == nil {
+            if kind == .omarchy { return .workspaces }
+            guard kind?.isMac == true, !computer.isDemo else { return .trackpad }
+            return dependencies.ladder.ssh == nil ? .appNotice : .spaces
+        }
+        if showsWorkspaceStrip { return .workspaces }
+        guard showsAppsPage else { return .trackpad }
+        return showsWindows || files.canSignIn || files.isSigningIn || files.isSignedIn ? .spaces : .appNotice
+    }
+
+    /// A keyboard can cover the panel without closing it. Docking has its own panel.
+    private func updateTrackpadFit(for panel: InputPanel, refresh: Bool = false) {
+        guard !uiState.isDeckDocked, computer.display == .fitToDevice else { return }
+        if panel == .hidden { trackpadFit = nil }
+        guard panel == .trackpad, refresh || trackpadFit == nil else { return }
+        let content = padContent
+        let row = content == .workspaces || (info == nil ? content != .trackpad && wantsWindows : hasAppRow)
+        trackpadFit = TrackpadFit(reaches: uiState.keyboardReaches, keyboards: uiState.keyboardChoices, hasAppRow: row, content: content)
+    }
+
+    /// A newly identified Mac needs room for its controls without changing the display already requested.
+    public var bottomPanel: SessionLayout.Screen.BottomPanel {
+        let content = padContent
+        return .init(content: content, height: uiState.draggedPanelHeight ?? uiState.bottomPanelHeight,
+                     inlineNotice: trackpadFit != nil && content == .appNotice && !keepsItsOwnSize)
+    }
+
+    /// The saved toolbar and the panel the person opened, even while More or the keyboard covers it.
+    public func displayPanes(on screen: SessionLayout.Screen, position: ControlStripPosition?, contents: ToolbarContents)
+        -> (size: CGSize, alternatives: [CGSize]) {
+        guard computer.display == .fitToDevice, let fit = trackpadFit, !uiState.isDeckDocked else {
+            return SessionLayout.displayPanes(on: screen, position: position, contents: contents)
+        }
+        var usual = screen
+        let window = ViewSize(width: screen.size.width, height: screen.size.height)
+        if let large = uiState.largeScreen {
+            let choice = fit.keyboards[large] ?? .keyboard
+            usual.hasOwnKeyboard = choice != .system
+            usual.keyboardHasRow = usual.hasOwnKeyboard && fit.content == .workspaces
+            usual.keyboard = DeckLayout.keyboardReach(in: window, bottomInset: screen.safe.bottom, choice: choice)
+        }
+        if !usual.hasOwnKeyboard { usual.keyboard = fit.reaches.reach(in: window, bottomInset: screen.safe.bottom) }
+        // The clock is visible during connection and can return over a prompt in full screen.
+        // Size for the camera end of the column. Drawing still uses the actual occupied span.
+        if screen.pose == .shutUpright, let column = screen.column {
+            usual.column?.free = min(column.width, column.free.upperBound)..<column.free.upperBound
+        }
+        usual.padContent = fit.content
+        usual.bottomPanel = .init(content: fit.content, height: uiState.bottomPanelHeight)
+        let reservesRow = fit.hasAppRow || screen.pose == .shutUpright && fit.content == .spaces
+        return SessionLayout.displayPanes(on: usual, position: position, contents: contents, trackpad: true,
+                                          hasAppRow: reservesRow, panelWidth: fittedPanelWidth.map { CGFloat($0) })
     }
 
     /// The stage view's geometry, in its own coordinate space. `safeArea`: what the desktop keeps free of, the toolbar and
-    /// the open panel too. `displayPane` and `alternatePanes` are the spaces with just the expanded toolbar
-    /// at its saved edge and at other available edges, before any animation.
+    /// the open panel too. `displayPane` and `alternatePanes` include the expanded toolbar at its saved edge
+    /// and at other available edges, plus the space reserved for Trackpad or Apps, before any animation.
     ///
     /// `goal` is where an animation of the insets ends. The desktop's own place there is decided once, so it doesn't depend on
     /// the steps between, and each of them shows it nearer.
@@ -3718,6 +3817,12 @@ public final class SessionModel: Identifiable {
         fittedPane = displayPane.map { ViewSize(width: $0.width, height: $0.height) }
         self.alternatePanes = alternatePanes.map { ViewSize(width: $0.width, height: $0.height) }
         let viewSize = ViewSize(width: size.width, height: size.height)
+        // During a turn the new window can arrive before the camera column and title have changed sides.
+        let previous = shown.viewSize
+        if fittedPane != nil, !uiState.isWindowed, !previous.isEmpty, !viewSize.isEmpty,
+           (previous.width > previous.height) != (viewSize.width > viewSize.height) {
+            windowMovedAt = dependencies.clock.uptime
+        }
         let panel = panel ?? stagePanel
         let keepsPlace = end.mode == .free && sizer != nil && stageScreen != nil
         let panelChanged = keepsPlace && (stagedControls.map { $0.panel != panel } ?? false)
@@ -3970,7 +4075,7 @@ public final class SessionModel: Identifiable {
         paneChanged()
     }
 
-    /// How long after the window moves to another screen its pane is first sized for. Opened from
+    /// How long after a turn or a move to another screen the pane is first sized for. Opened from
     /// closed into the laptop pose, an iPhone Duo shows the whole inner screen first and reports
     /// the fold 0.3 to 0.45 s later (iOS 27.2 simulator), longer than ``VirtualDisplaySizer``'s
     /// debounce: without the wait the Mac makes a display for the whole screen, then one for the

@@ -11,6 +11,89 @@ final class MacAppsTests: XCTestCase {
     }
 
     @MainActor
+    func testAppsAndTrackpadShareTheHeightAfterDragging() throws {
+        let app = XCUIApplication.minibook(scenario: "mac-apps-fit", autoConnect: true, extra: [
+            "-session.fullScreen", "YES", "-session.inputPanel", "hidden", "-session.shutUpright.controlsEdge", "left",
+            "-session.shutUpright.toolbarInColumn", "NO",
+        ])
+        app.remoteDisplay.waitToExist()
+        try XCTSkipUnless(app.windowFrame.size == CGSize(width: 466, height: 678), "Needs the upright outer display.")
+        app.press(.desktop)
+        app.buttons["apps-show"].tapAtRest()
+        app.buttons["Trust"].firstMatch.waitToExist().tap()
+        app.buttons["space-1"].waitToExist()
+        let handle = app.element("bottom-panel-handle").waitToExist()
+        let pad = app.element("deck-trackpad")
+        let usual = handle.frameAtRest()
+        XCTAssertGreaterThanOrEqual(pad.frame.height, 128)
+        app.expectRemoteDisplay(staysAt: ", display requests 1")
+        func drag(_ dy: CGFloat) {
+            let start = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: dy)), withVelocity: .slow, thenHoldForDuration: 0.8)
+        }
+        drag(-60)
+        app.expectRemoteDisplay(staysAt: ", display requests 2")
+        let raised = handle.frameAtRest()
+        XCTAssertEqual(raised.midY, usual.midY - 60, accuracy: 2)
+        app.press(.trackpad)
+        app.expectRemoteDisplay(staysAt: ", display requests 2")
+        XCTAssertEqual(handle.frameAtRest(), raised)
+        app.press(.desktop)
+        app.expectRemoteDisplay(staysAt: ", display requests 2")
+        drag(200)
+        app.expectRemoteDisplay(staysAt: ", display requests 3")
+        let lowered = handle.frameAtRest()
+        XCTAssertGreaterThan(lowered.midY, usual.midY + 30)
+        XCTAssertLessThanOrEqual(lowered.maxY, app.element("app-row").frame.minY + 0.5)
+        XCTAssertTrue(app.buttons["space-1"].isHittable)
+        XCTAssertTrue(app.buttons["mac-apps-quit"].isHittable)
+        XCTAssertGreaterThanOrEqual(pad.frame.height, 64)
+        app.press(.desktop)
+        app.expectRemoteDisplay(staysAt: ", display requests 4")
+        app.press(.desktop)
+        app.expectRemoteDisplay(staysAt: ", display requests 5")
+        XCTAssertEqual(handle.frameAtRest(), lowered)
+        handle.doubleTap()
+        app.expectRemoteDisplay(staysAt: ", display requests 6")
+        XCTAssertEqual(handle.frameAtRest(), usual)
+        app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
+    }
+
+    @MainActor
+    func testCompactAppsKeepsRemoteLoginAndQuitWithinReach() throws {
+        let app = XCUIApplication.minibook(scenario: "fit-to-device", autoConnect: true, extra: [
+            "-session.fullScreen", "YES", "-session.inputPanel", "hidden", "-session.shutUpright.controlsEdge", "left",
+            "-session.shutUpright.toolbarInColumn", "NO", "-MiniBookQuestionStays",
+        ])
+        app.remoteDisplay.waitToExist()
+        let screen = app.windowFrame
+        try XCTSkipUnless(screen.size == CGSize(width: 466, height: 678), "Needs the upright outer display.")
+        app.press(.desktop)
+        app.expectRemoteDisplay(staysAt: ", display requests 1")
+        let info = app.buttons["apps-info"].waitToExist()
+        XCTAssertEqual(info.label, "About Show Apps")
+        for id in ["apps-info", "mac-apps-appSwitcher", "mac-apps-spotlight", "mac-apps-missionControl", "mac-apps-quit"] {
+            let button = app.buttons[id].waitToExist()
+            XCTAssertTrue(button.isHittable)
+            XCTAssertGreaterThanOrEqual(min(button.frame.width, button.frame.height), 43.9)
+        }
+        XCTAssertGreaterThanOrEqual(app.element("deck-trackpad").frame.height, 128)
+        let picture = app.element("remote-picture").frameAtRest()
+        XCTAssertEqual(picture.width, 398, accuracy: 1)
+        XCTAssertEqual(picture.height, 350, accuracy: 1)
+        info.tap()
+        let details = app.alerts["Remote Login"].waitToExist()
+        details.buttons["Close"].tap()
+        app.buttons["mac-apps-quit"].tapAtRest()
+        let cancel = app.buttons["quit-cancel"].waitToExist()
+        XCTAssertTrue(app.buttons["quit-confirm"].exists)
+        cancel.tap()
+        info.waitToExist()
+        app.expectRemoteDisplay(staysAt: ", display requests 1")
+        app.expectRemoteDisplay(staysAt: " 0 key presses, 0 clicks")
+    }
+
+    @MainActor
     func testAppsAreSwitchedToAndQuitOverSSH() {
         let app = XCUIApplication.minibook(scenario: "mac-apps", autoConnect: true)
         app.press(.desktop)

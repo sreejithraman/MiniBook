@@ -122,7 +122,7 @@ struct ControlStrip: View {
                     .position(x: keys.midX, y: keys.midY)
                     .accessibilityHidden(true)
             }
-            let isSent = isMoving || isPickedUp || drag != nil || session.uiState.isSidePanelDragged
+            let isSent = isMoving || isPickedUp || drag != nil || session.uiState.isPanelDragged
             TravelGuard(layout.bar, shape: restingShape, pickedUp: isPickedUp, isSent: isSent, move: panelMove)
                 .animation(.controls(), value: layout.bar)
             // A drag hides the keys, but their place still needs protection.
@@ -165,7 +165,7 @@ struct ControlStrip: View {
         }
         .onChange(of: Place(screen: arrangement.screen.size, bar: layout.bar, handle: restingShape.handleFrame)) { old, new in
             // Not where the person put it, nor as the screen or the panel beside it takes another size.
-            guard session.uiState.usesSystemKeyboard, old.screen == new.screen, !isMoving, drag == nil, !session.uiState.isSidePanelDragged
+            guard session.uiState.usesSystemKeyboard, old.screen == new.screen, !isMoving, drag == nil, !session.uiState.isPanelDragged
             else { return shift = nil }
             shift = ToolbarShift(from: old.bar, handle: old.handle, to: new.bar, after: shift, wait: LastTouch.handleTime,
                                  at: ProcessInfo.processInfo.systemUptime)
@@ -176,7 +176,7 @@ struct ControlStrip: View {
         .transaction(value: layout.bar) { [bar = layout.bar] in
             $0.addAnimationCompletion { shift?.rest(at: bar, at: ProcessInfo.processInfo.systemUptime) }
         }
-        .animation(session.uiState.isSidePanelDragged ? nil : motion, value: layout)
+        .animation(session.uiState.isPanelDragged ? nil : motion, value: layout)
     }
 
     private var motion: Animation? { motion(for: Animation.controlsTime) }

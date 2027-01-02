@@ -56,21 +56,23 @@ struct CompactAppsPage: View {
         .accessibilityIdentifier("mac-apps-without-ssh")
     }
 
-    private var guidance: some View {
-        Group {
-            if session.showsWindows {
-                Text("MiniBook signed in, but the Mac didn’t say which apps are open. It may be at its login window, or someone else may be using its screen. Meanwhile, the keys below act on the app in front.")
-            } else if session.offersWindows {
-                Text("See the Mac’s running apps here and switch between them. Uses SSH, so Remote Login needs to be on in the Mac’s System Settings › General › Sharing.")
-            } else {
-                Text("To see the Mac’s running apps here, turn on Remote Login in its System Settings › General › Sharing. Meanwhile, the keys below act on the app in front.")
-            }
+    static func explanation(for session: SessionModel) -> Text {
+        if session.showsWindows {
+            return Text("MiniBook signed in, but the Mac didn’t say which apps are open. It may be at its login window, or someone else may be using its screen. Meanwhile, the keys below act on the app in front.")
+        } else if session.offersWindows {
+            return Text("See the Mac’s running apps here and switch between them. Uses SSH, so Remote Login needs to be on in the Mac’s System Settings › General › Sharing.")
+        } else {
+            return Text("To see the Mac’s running apps here, turn on Remote Login in its System Settings › General › Sharing. Meanwhile, the keys below act on the app in front.")
         }
-        .font(.footnote)
-        .foregroundStyle(Color.supportingText)
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityIdentifier("apps-guidance")
+    }
+
+    private var guidance: some View {
+        Self.explanation(for: session)
+            .font(.footnote)
+            .foregroundStyle(Color.supportingText)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("apps-guidance")
     }
 
     @ViewBuilder private var showApps: some View {

@@ -226,6 +226,7 @@ public struct SessionPreferences: Sendable, Hashable {
 
     /// The width the person gave the trackpad beside the desktop. `nil` until they drag its edge.
     public var sidePanelWidth: Double?
+    public var bottomPanelHeight: Double?
 
     public static let pointerSpeedRange: ClosedRange<Double> = 0.5...2.0
     public static let pointerMomentumRange: ClosedRange<Double> = 0...2
@@ -260,6 +261,7 @@ public struct SessionPreferences: Sendable, Hashable {
     static let naturalScrollingKey = "input.naturalScrolling"
     static let pointerSpeedKey = "input.pointerSpeed"
     private static let sidePanelWidthKey = "session.sidePanelWidth"
+    private static let bottomPanelHeightKey = "session.bottomPanelHeight"
     static let pointerMomentumKey = "input.pointerMomentum"
     static let clipboardModeKey = "clipboard.mode"
     private static let zoomModeKey = "session.zoomMode"
@@ -289,7 +291,9 @@ public struct SessionPreferences: Sendable, Hashable {
             if stored.isFinite { pointerSpeed = min(max(stored, Self.pointerSpeedRange.lowerBound), Self.pointerSpeedRange.upperBound) }
         }
         let storedWidth = defaults.double(forKey: Self.sidePanelWidthKey)
+        let storedHeight = defaults.double(forKey: Self.bottomPanelHeightKey)
         if storedWidth.isFinite, storedWidth > 0 { sidePanelWidth = storedWidth }
+        if storedHeight.isFinite, storedHeight > 0 { bottomPanelHeight = storedHeight }
         if defaults.object(forKey: Self.pointerMomentumKey) != nil {
             let stored = defaults.double(forKey: Self.pointerMomentumKey)
             if stored.isFinite { pointerMomentum = min(max(stored, Self.pointerMomentumRange.lowerBound), Self.pointerMomentumRange.upperBound) }
@@ -317,6 +321,7 @@ public struct SessionPreferences: Sendable, Hashable {
         defaults.set(naturalScrolling, forKey: Self.naturalScrollingKey)
         defaults.set(pointerSpeed, forKey: Self.pointerSpeedKey)
         defaults.set(sidePanelWidth, forKey: Self.sidePanelWidthKey)
+        defaults.set(bottomPanelHeight, forKey: Self.bottomPanelHeightKey)
         defaults.set(pointerMomentum == Self.defaultPointerMomentum ? nil : pointerMomentum, forKey: Self.pointerMomentumKey)
         defaults.set(clipboardMode.rawValue, forKey: Self.clipboardModeKey)
         let zoom: String = switch zoomMode {
@@ -515,10 +520,14 @@ public final class SessionUIState {
     @ObservationIgnored var isKeyboardPutAway = false
     /// See ``SessionPreferences/sidePanelWidth``.
     public internal(set) var sidePanelWidth: Double?
+    public internal(set) var bottomPanelHeight: Double?
     /// A finger has the edge of the trackpad beside the desktop, which follows it at once.
     public internal(set) var isSidePanelDragged = false
     /// The trackpad is beside the desktop with an edge to drag: not where a fold sets its width.
     public internal(set) var isSidePanelResizable = false
+    public internal(set) var isBottomPanelResizable = false
+    var draggedPanelHeight: Double?
+    public var isPanelDragged: Bool { isSidePanelDragged || draggedPanelHeight != nil }
     /// What the person pinned to each kind of desktop's toolbar, for those they have chosen it for.
     var pinned: [DesktopKind: PinnedCommands] = [:]
     var keptButtonIDs: [DesktopKind: String] = [:]
@@ -563,6 +572,7 @@ public final class SessionUIState {
         toolbarPlaces = preferences.toolbarPlaces
         keyboardChoices = preferences.keyboardChoices
         sidePanelWidth = preferences.sidePanelWidth
+        bottomPanelHeight = preferences.bottomPanelHeight
         viewport.setMode(preferences.zoomMode)
         zoomMode = viewport.mode
         AccessoryDiscovery.shared.start()

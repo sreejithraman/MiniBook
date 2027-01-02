@@ -184,6 +184,10 @@ final class LargeScreenKeyboardTests: XCTestCase {
         settle()
         XCTAssertEqual(places(), onKeyboard)
         XCTAssertFalse(escape.exists)
+        let handle = app.element("bottom-panel-handle").waitToExist()
+        XCTAssertTrue(handle.isHittable)
+        XCTAssertGreaterThanOrEqual(handle.frame.minY, mail.frame.maxY)
+        XCTAssertLessThanOrEqual(handle.frame.maxY, app.element("deck-trackpad").frame.minY)
 
         try turn(app, upright: false)
         XCTAssertTrue(mail.waitToExist().isHittable && !escape.exists)

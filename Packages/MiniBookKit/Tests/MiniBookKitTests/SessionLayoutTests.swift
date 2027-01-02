@@ -7,7 +7,7 @@ import RemoteDesktopInteraction
 import Testing
 @testable import MiniBookKit
 
-/// The screens MiniBook runs on, as iOS 27.1 describes them.
+/// Layout fixtures. The sideways and book cases also exercise a reserved side with controls below the clock.
 private struct Device: Sendable, CustomTestStringConvertible {
     var name: String
     var screen: SessionLayout.Screen
@@ -86,6 +86,23 @@ private extension CGRect {
 }
 
 @Suite struct SessionLayoutTests {
+    @Test func shortPhonePanelsKeepTheActionsOrFullView() throws {
+        var screen = Device.phone.screen
+        for apps in [true, false] {
+            screen.keyboard = apps ? 150 : 160
+            screen.bottomPanel = .init(content: apps ? .spaces : .workspaces, height: nil)
+            let layout = SessionLayout(screen, panel: .page, position: .init(edge: .bottom), contents: mac, hasAppRow: true)
+            let frame = try #require(layout.panel)
+            let deck = frame.height - 16 - SessionLayout.heightHandleInset - DeckLayout.bottomMargin(screen.safe.bottom)
+            if apps {
+                #expect(!WorkspaceMapLayout.keepsAppRow(inDeckOf: deck))
+                #expect(WorkspaceMapLayout.appsHeight(inDeckOf: deck) == 0)
+            } else {
+                #expect(WorkspaceMapLayout.workspacesHeight(inDeckOf: deck) == nil)
+            }
+        }
+    }
+
     private func layout(_ device: Device, _ panel: SessionLayout.Panel? = nil, at position: ControlStripPosition? = nil, collapsed: Bool = false,
                         contents: ToolbarContents = mac, apps: Bool = false) -> SessionLayout {
         SessionLayout(device.screen, panel: panel, position: position, collapsed: collapsed, contents: contents, hasAppRow: apps)
@@ -926,6 +943,38 @@ private extension CGRect {
 
     // MARK: The panel's spare height
 
+    @Test(arguments: [PixelSize(width: 1194, height: 1050), PixelSize(width: 2560, height: 1600)])
+    func theClockDoesNotMoveQuitWhileAnAlertCloses(content: PixelSize) throws {
+        var screen = Device.shutDuo.screen
+        screen.isFullScreen = true
+        screen.hasTallPanels = true
+        screen.safe.top = 0
+        screen.aspect = CGFloat(content.width) / CGFloat(content.height)
+        screen.padContent = .appNotice
+        screen.bottomPanel = .init(content: .appNotice, height: nil)
+        screen.column?.covered = 84
+        screen.column?.cameraEnd = 82
+        var viewport = ViewportModel(viewSize: ViewSize(width: 466, height: 678), contentSize: content)
+        func edge(clock: Bool) throws -> CGFloat {
+            let end: CGFloat = clock ? 174 : 82
+            screen.column?.free = end..<666
+            let layout = SessionLayout(screen, panel: .page, position: .init(edge: .left), contents: mac)
+            viewport.safeAreaInsets = layout.insets(in: screen.size)
+            let picture = CGRect(viewport.contentFrame)
+            let panel = try #require(layout.panel)
+            let top = panel.minY - layout.spareHeight(under: viewport, on: screen)
+            #expect(picture.maxX <= 382.01 || picture.minY >= end)
+            #expect(top >= end && top >= picture.maxY + 7.99)
+            if !clock { #expect(abs(top - picture.maxY - 8) < 0.01) }
+            return top
+        }
+        let before = try edge(clock: false)
+        let during = try edge(clock: true)
+        let after = try edge(clock: false)
+        #expect(abs(during - before) < 0.01)
+        #expect(abs(after - during) < 0.01)
+    }
+
     /// A Duo with the toolbar at the left, in full screen, and its desktop at rest.
     private func tall(_ device: Device, _ panel: SessionLayout.Panel?, toolbar: DisplayEdge = .left, content: PixelSize = PixelSize(width: 2560, height: 1600),
                       apps: Bool = true, isLeftToRight: Bool = true) -> (layout: SessionLayout, screen: SessionLayout.Screen, viewport: ViewportModel) {
@@ -1653,5 +1702,186 @@ private extension CGRect {
         #expect(wait == CoveredArea.shrinkage && area.regions == clock)
         area.settle()
         #expect(area.regions == camera && area.least == camera)
+    }
+}
+
+@Suite struct DuoClearanceTests {
+    @Test(arguments: [82.0, 174.0])
+    func aBottomToolbarLeavesRoomForTheHandleBelowTheClock(end: Double) throws {
+        var screen = Device.shutDuo.screen
+        screen.hasTallPanels = true
+        screen.column?.free = end..<666
+        for height: Double? in [nil, 50, 1500] {
+            screen.bottomPanel = .init(content: .spaces, height: height)
+            let page = SessionLayout(screen, panel: .page, position: .init(edge: .bottom), contents: mac, hasAppRow: true)
+            let frame = try #require(page.panel)
+            let range = try #require(page.panelHeights)
+            #expect(range.contains(screen.size.height - frame.minY))
+            #expect(page.slot.minY >= end && frame.minY > page.slot.maxY)
+            #expect(page.desktop.minY >= screen.safe.top && page.desktop.height >= 120)
+            #expect(page.desktop.maxX <= 382 || page.desktop.minY >= end)
+            #expect(!page.desktop.covers(page.slot))
+        }
+    }
+
+    @Test(arguments: [DisplayEdge.left, .right])
+    func theHandleKeepsThePlainTrackpadAtLeastAsTall(edge: DisplayEdge) throws {
+        var screen = Device.shutDuo.screen
+        screen.hasTallPanels = true
+        screen.padContent = .trackpad
+        let place = ControlStripPosition(edge: edge)
+        let before = SessionLayout(screen, panel: .trackpad, position: place, contents: mac)
+        screen.bottomPanel = .init(content: .trackpad, height: nil)
+        let after = SessionLayout(screen, panel: .trackpad, position: place, contents: mac)
+        let old = try #require(before.panel).height - 16
+        let new = try #require(after.panel).height - 16 - SessionLayout.heightHandleInset
+        #expect(before.edge == edge && after.edge == edge)
+        #expect(new >= old)
+        #expect(after.desktop.height >= 120 && !after.desktop.covers(after.slot))
+    }
+
+    @Test(arguments: [false, true])
+    func draggingTheBottomPanelProtectsTheDesktopAndTheApps(fullScreen: Bool) throws {
+        var screen = Device.shutDuo.screen
+        screen.hasTallPanels = true
+        screen.column?.free = 82..<666
+        screen.isFullScreen = fullScreen
+        if fullScreen { screen.safe.top = 0 }
+        for edge in [DisplayEdge.left, .right, .bottom, .top] {
+            for content in [SessionLayout.Screen.PadContent.spaces, .appNotice] {
+                for height: Double? in [nil, 50, 380, 1500] {
+                    screen.bottomPanel = .init(content: content, height: height)
+                    let place = ControlStripPosition(edge: edge)
+                    let page = SessionLayout(screen, panel: .page, position: place, contents: mac, hasAppRow: content == .spaces)
+                    let pad = SessionLayout(screen, panel: .trackpad, position: place, contents: mac, hasAppRow: content == .spaces)
+                    #expect(page.panel == pad.panel)
+                    let frame = try #require(page.panel)
+                    let heights = try #require(page.panelHeights)
+                    #expect(heights.contains(screen.size.height - frame.minY))
+                    #expect(!frame.covers(page.slot) && !frame.covers(page.desktop))
+                    #expect(page.desktop.height >= 120)
+                    if content == .spaces {
+                        let deck = frame.height - 16 - SessionLayout.heightHandleInset - SessionLayout.appRow
+                            - (edge.isVertical ? 0 : DeckLayout.bottomMargin(screen.safe.bottom))
+                        let cards = try #require(MacMapLayout.height(inDeckOf: deck))
+                        #expect(cards >= MacMapLayout.target)
+                        let usable = deck - cards - WorkspaceMapLayout.actionsHeight - 2 * WorkspaceMapLayout.rowSpacing
+                        #expect(usable >= (height == nil ? 128 : 64))
+                    }
+                }
+            }
+        }
+        for panel in [SessionLayout.Panel.keyboard, .more] {
+            #expect(SessionLayout(screen, panel: panel, contents: mac).panelHeights == nil)
+        }
+        screen.size = CGSize(width: 678, height: 466)
+        #expect(SessionLayout(screen, panel: .trackpad, contents: mac).panelHeights == nil)
+    }
+
+
+    @Test func theInlineAppsActionsLeaveAUsableTrackpad() throws {
+        let deck = DeckLayout(in: ViewSize(width: 366, height: 109), mapHeight: WorkspaceMapLayout.actionsHeight, inlineActions: true)
+        let pad = try #require(deck.trackpadRegions.first)
+        #expect(deck.keys.height == 44)
+        #expect(pad.y == 45 && pad.height == 64)
+        #expect(deck.keys.maxY < pad.y)
+        let short = DeckLayout(in: ViewSize(width: 366, height: 108), mapHeight: WorkspaceMapLayout.actionsHeight, inlineActions: true)
+        #expect(short.trackpadRegions.isEmpty)
+    }
+
+    @Test(arguments: [DisplayEdge.left, .right], [true, false])
+    func aClockOnlyTakesTheCornerItCovers(side: DisplayEdge, showsClock: Bool) throws {
+        for size in [CGSize(width: 951, height: 669), CGSize(width: 669, height: 951)] {
+            let right = side == .right
+            let safe = ViewInsets(top: showsClock ? 54 : 0, left: right ? 0 : 84, bottom: 34, right: right ? 84 : 0)
+            let clock = CGRect(x: right ? size.width - 75 : 9, y: 18, width: 66, height: 106)
+            let hinge: Range<CGFloat>? = size.width > size.height ? 455.5..<495.5 : nil
+            for fold in [nil, hinge] {
+                var screen = SessionLayout.Screen(size: size, safe: safe, isFullScreen: !showsClock, fold: fold, keyboard: 260, isLeftToRight: right)
+                screen.useInnerDisplay(occlusions: showsClock ? [clock] : [])
+                #expect(screen.column == nil && screen.safe.left == 0 && screen.safe.right == 0)
+                for edge in [DisplayEdge.left, .right, .bottom, .top] {
+                    let position = ControlStripPosition(edge: edge)
+                    let pane = SessionLayout.displayPanes(on: screen, position: position, contents: mac).size
+                    for kind in [SessionLayout.Panel.trackpad, .page, .more] {
+                        let layout = SessionLayout(screen, panel: kind, position: position, contents: mac, hasAppRow: true)
+                        let panel = try #require(layout.panel)
+                        #expect(!panel.covers(layout.slot) && !panel.covers(layout.desktop))
+                        for frame in [layout.desktop, layout.slot, panel] {
+                            #expect(frame.minY >= safe.top)
+                            if showsClock { #expect(!frame.covers(clock)) }
+                            if let fold { #expect(frame.maxX <= fold.lowerBound || frame.minX >= fold.upperBound) }
+                        }
+                        var changed = screen
+                        changed.aspect = layout.desktop.width / layout.desktop.height
+                        #expect(SessionLayout.displayPanes(on: changed, position: position, contents: mac).size == pane)
+                    }
+                    let alone = SessionLayout(screen, panel: nil, position: position, contents: mac)
+                    if !showsClock { #expect(alone.desktop.width == size.width - (edge.isVertical ? 68 : 0)) }
+                }
+            }
+        }
+    }
+
+    @Test func theOuterDisplayUsesTheWidthBelowTheCameraOnlyWhenItHelps() {
+        var screen = Device.shutDuo.screen
+        screen.column?.free = 83..<666
+        screen.hasTallPanels = true
+        screen.safe.top = 0
+        screen.isFullScreen = true
+        let left = ControlStripPosition(edge: .left)
+        let wide = SessionLayout(screen, panel: .page, position: left, contents: mac, hasAppRow: true)
+        #expect(wide.desktop.minY >= 83 && wide.desktop.maxX == screen.size.width)
+        #expect(wide.showsAppRow && !wide.slot.covers(wide.desktop))
+        screen.aspect = 0.7
+        let tall = SessionLayout(screen, panel: .trackpad, position: left, contents: mac)
+        #expect(tall.desktop.minY == 0 && tall.desktop.maxX == 382)
+    }
+
+    @Test func theUpperPaneInLaptopPoseKeepsItsTitleAndClock() {
+        var screen = SessionLayout.Screen(size: CGSize(width: 951, height: 320), safe: ViewInsets(top: 54, left: 84))
+        screen.useInnerDisplay(occlusions: [CGRect(x: 10, y: 16, width: 60, height: 90)])
+        #expect(screen.dockedInsets == ViewInsets(top: 54, left: 70))
+        screen.aspect = 5
+        #expect(screen.dockedInsets == ViewInsets(top: 106))
+        screen.useInnerDisplay(occlusions: [])
+        #expect(screen.dockedInsets == ViewInsets(top: 54))
+    }
+
+    @Test func thePadGetsShorterOnlyWhenTheDesktopCanGrow() throws {
+        var screen = Device.shutDuo.screen
+        screen.hasTallPanels = true
+        screen.safe.top = 0
+        screen.column?.free = 82..<666
+        let left = ControlStripPosition(edge: .left)
+        func make(_ collapsed: Bool = false) -> SessionLayout {
+            SessionLayout(screen, panel: screen.padContent == .spaces ? .page : .trackpad, position: left,
+                          collapsed: collapsed, contents: mac, hasAppRow: screen.padContent != .trackpad)
+        }
+        screen.padContent = .spaces
+        let wide = make()
+        #expect(wide.desktop.width == 398 && wide.panel?.height == wide.basePanelHeight)
+        let collapsed = make(true)
+        #expect(collapsed.desktop.width == 466 && !collapsed.desktop.covers(collapsed.bar))
+        #expect(try #require(collapsed.panel).height >= 16 + 50 + 72 + 56 + 64)
+        screen.column?.free = 174..<666
+        let titled = make()
+        #expect(titled.desktop.minY >= 174 && titled.panel?.height == 258)
+        screen.padContent = .trackpad
+        screen.aspect = 932.0 / 1752
+        let tall = make()
+        #expect(tall.desktop.height == 568 && tall.panel?.height == 80)
+        #expect(tall.desktop.maxX == 382 && tall.desktop.minY == 0)
+        #expect(tall.slot == wide.slot)
+    }
+
+    @Test func aMissingReportOrAWindowKeepsItsMargins() {
+        let safe = ViewInsets(top: 54, right: 84)
+        var screen = SessionLayout.Screen(size: CGSize(width: 951, height: 669), safe: safe)
+        screen.useInnerDisplay(occlusions: nil)
+        #expect(screen.safe == safe)
+        screen.isWindowed = true
+        screen.useInnerDisplay(occlusions: [])
+        #expect(screen.safe == safe)
     }
 }

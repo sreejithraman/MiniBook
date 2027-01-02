@@ -126,16 +126,21 @@ public struct DeckLayout: Sendable, Hashable {
         (keyFrames, keyUnit) = Self.frames(of: keyboard, in: keys)
     }
 
+    static let inlineActionsGap = 1.0
+    static let leastInlineHeight = WorkspaceMapLayout.actionsHeight + inlineActionsGap + minimumPadHeight
+
     /// The map of workspaces in place of the keys, `mapHeight` tall, with the trackpad below it if that leaves room for one.
-    public init(in size: ViewSize, mapHeight: Double) {
+    public init(in size: ViewSize, mapHeight: Double, inlineActions: Bool = false) {
         let whole = ViewRect(size: ViewSize(width: max(0, size.width), height: max(0, size.height)))
         let top = min(max(0, mapHeight), whole.height)
-        let pad = min(top + WorkspaceMapLayout.rowSpacing, whole.height)
+        let pad = min(top + (inlineActions ? Self.inlineActionsGap : WorkspaceMapLayout.rowSpacing), whole.height)
         keyboard = .ansiCompact
         keys = ViewRect(x: 0, y: 0, width: whole.width, height: top)
         keyFrames = []
         keyUnit = 0
-        trackpadRegions = pad < whole.height ? [ViewRect(x: 0, y: pad, width: whole.width, height: whole.height - pad)] : []
+        let remaining = whole.height - pad
+        trackpadRegions = remaining > 0 && (!inlineActions || remaining >= Self.minimumPadHeight)
+            ? [ViewRect(x: 0, y: pad, width: whole.width, height: remaining)] : []
     }
 
     /// Rows as tall as the height allows up to ``maximumRowHeight``, keys as wide as the width
